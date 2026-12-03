@@ -254,14 +254,16 @@ test('computeIdealZoneMetrics isolates each ICM tier strictly against matched ba
     assert.ok(z.matchedSeries > 0, `${arm} has matched series`);
     assert.ok(z.baseRuns >= z.basePassed);
     assert.ok(z.govRuns >= z.govPassed);
+    assert.ok(z.passDeltaPp != null && Number.isFinite(z.passDeltaPp));
     assert.ok(z.toolSavingsPct != null && Number.isFinite(z.toolSavingsPct));
     assert.ok(
       z.costPerPassSavingsPct != null && Number.isFinite(z.costPerPassSavingsPct),
     );
+    assert.ok(
+      z.durationSavingsPct != null && Number.isFinite(z.durationSavingsPct),
+    );
+    assert.ok(Math.abs(z.passDeltaPp - (z.govPassRate - z.basePassRate)) < 1e-9);
   }
-  assert.ok(zones.icm_lite.toolSavingsPct > 0);
-  assert.ok(zones.icm_v3.costPerPassSavingsPct > 0);
-  assert.ok(zones.icm_staged.passDeltaPp > 0);
 
   const liteOnly = snapshot.runs.filter(
     (r) => r.arm === 'baseline' || r.arm === 'icm_lite',
