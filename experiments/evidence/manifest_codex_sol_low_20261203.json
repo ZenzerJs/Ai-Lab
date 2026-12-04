@@ -1,0 +1,191 @@
+{
+  "campaign_id": "cmp_20261203_051038_42",
+  "created_at": "2026-12-03T05:10:38.762404+00:00",
+  "tasks": [
+    {
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0"
+    }
+  ],
+  "arms": [
+    "baseline",
+    "icm_v3",
+    "icm_staged"
+  ],
+  "arm_configs": {
+    "baseline": {
+      "arm": "baseline",
+      "model": "gpt-6.2-sol",
+      "description": "Arm A: Unconstrained single-session baseline",
+      "governance_instructions": null,
+      "skills": [],
+      "subagents": [],
+      "model_settings": {
+        "reasoning_effort": "low"
+      }
+    },
+    "icm_v3": {
+      "arm": "icm_v3",
+      "model": "gpt-6.2-sol",
+      "description": "Arm F: ICM v3 (next-generation staged governance)",
+      "governance_instructions": "Enforce ICM v3 staged governance contract.",
+      "skills": [
+        "ai-lab"
+      ],
+      "subagents": [],
+      "model_settings": {
+        "reasoning_effort": "low"
+      }
+    },
+    "icm_staged": {
+      "arm": "icm_staged",
+      "model": "gpt-6.2-sol",
+      "description": "Arm G: ICM staged pipeline with explicit stage checkpoints",
+      "governance_instructions": "Enforce ICM staged pipeline with explicit per-stage checkpoints.",
+      "skills": [
+        "ai-lab"
+      ],
+      "subagents": [],
+      "model_settings": {
+        "reasoning_effort": "low"
+      }
+    }
+  },
+  "repetitions": 1,
+  "random_seed": 42,
+  "cache_conditions": [
+    "cold"
+  ],
+  "manifest_hash": "6a3f9b61aa44be14fd64ecef20bdf665de88690b2a0ea29b4c6350e01fd6f1f8",
+  "slots": [
+    {
+      "slot_id": "cmp_20261203_051038_42_BENCH-024_rep1_icm_v3_cold",
+      "campaign_id": "cmp_20261203_051038_42",
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "icm_v3",
+      "planned_order": 1,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6.2-sol",
+      "model_settings": {
+        "reasoning_effort": "low"
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 958,
+      "cost_usd": 0.076936,
+      "cost_status": "usage_estimate",
+      "input_tokens": 156956,
+      "output_tokens": 3105,
+      "thinking_tokens": 71,
+      "cache_read_tokens": 141440,
+      "total_tokens": 160061,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-024_gpt-6.2-sol_icm_v3_run1_1796274654.ndjson",
+      "evidence_hash": "bec69b9cf87c8c3cad825615e9ae3c023bf8e2838c1cc3577a473f443bf8952c",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_051038_42_BENCH-024_rep1_baseline_cold",
+      "campaign_id": "cmp_20261203_051038_42",
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "baseline",
+      "planned_order": 2,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6.2-sol",
+      "model_settings": {
+        "reasoning_effort": "low"
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 959,
+      "cost_usd": 0.105733,
+      "cost_status": "usage_estimate",
+      "input_tokens": 252258,
+      "output_tokens": 3825,
+      "thinking_tokens": 170,
+      "cache_read_tokens": 230912,
+      "total_tokens": 256083,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-024_gpt-6.2-sol_baseline_run1_1796274733.ndjson",
+      "evidence_hash": "f77b3e7c1b2eb9fd4733aabafe007e12624fb75e6bd822b2ae79fd237383b93c",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_051038_42_BENCH-024_rep1_icm_staged_cold",
+      "campaign_id": "cmp_20261203_051038_42",
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "icm_staged",
+      "planned_order": 3,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6.2-sol",
+      "model_settings": {
+        "reasoning_effort": "low"
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 960,
+      "cost_usd": 0.17601,
+      "cost_status": "usage_estimate",
+      "input_tokens": 368319,
+      "output_tokens": 6891,
+      "thinking_tokens": 108,
+      "cache_read_tokens": 331904,
+      "total_tokens": 375210,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-024_gpt-6.2-sol_icm_staged_run1_1796274830.ndjson",
+      "evidence_hash": "bb445b0e66460d0d66441191257c100906ae9d9629490abebf9505b402daba17",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    }
+  ]
+}

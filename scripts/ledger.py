@@ -1048,7 +1048,10 @@ def evaluate_run_eligibility(
         if r_item not in all_reasons:
             all_reasons.append(r_item)
 
-    if (not provenance_valid or not is_cost_complete) and category == "measured":
+    # A staged run without its planned handoff measures a different procedure.
+    # Keep verified evidence and cost, but exclude it from measured comparisons.
+    missing_staged_plan = "phase1_plan_missing" in stored_reasons_parsed
+    if (not provenance_valid or not is_cost_complete or missing_staged_plan) and category == "measured":
         category = "historical"
 
     is_measurement_eligible = bool(category == "measured" and exec_status in ("completed", "") and is_cost_complete)

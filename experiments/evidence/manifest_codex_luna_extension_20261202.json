@@ -1,0 +1,325 @@
+{
+  "campaign_id": "cmp_20261203_044336_42",
+  "created_at": "2026-12-03T04:43:36.950087+00:00",
+  "tasks": [
+    {
+      "task_id": "BENCH-021",
+      "task_version": "1.0.0"
+    },
+    {
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0"
+    }
+  ],
+  "arms": [
+    "baseline",
+    "icm_v3",
+    "icm_staged"
+  ],
+  "arm_configs": {
+    "baseline": {
+      "arm": "baseline",
+      "model": "gpt-6-luna",
+      "description": "Arm A: Unconstrained single-session baseline",
+      "governance_instructions": null,
+      "skills": [],
+      "subagents": []
+    },
+    "icm_v3": {
+      "arm": "icm_v3",
+      "model": "gpt-6-luna",
+      "description": "Arm F: ICM v3 (next-generation staged governance)",
+      "governance_instructions": "Enforce ICM v3 staged governance contract.",
+      "skills": [
+        "ai-lab"
+      ],
+      "subagents": []
+    },
+    "icm_staged": {
+      "arm": "icm_staged",
+      "model": "gpt-6-luna",
+      "description": "Arm G: ICM staged pipeline with explicit stage checkpoints",
+      "governance_instructions": "Enforce ICM staged pipeline with explicit per-stage checkpoints.",
+      "skills": [
+        "ai-lab"
+      ],
+      "subagents": []
+    }
+  },
+  "repetitions": 1,
+  "random_seed": 42,
+  "cache_conditions": [
+    "cold"
+  ],
+  "manifest_hash": "ec32f7da2627c8d95bf50fcc77e96499fea271e0337024803a3a2ac27bf01d2d",
+  "slots": [
+    {
+      "slot_id": "cmp_20261203_044336_42_BENCH-021_rep1_icm_v3_cold",
+      "campaign_id": "cmp_20261203_044336_42",
+      "task_id": "BENCH-021",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "icm_v3",
+      "planned_order": 1,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6-luna",
+      "model_settings": {
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 1003,
+      "cost_usd": 0.01276,
+      "cost_status": "usage_estimate",
+      "input_tokens": 503458,
+      "output_tokens": 8915,
+      "thinking_tokens": 2152,
+      "cache_read_tokens": 479104,
+      "total_tokens": 512373,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-021_gpt-6-luna_icm_v3_run1_1796273040.ndjson",
+      "evidence_hash": "bc85815d41eed2a69c9360bd8727e99556b303672e882832c7626989d07d7d18",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_044336_42_BENCH-021_rep1_baseline_cold",
+      "campaign_id": "cmp_20261203_044336_42",
+      "task_id": "BENCH-021",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "baseline",
+      "planned_order": 2,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6-luna",
+      "model_settings": {
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 1004,
+      "cost_usd": 0.015631,
+      "cost_status": "usage_estimate",
+      "input_tokens": 555945,
+      "output_tokens": 9266,
+      "thinking_tokens": 4073,
+      "cache_read_tokens": 518144,
+      "total_tokens": 565211,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-021_gpt-6-luna_baseline_run1_1796273237.ndjson",
+      "evidence_hash": "7b433123e09252c8e34ac064cf811e7a4bda648cbf474fcc50067bf014195b11",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_044336_42_BENCH-021_rep1_icm_staged_cold",
+      "campaign_id": "cmp_20261203_044336_42",
+      "task_id": "BENCH-021",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "icm_staged",
+      "planned_order": 3,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6-luna",
+      "model_settings": {
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "passed",
+      "run_id": 1005,
+      "cost_usd": 0.023343,
+      "cost_status": "usage_estimate",
+      "input_tokens": 865206,
+      "output_tokens": 12000,
+      "thinking_tokens": 4286,
+      "cache_read_tokens": 792448,
+      "total_tokens": 877206,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [
+        "phase1_plan_missing"
+      ],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-021_gpt-6-luna_icm_staged_run1_1796273434.ndjson",
+      "evidence_hash": "bec4a2906da77073a273331d26fae3dd9f28ba6a5fbf90650567aa5543c81d2b",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_044336_42_BENCH-024_rep1_icm_staged_cold",
+      "campaign_id": "cmp_20261203_044336_42",
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "icm_staged",
+      "planned_order": 4,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6-luna",
+      "model_settings": {
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 1006,
+      "cost_usd": 0.01482,
+      "cost_status": "usage_estimate",
+      "input_tokens": 537240,
+      "output_tokens": 9172,
+      "thinking_tokens": 3428,
+      "cache_read_tokens": 502272,
+      "total_tokens": 546412,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [
+        "phase1_plan_missing"
+      ],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-024_gpt-6-luna_icm_staged_run1_1796273716.ndjson",
+      "evidence_hash": "71c910bbc9c501a99429909f04d80ce6e82e7352641b3766ea372d6738319ad9",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_044336_42_BENCH-024_rep1_icm_v3_cold",
+      "campaign_id": "cmp_20261203_044336_42",
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "icm_v3",
+      "planned_order": 5,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6-luna",
+      "model_settings": {
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 1007,
+      "cost_usd": 0.010704,
+      "cost_status": "usage_estimate",
+      "input_tokens": 191898,
+      "output_tokens": 5862,
+      "thinking_tokens": 2926,
+      "cache_read_tokens": 143104,
+      "total_tokens": 197760,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-024_gpt-6-luna_icm_v3_run1_1796273928.ndjson",
+      "evidence_hash": "06ffa7ef1e28a160a00fbc9abf6ebf13d9e757917cb05dfc732d8a8e3d106ea1",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    },
+    {
+      "slot_id": "cmp_20261203_044336_42_BENCH-024_rep1_baseline_cold",
+      "campaign_id": "cmp_20261203_044336_42",
+      "task_id": "BENCH-024",
+      "task_version": "1.0.0",
+      "repetition_index": 1,
+      "arm": "baseline",
+      "planned_order": 6,
+      "cache_condition": "cold",
+      "intended_cache_condition": "cold",
+      "observed_cache_condition": "unknown",
+      "model": "gpt-6-luna",
+      "model_settings": {
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "resource_budget": {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10
+      },
+      "status": "completed",
+      "execution_status": "completed",
+      "verification_status": "failed",
+      "run_id": 1008,
+      "cost_usd": 0.008908,
+      "cost_status": "usage_estimate",
+      "input_tokens": 256844,
+      "output_tokens": 6467,
+      "thinking_tokens": 2627,
+      "cache_read_tokens": 236928,
+      "total_tokens": 263311,
+      "duration_seconds": null,
+      "num_turns": null,
+      "exclusion_reasons": [],
+      "source_kind": "live",
+      "evidence_status": "unverified",
+      "is_simulation": 0,
+      "evidence_ref": "experiments/evidence/live_BENCH-024_gpt-6-luna_baseline_run1_1796274053.ndjson",
+      "evidence_hash": "838d837197949173d293ec8b79148fa5c68c6b435a272c8b098ae43dcb544815",
+      "error_message": null,
+      "notes": null,
+      "quality_scores": null
+    }
+  ]
+}
