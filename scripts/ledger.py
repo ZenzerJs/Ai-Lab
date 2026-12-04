@@ -1604,8 +1604,9 @@ def calculate_cost_detailed(
 
     thinking = thinking_tokens or 0
     thinking_cost = 0.0
-    if thinking > 0:
-        thinking_billed_as = rates.get("thinking_billed_as")
+    thinking_billed_as = rates.get("thinking_billed_as")
+    # Some providers report reasoning as a subset of total output.
+    if thinking > 0 and thinking_billed_as != "included_in_output":
         thinking_rate = rates.get("thinking_usd_per_mtok")
         if thinking_billed_as == "output":
             thinking_cost = thinking * rates["output_usd_per_mtok"]
