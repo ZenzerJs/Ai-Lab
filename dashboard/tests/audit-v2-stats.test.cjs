@@ -247,7 +247,10 @@ test('UI components surface preliminary badges, n=, BH FDR, matched ICM-Lite, to
   assert.match(analyticsHtml, /ICM-Lite vs Baseline \(matched shared tasks only\)/);
 
   const overviewHtml = renderToStaticMarkup(React.createElement(Overview, { data: enriched }));
-  assert.match(overviewHtml, /-1\.5% savings/);
+  const costStat = (snapshot.headline?.stats || []).find((s) => s.id === 'cost_reduction');
+  const expectedCostLabel = costStat.signed_cost_label || formatSignedCostChange(costStat.value);
+  assert.match(expectedCostLabel, /^[+-]\d+\.\d+% (savings|cost)$/);
+  assert.ok(overviewHtml.includes(expectedCostLabel), `Overview should render ${expectedCostLabel}`);
   assert.match(overviewHtml, /macro_average/);
   assert.match(overviewHtml, /suite present, unmeasured/);
 
