@@ -1048,7 +1048,10 @@ def evaluate_run_eligibility(
         if r_item not in all_reasons:
             all_reasons.append(r_item)
 
-    if (not provenance_valid or not is_cost_complete) and category == "measured":
+    # A staged run without its planned handoff measures a different procedure.
+    # Keep verified evidence and cost, but exclude it from measured comparisons.
+    missing_staged_plan = "phase1_plan_missing" in stored_reasons_parsed
+    if (not provenance_valid or not is_cost_complete or missing_staged_plan) and category == "measured":
         category = "historical"
 
     is_measurement_eligible = bool(category == "measured" and exec_status in ("completed", "") and is_cost_complete)
@@ -1601,8 +1604,9 @@ def calculate_cost_detailed(
 
     thinking = thinking_tokens or 0
     thinking_cost = 0.0
-    if thinking > 0:
-        thinking_billed_as = rates.get("thinking_billed_as")
+    thinking_billed_as = rates.get("thinking_billed_as")
+    # Some providers report reasoning as a subset of total output.
+    if thinking > 0 and thinking_billed_as != "included_in_output":
         thinking_rate = rates.get("thinking_usd_per_mtok")
         if thinking_billed_as == "output":
             thinking_cost = thinking * rates["output_usd_per_mtok"]

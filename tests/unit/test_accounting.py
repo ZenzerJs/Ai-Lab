@@ -185,6 +185,28 @@ def test_acc_04_thinking_tokens_undocumented_billing_unavailable(tmp_path: Path)
     conn.close()
 
 
+@pytest.mark.parametrize(
+    ("model", "expected_cost"),
+    [
+        ("gpt-6.2-sol", 0.702),
+        ("gpt-6-luna", 0.0352),
+    ],
+)
+def test_codex_reasoning_is_included_in_output_cost(tmp_path: Path, model, expected_cost):
+    with ledger.get_connection(tmp_path / "codex_pricing.db") as conn:
+        ledger.seed_pricing(conn=conn)
+        result = ledger.calculate_cost_detailed(
+            input_tokens=120_000,
+            cache_read_tokens=20_000,
+            output_tokens=50_000,
+            thinking_tokens=10_000,
+            model=model,
+            conn=conn,
+        )
+    assert result["cost_status"] == "usage_estimate"
+    assert result["cost_usd"] == pytest.approx(expected_cost)
+
+
 def test_acc_05_missing_model_rate_unavailable(tmp_path: Path):
     """
     ACC-05: Model rate is absent.
