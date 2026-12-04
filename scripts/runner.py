@@ -2050,9 +2050,12 @@ def _build_cli_command(
 ) -> List[str]:
     """Build invocation arguments for the legacy agy and OpenAI Codex CLIs."""
     if _is_codex_cli(cmd_bin):
+        effort = os.environ.get("AI_LAB_CODEX_REASONING_EFFORT")
+        overrides = ["-c", f"model_reasoning_effort={json.dumps(effort)}"] if effort else []
         return [
-            cmd_bin, "exec", "--json", "--cd", str(workspace_path),
-            "--sandbox", "workspace-write", "--model", model, "--ephemeral", prompt,
+            cmd_bin, "exec", "--json", "--skip-git-repo-check", "--cd", str(workspace_path),
+            "--add-dir", str(workspace_path),
+            "--sandbox", "workspace-write", "--model", model, "--ephemeral", *overrides, prompt,
         ]
     return [
         cmd_bin, "-p", prompt, "--output-format", "stream-json", "--model", model,
@@ -2091,6 +2094,7 @@ def _normalize_codex_events(lines: List[str]) -> List[str]:
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "cache_read_tokens": cached,
+                "thinking_tokens": usage.get("reasoning_output_tokens"),
             }
             # OpenAI pricing uses cache_read_tokens as a subset of input_tokens.
             normalized.append(json.dumps({"type": "turn", "turn": turn_number, "usage": mapped_usage}))
@@ -2144,6 +2148,7 @@ def _extract_phase1_plan_text(
 ) -> Tuple[str, bool]:
     """Extract compact plan text from Phase 1 NDJSON and cap at ``max_chars``."""
     result_response: Optional[str] = None
+    codex_response: Optional[str] = None
     text_deltas: List[str] = []
     direct_contents: List[str] = []
     dedup_steps: Dict[Any, Dict[str, Any]] = {}
@@ -2191,15 +2196,15 @@ def _extract_phase1_plan_text(
             item = ev.get("item")
             if isinstance(item, dict) and item.get("type") == "agent_message":
                 msg_text = item.get("text")
-                if isinstance(msg_text, str) and msg_text.strip():
-                    direct_contents.append(msg_text)
-                else:
-                    c = _extract_content_text(item.get("content"))
-                    if c:
-                        direct_contents.append(c)
+                if not isinstance(msg_text, str) or not msg_text.strip():
+                    msg_text = _extract_content_text(item.get("content"))
+                if msg_text.strip():
+                    codex_response = msg_text
 
     if result_response is not None:
         plan_text = result_response
+    elif codex_response is not None:
+        plan_text = codex_response
     elif text_deltas:
         plan_text = "".join(text_deltas)
     else:
@@ -2315,14 +2320,15 @@ def _invoke_cli_phase(
     evidence_ref = _resolve_evidence_ref(evidence_file)
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
+    adapter_name = "subset" if _is_codex_cli(cmd_bin) else None
     telemetry_lines = (
         _normalize_codex_events(stdout_lines)
-        if _is_codex_cli(cmd_bin)
+        if adapter_name is not None
         else stdout_lines
     )
     cost_status: Optional[str] = None
     try:
-        parsed = ledger.validate_and_parse_telemetry(telemetry_lines)
+        parsed = ledger.validate_and_parse_telemetry(telemetry_lines, adapter_name=adapter_name)
     except ledger.TelemetryValidationError:
         valid_lines = []
         for raw in telemetry_lines:
@@ -2335,7 +2341,7 @@ def _invoke_cli_phase(
                     valid_lines.append(s)
             except json.JSONDecodeError:
                 continue
-        parsed = ledger.validate_and_parse_telemetry(valid_lines)
+        parsed = ledger.validate_and_parse_telemetry(valid_lines, adapter_name=adapter_name)
         if "partial_telemetry" not in phase_exclusions:
             phase_exclusions.append("partial_telemetry")
         cost_status = "incomplete"
