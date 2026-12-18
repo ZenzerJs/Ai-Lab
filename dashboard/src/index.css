@@ -1289,7 +1289,8 @@ code {
   white-space: nowrap;
   font-weight: 600;
 }
-.segmented-control button[aria-pressed="true"] {
+.segmented-control button[aria-pressed="true"],
+.segmented-control button[aria-selected="true"] {
   background: var(--paper);
   color: var(--iris);
   box-shadow: 0 1px 4px #24294410;
