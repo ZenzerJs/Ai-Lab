@@ -111,12 +111,12 @@ export function bootstrapPercentCI(
   ];
 }
 
-// Per-suite bootstrap CI for one arm vs baseline: strictly pairs
-// comparison-eligible priced runs on (task_id, model, run_index, evaluator_hash).
-export function suiteBootstrapCI(
+// Strict pairing of comparison-eligible priced runs for one arm vs baseline
+// on (task_id, model, run_index, evaluator_hash).
+export function suiteBootstrapPairs(
   task: TaskSummaryItem,
   armName: string,
-): [number, number] | null {
+): [number, number][] {
   const base = task.arms.baseline?.runs || [];
   const gov = task.arms[armName]?.runs || [];
   const eligible = (r: RunRecord) =>
@@ -132,7 +132,16 @@ export function suiteBootstrapCI(
     const b = baseByKey.get(key(r));
     if (b !== undefined) pairs.push([b, r.cost_usd as number]);
   }
-  return bootstrapPercentCI(pairs);
+  return pairs;
+}
+
+// Per-suite bootstrap CI for one arm vs baseline: strictly pairs
+// comparison-eligible priced runs on (task_id, model, run_index, evaluator_hash).
+export function suiteBootstrapCI(
+  task: TaskSummaryItem,
+  armName: string,
+): [number, number] | null {
+  return bootstrapPercentCI(suiteBootstrapPairs(task, armName));
 }
 
 export const experimentNames: Record<string, string> = {

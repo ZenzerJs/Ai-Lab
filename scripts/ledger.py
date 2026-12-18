@@ -869,6 +869,7 @@ def validate_and_parse_telemetry(
 def validate_evidence_file(
     file_path: Any,
     expected_hash: Optional[str] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Validate a referenced evidence artifact.
@@ -882,15 +883,26 @@ def validate_evidence_file(
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+    cache_key: Optional[Tuple[str, Optional[str]]] = None
+    if evidence_cache is not None:
+        cache_key = (os.path.abspath(os.fspath(file_path)), expected_hash)
+        cached = evidence_cache.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+
     path = Path(file_path)
     if not path.is_file():
-        return {
+        result = {
             "status": "missing",
             "is_valid": False,
             "exclusion_reason": "evidence_file_missing",
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+        if evidence_cache is not None and cache_key is not None:
+            evidence_cache[cache_key] = result
+            return dict(result)
+        return result
     try:
         h = hashlib.sha256()
         with open(path, "rb") as f:
@@ -898,31 +910,43 @@ def validate_evidence_file(
                 h.update(chunk)
         actual_hash = h.hexdigest()
     except (OSError, PermissionError) as exc:
-        return {
+        result = {
             "status": "unreadable",
             "is_valid": False,
             "exclusion_reason": f"evidence_file_unreadable: {exc}",
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+        if evidence_cache is not None and cache_key is not None:
+            evidence_cache[cache_key] = result
+            return dict(result)
+        return result
 
     if expected_hash:
         if actual_hash.lower() != expected_hash.lower():
-            return {
+            result = {
                 "status": "invalid",
                 "is_valid": False,
                 "exclusion_reason": "evidence_hash_mismatch",
                 "actual_hash": actual_hash,
                 "expected_hash": expected_hash,
             }
+            if evidence_cache is not None and cache_key is not None:
+                evidence_cache[cache_key] = result
+                return dict(result)
+            return result
 
-    return {
+    result = {
         "status": "verified",
         "is_valid": True,
         "exclusion_reason": None,
         "actual_hash": actual_hash,
         "expected_hash": expected_hash or actual_hash,
     }
+    if evidence_cache is not None and cache_key is not None:
+        evidence_cache[cache_key] = result
+        return dict(result)
+    return result
 
 
 def _resolve_evidence_file_path(ev_ref: Any) -> Path:
@@ -1051,8 +1075,8 @@ def evaluate_run_provenance(
 def evaluate_run_eligibility(
     run: Mapping[str, Any],
     capture_policy: str = "approved",
-    provenance: Optional[Mapping[str, Any]] = None,
     evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    provenance: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Shared eligibility, provenance validation, cost completeness, and correctness evaluation rules.
@@ -1671,6 +1695,7 @@ class LedgerSnapshot:
         *,
         runs: Sequence[Mapping[str, Any]],
         pricing_rows: Sequence[Mapping[str, Any]],
+        evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
         capture_policy: str = "approved",
     ) -> None:
         object.__setattr__(self, "_frozen", False)
@@ -1691,7 +1716,8 @@ class LedgerSnapshot:
         )
 
         # Pre-validate provenance once per run with per-snapshot evidence deduplication
-        evidence_cache: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        if evidence_cache is None:
+            evidence_cache = {}
         prov_by_obj: Dict[int, Mapping[str, Any]] = {}
         prov_by_id: Dict[int, Mapping[str, Any]] = {}
         run_by_id: Dict[int, Mapping[str, Any]] = {}
@@ -1954,8 +1980,50 @@ class LedgerSnapshot:
         return self._runs_by_task.get(task_id, ())
 
 
-def get_pricing(model: str, conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Retrieve pricing rates for a given model from DB, auto-seeding if needed."""
+def get_pricing(
+    model: str,
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Retrieve pricing rates for a given model from DB (or pricing_cache), auto-seeding if needed."""
+    if pricing_cache is not None:
+        if model in pricing_cache:
+            return dict(pricing_cache[model])
+        base = base_model_id(model)
+        if base != model and base in pricing_cache:
+            return dict(pricing_cache[base])
+
+        # Run auto-seed check only when a declared model is absent from the cache.
+        try:
+            declared = _declared_pricing_models()
+            if model in declared or base in declared:
+                should_close_seed = False
+                seed_conn = conn
+                if seed_conn is None:
+                    seed_conn = get_connection(db_path)
+                    should_close_seed = True
+                try:
+                    seed_pricing(conn=seed_conn)
+                    seed_cursor = seed_conn.cursor()
+                    seed_cursor.execute("SELECT * FROM pricing")
+                    for r in seed_cursor.fetchall():
+                        pricing_cache[r["model"]] = dict(r)
+                finally:
+                    if should_close_seed:
+                        seed_conn.close()
+                if model in pricing_cache:
+                    return dict(pricing_cache[model])
+                if base != model and base in pricing_cache:
+                    return dict(pricing_cache[base])
+        except Exception:
+            pass
+
+        raise ValueError(
+            f"Pricing not found for model '{model}'. "
+            f"Add rates to config/PRICING.json and re-run seed."
+        )
+
     should_close = False
     if conn is None:
         conn = get_connection(db_path)
@@ -2012,6 +2080,7 @@ def calculate_cost_detailed(
     db_path: Optional[Path] = None,
     is_simulation: bool = False,
     is_partial: bool = False,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
     snapshot: Optional["LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """
@@ -2027,7 +2096,7 @@ def calculate_cost_detailed(
         }
 
     try:
-        rates = snapshot.get_pricing(model) if snapshot is not None else get_pricing(model, conn=conn, db_path=db_path)
+        rates = snapshot.get_pricing(model) if snapshot is not None else get_pricing(model, conn=conn, db_path=db_path, pricing_cache=pricing_cache)
     except ValueError:
         return {
             "cost_usd": None,
@@ -3014,10 +3083,22 @@ def _compute_task_summary_with_rows(
     include_all: bool = False,
     capture_policy: str = "approved",
     model_filter: Optional[str] = None,
+    preloaded_rows: Optional[List[Dict[str, Any]]] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
     snapshot: Optional["LedgerSnapshot"] = None,
     include_task_details: bool = True,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Internal helper returning (task_summary_dict, enriched_rows)."""
+    if snapshot is None and preloaded_rows is not None:
+        snapshot = LedgerSnapshot(
+            runs=preloaded_rows,
+            pricing_rows=list(pricing_cache.values()) if pricing_cache is not None else [
+                dict(row) for row in conn.execute("SELECT * FROM pricing")
+            ] if conn is not None else [],
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+        )
     if snapshot is None:
         if conn is None:
             raise ValueError("Either conn or snapshot must be provided")
@@ -3404,11 +3485,23 @@ def cumulative_savings(
     model_override: Optional[str] = None,
     include_mock: bool = False,
     capture_policy: str = "approved",
+    preloaded_runs: Optional[List[Dict[str, Any]]] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
     snapshot: Optional["LedgerSnapshot"] = None,
     include_task_details: bool = True,
 ) -> Dict[str, Any]:
     """Compute total measured savings across all tasks using shared eligibility."""
     should_close = False
+    if snapshot is None and preloaded_runs is not None:
+        snapshot = LedgerSnapshot(
+            runs=preloaded_runs,
+            pricing_rows=list(pricing_cache.values()) if pricing_cache is not None else [
+                dict(row) for row in conn.execute("SELECT * FROM pricing")
+            ] if conn is not None else [],
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+        )
     if snapshot is None:
         if conn is None:
             conn = get_connection(db_path)

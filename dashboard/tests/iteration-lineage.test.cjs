@@ -251,6 +251,15 @@ test('IterationLineage SSR renders snapshot, unpriced tool fallback, and empty s
   assert.ok(html.includes(`Show unpriced quality cohorts (${unpricedCount})`));
   assert.doesNotMatch(html, /gemini-4-neon-devin/);
   assert.doesNotMatch(html, />icm_lite</);
+  assert.match(html, /<svg[^>]*role="group"[^>]*class="lineage-svg"/);
+  assert.doesNotMatch(html, /<svg[^>]*role="img"[^>]*class="lineage-svg"/);
+  assert.match(html, /<g aria-hidden="true">/);
+  assert.match(html, /<button[^>]*type="button"[^>]*class="lineage-bar-row[^"]*"[^>]*aria-pressed="false"/);
+  const allVersionsHtml = html.split('<details class="lineage-all-versions">')[1] || '';
+  assert.match(
+    allVersionsHtml,
+    /<button[^>]*type="button"[^>]*class="lineage-card-trigger"[^>]*aria-pressed="false"/,
+  );
   assert.equal(readDestination(), 'overview');
 
   const unpricedOnly = {

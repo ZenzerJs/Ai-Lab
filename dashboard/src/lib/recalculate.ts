@@ -44,8 +44,22 @@ export function deriveDataForModel(
   });
 
   // 2. Recalculate tasks
+  const runsByTaskId = new Map<string, RunRecord[]>();
+  for (const r of updatedRuns) {
+    let list = runsByTaskId.get(r.task_id);
+    if (!list) {
+      list = [];
+      runsByTaskId.set(r.task_id, list);
+    }
+    list.push(r);
+  }
+  const preferredArmByTaskId = new Map<string, string | undefined>();
+
   const updatedTasks: TaskSummaryItem[] = data.tasks.map((t) => {
-    const taskRuns = updatedRuns.filter((r) => r.task_id === t.task_id);
+    if (!preferredArmByTaskId.has(t.task_id)) {
+      preferredArmByTaskId.set(t.task_id, t.governed_arm);
+    }
+    const taskRuns = runsByTaskId.get(t.task_id) || [];
 
     const updateArm = (armRuns: RunRecord[], prevArm?: ArmStats): ArmStats | undefined => {
       if (!prevArm || armRuns.length === 0) return prevArm;
@@ -144,7 +158,7 @@ export function deriveDataForModel(
       const ridx = Number(ridxStr);
       const arms = indexes[ridx];
       const bRun = arms.baseline;
-      const preferred = data.tasks.find((task) => task.task_id === tid)?.governed_arm;
+      const preferred = preferredArmByTaskId.get(tid);
       const gArmName = selectGovernedArmName(arms, preferred);
       const gRun = gArmName ? arms[gArmName] : undefined;
 

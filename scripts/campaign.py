@@ -846,12 +846,14 @@ def _evaluate_slot_eligibility(
 def _precompute_slot_empirical_map(
     slots: List[CampaignSlot],
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
     snapshot: Optional["ledger.LedgerSnapshot"] = None,
 ) -> Dict[int, bool]:
     """Precompute empirical-measured eligibility once per slot without repeated disk hashing."""
     policy_norm = (capture_policy or "approved").lower()
     use_snapshot = snapshot is not None and snapshot.capture_policy == policy_norm
-    evidence_cache: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+    if evidence_cache is None:
+        evidence_cache = {}
     result: Dict[int, bool] = {}
 
     for slot in slots:
@@ -971,11 +973,11 @@ def _compute_arm_metrics(
             empirical_cache = _precompute_slot_empirical_map(arm_slots, capture_policy=capture_policy)
         cost_eligible_slots = [
             s for s in arm_slots
-            if _is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache)
+            if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
         ]
         cost_excluded_slots = [
             s for s in arm_slots
-            if not (_is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache))
+            if not (_is_slot_cost_eligible(s) and empirical_cache[id(s)])
         ]
     else:
         cost_eligible_slots = [s for s in arm_slots if _is_slot_cost_eligible(s)]
@@ -985,7 +987,7 @@ def _compute_arm_metrics(
     for s in cost_excluded_slots:
         if s.status != "completed":
             cost_exclusion_reasons.append(f"status_{s.status}")
-        elif empirical_only and not _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache):
+        elif empirical_only and not empirical_cache[id(s)]:
             cost_exclusion_reasons.append("mixed_population_fixture_excluded")
         elif s.input_tokens is None or s.output_tokens is None:
             cost_exclusion_reasons.append("missing_usage_telemetry")
@@ -1015,15 +1017,15 @@ def _compute_arm_metrics(
     if empirical_only:
         executed_with_cost = [
             s for s in executed_slots
-            if _slot_has_valid_cost(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache)
+            if _slot_has_valid_cost(s) and empirical_cache[id(s)]
         ]
         executed_missing_cost = [
             s for s in executed_slots
-            if not (_slot_has_valid_cost(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache))
+            if not (_slot_has_valid_cost(s) and empirical_cache[id(s)])
         ]
         cost_eligible_passed = [
             s for s in passed_slots
-            if _is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache)
+            if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
         ]
     else:
         executed_with_cost = [s for s in executed_slots if _slot_has_valid_cost(s)]
@@ -1165,12 +1167,12 @@ def _compute_savings_and_pairs(
                 b_cost_ok = (
                     b_s is not None
                     and _is_slot_cost_eligible(b_s)
-                    and (not empirical_only or _is_slot_empirical_measured(b_s, capture_policy=capture_policy, empirical_cache=empirical_cache))
+                    and (not empirical_only or empirical_cache[id(b_s)])
                 )
                 g_cost_ok = (
                     g_s is not None
                     and _is_slot_cost_eligible(g_s)
-                    and (not empirical_only or _is_slot_empirical_measured(g_s, capture_policy=capture_policy, empirical_cache=empirical_cache))
+                    and (not empirical_only or empirical_cache[id(g_s)])
                 )
 
                 if (
@@ -1245,7 +1247,7 @@ def _compute_single_stratum_summary(
     # Finding 1: Empirical measurement eligibility via shared ledger rules
     empirical_measured_slots = [
         s for s in stratum_slots
-        if _is_slot_empirical_measured(s, capture_policy=capture_policy, empirical_cache=empirical_cache)
+        if empirical_cache[id(s)]
     ]
     has_measured_data = len(empirical_measured_slots) > 0
     is_demo_report = (not has_measured_data) and (total_executed > 0 or any(s.cost_usd is not None for s in stratum_slots))
@@ -1333,6 +1335,7 @@ def generate_campaign_report(
     pooling_method: str = "macro_average",  # "macro_average" or "micro_sum"
     strict_manifest: bool = True,
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
     snapshot: Optional["ledger.LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """
@@ -1609,6 +1612,7 @@ def generate_campaign_report(
     empirical_cache = _precompute_slot_empirical_map(
         active_slots,
         capture_policy=capture_policy,
+        evidence_cache=evidence_cache,
         snapshot=snapshot,
     )
 
