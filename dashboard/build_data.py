@@ -83,29 +83,7 @@ def get_build_identity() -> str:
 
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
-    if not text:
-        return text
-    # Windows user paths (both backslash and forward slash)
-    cleaned = re.sub(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]", lambda _: r".../...", text)
-    # Unix user paths
-    cleaned = re.sub(r"/(?:home|Users)/[^/]+/", lambda _: ".../", cleaned)
-    # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = re.sub(
-        r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
-        lambda _: "[REDACTED_SECRET]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    # Provider-specific key tokens:
-    # Google AI Studio / Gemini: AIzaSy...
-    cleaned = re.sub(r"AIzaSy[a-zA-Z0-9_-]{30,}", "[REDACTED_SECRET]", cleaned)
-    # Anthropic API Key: sk-ant-...
-    cleaned = re.sub(r"sk-ant-[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = re.sub(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = re.sub(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})", "[REDACTED_SECRET]", cleaned)
-    return cleaned
+    return ledger.sanitize_export_text(text)
 
 
 def sanitize_export_payload(obj: Any) -> Any:
@@ -934,30 +912,15 @@ def build_data_payload(
     """Extract and structure data for the local dashboard using shared ledger helpers."""
     conn = ledger.get_connection(db_path)
     try:
-        # Fetch pricing once and build per-export pricing_cache
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pricing")
-        pricing_rows = [dict(r) for r in cursor.fetchall()]
-        pricing_cache: Dict[str, Dict[str, Any]] = {
-            r["model"]: dict(r) for r in pricing_rows if r.get("model")
-        }
+        # Load pricing and runs once into an immutable snapshot with pre-validated provenance
+        snapshot = ledger.LedgerSnapshot.from_connection(conn, capture_policy=capture_policy)
+        pricing_rows = [dict(r) for r in snapshot.pricing_rows]
 
-        # Fetch all runs once without task-prefix bias (keep raw_runs unmutated across passes)
-        cursor.execute("SELECT * FROM runs ORDER BY id ASC")
-        raw_runs = [dict(r) for r in cursor.fetchall()]
+        # Fetch cumulative metrics via shared helper backed by the snapshot
+        cum = ledger.cumulative_savings(snapshot=snapshot, capture_policy=capture_policy)
 
-        # Per-export evidence hash cache shared across ledger, enrichment, and campaign loops
-        evidence_cache: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
-
-        # Fetch cumulative metrics via shared helper
-        cum = ledger.cumulative_savings(
-            conn=conn,
-            db_path=db_path,
-            capture_policy=capture_policy,
-            preloaded_runs=raw_runs,
-            pricing_cache=pricing_cache,
-            evidence_cache=evidence_cache,
-        )
+        # Working copies of all runs in id ASC order without task-prefix bias
+        raw_runs = [dict(r) for r in snapshot.runs]
 
         ordered_models, hidden_models, show_if_recorded = _load_pricing_display_config()
         order_index = {m: idx for idx, m in enumerate(ordered_models)}
@@ -978,10 +941,9 @@ def build_data_payload(
         # Process each run through shared eligibility and accounting
         task_pairs: Dict[Tuple[str, str], Dict[int, Dict[str, Any]]] = {}
         processed_runs: List[Dict[str, Any]] = []
-        enriched_runs: List[Dict[str, Any]] = []
 
-        for raw_r in raw_runs:
-            r = dict(raw_r)
+        for idx, r in enumerate(raw_runs):
+            raw_proxy = snapshot.runs[idx]
             is_row_partial = (r.get("cost_status") == "incomplete") or (
                 isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
             )
@@ -991,11 +953,9 @@ def build_data_payload(
                 r["output_tokens"],
                 r["model"],
                 thinking_tokens=r.get("thinking_tokens"),
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 is_simulation=bool(r.get("is_simulation", 0)),
                 is_partial=is_row_partial,
-                pricing_cache=pricing_cache,
             )
             if r.get("cost_status") in ("unavailable", "incomplete"):
                 pass
@@ -1008,10 +968,18 @@ def build_data_payload(
             r["source_kind"] = r.get("source_kind") or "unknown"
             r["evidence_status"] = r.get("evidence_status") or "unverified"
 
+            prov = (
+                snapshot.get_provenance(raw_proxy)
+                if (
+                    r["source_kind"] == raw_proxy.get("source_kind")
+                    and r["evidence_status"] == raw_proxy.get("evidence_status")
+                )
+                else None
+            )
             elig = ledger.evaluate_run_eligibility(
                 r,
                 capture_policy=capture_policy,
-                evidence_cache=evidence_cache,
+                provenance=prov,
             )
             r["is_eligible"] = elig["is_eligible"]
             r["is_comparison_eligible"] = elig["is_comparison_eligible"]
@@ -1020,7 +988,6 @@ def build_data_payload(
             r["_provenance_valid"] = elig["provenance_valid"]
             r["_is_cost_complete"] = elig["is_cost_complete"]
 
-            enriched_runs.append(r)
             public_r = ledger.to_public_run(r)
             processed_runs.append(public_r)
 
@@ -1076,13 +1043,10 @@ def build_data_payload(
         for p in simulator_pricing_rows:
             m = p["model"]
             m_cum = ledger.cumulative_savings(
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 model_override=m,
                 capture_policy=capture_policy,
-                preloaded_runs=raw_runs,
-                pricing_cache=pricing_cache,
-                evidence_cache=evidence_cache,
+                include_task_details=False,
             )
             cascade.append({
                 "model": m,
@@ -1115,12 +1079,9 @@ def build_data_payload(
         campaign_rep = None
         try:
             campaign_rep = campaign.generate_campaign_report(
-                runs=raw_runs,
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 strict_manifest=False,
                 capture_policy=capture_policy,
-                evidence_cache=evidence_cache,
             )
             if campaign_rep and campaign_rep.get("is_demo_report"):
                 is_demo_report = True
@@ -1146,7 +1107,7 @@ def build_data_payload(
             except TypeError:
                 q_rep = evaluate_all()
             outlines = _build_multi_file_outlines(cum.get("tasks", []))
-            tool_errors = _compute_db_tool_errors(enriched_runs)
+            tool_errors = _compute_db_tool_errors(raw_runs)
             quality_block = {
                 "has_data": bool(q_rep.get("tasks")),
                 "tasks": q_rep["tasks"],
@@ -1157,7 +1118,7 @@ def build_data_payload(
         except Exception:
             quality_block = None
 
-        iteration_lineage = build_iteration_lineage(enriched_runs, pricing_rows)
+        iteration_lineage = build_iteration_lineage(raw_runs, pricing_rows)
 
         tasks = cum.get("tasks", [])
         cumulative_summary = {k: v for k, v in cum.items() if k != "tasks"}
