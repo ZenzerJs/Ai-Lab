@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ArrowUpRight, ChevronDown, FlaskConical, Search, Sigma } from "lucide-react";
 import { DashboardPayload, RunRecord, TaskSummaryItem } from "../../types";
 import {
@@ -70,7 +70,7 @@ function EffectBadges({ stats }: { stats: PairedStats }) {
   );
 }
 
-export default function Analytics({ data }: { data: DashboardPayload }) {
+const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) {
   const [scope, setScope] = useState<CostScope>("all");
   const [suiteQuery, setSuiteQuery] = useState("");
   const [showAllEffects, setShowAllEffects] = useState(false);
@@ -571,4 +571,6 @@ export default function Analytics({ data }: { data: DashboardPayload }) {
       </p>
     </>
   );
-}
+});
+
+export default Analytics;

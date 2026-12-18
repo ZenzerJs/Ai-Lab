@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -9,14 +9,97 @@ import {
   Search,
 } from "lucide-react";
 import { ArmStats, DashboardPayload, TaskSummaryItem } from "../../types";
-import { armNames, experimentNames, finite, governedArm, suiteBootstrapCI } from "../../lib/workspace";
-import { isPricedRun, pairedDiffStats, suitePairsDetailed } from "../../lib/analytics";
+import {
+  armNames,
+  bootstrapPercentCI,
+  experimentNames,
+  finite,
+  governedArm,
+  suiteBootstrapPairs,
+} from "../../lib/workspace";
+import {
+  isPricedRun,
+  pairedDiffStats,
+  PairedStats,
+  PairMatchResult,
+  suitePairsDetailed,
+} from "../../lib/analytics";
 import { formatArm, formatCurrency, formatSignedPercent, formatTokens } from "../../lib/formatters";
+import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
+
+type ExperimentsView = "runs" | "quality";
 
 const PAGE_SIZE = 12;
 
-export default function Experiments({ data }: { data: DashboardPayload }) {
-  const [view, setView] = useState<"runs" | "quality">("runs");
+export interface TaskArmMetrics {
+  arms: string[];
+  governedNames: string[];
+  pairMatchByArm: Record<string, PairMatchResult>;
+  statsByArm: Record<string, PairedStats | null>;
+  ciByArm: Record<string, [number, number] | null>;
+}
+
+function pairsEqual(a: [number, number][], b: [number, number][]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
+  }
+  return true;
+}
+
+export function computeTaskArmMetrics(
+  tasks: TaskSummaryItem[] | undefined,
+  isDemoReport?: boolean,
+  isSimulation?: boolean,
+): Map<TaskSummaryItem, TaskArmMetrics> {
+  const result = new Map<TaskSummaryItem, TaskArmMetrics>();
+  for (const task of tasks || []) {
+    const baseline = task.arms.baseline;
+    const governed = governedArm(task);
+    const measured =
+      !isDemoReport &&
+      !isSimulation &&
+      !task.is_simulation &&
+      Boolean(task.has_measured_data);
+    const isTokenOnly =
+      !measured &&
+      (finite(baseline?.tokens_per_passing_patch) ||
+        finite(governed?.tokens_per_passing_patch));
+    const arms = armNames(task);
+    const governedNames = arms.filter((n) => n !== "baseline");
+    const pairMatchByArm: Record<string, PairMatchResult> = {};
+    const statsByArm: Record<string, PairedStats | null> = {};
+    const ciByArm: Record<string, [number, number] | null> = {};
+    for (const n of governedNames) {
+      const pairMatch = suitePairsDetailed(
+        task,
+        n,
+        isTokenOnly
+          ? (r) => (finite(r.total_tokens) ? r.total_tokens : null)
+          : (r) => (isPricedRun(r) ? (r.cost_usd as number) : null),
+      );
+      const stats = pairedDiffStats(pairMatch.pairs);
+      const ciPairs = suiteBootstrapPairs(task, n);
+      const ci = pairsEqual(pairMatch.pairs, ciPairs)
+        ? (stats?.ci95 ?? null)
+        : bootstrapPercentCI(ciPairs);
+      pairMatchByArm[n] = pairMatch;
+      statsByArm[n] = stats;
+      ciByArm[n] = ci;
+    }
+    result.set(task, {
+      arms,
+      governedNames,
+      pairMatchByArm,
+      statsByArm,
+      ciByArm,
+    });
+  }
+  return result;
+}
+
+const Experiments = memo(function Experiments({ data }: { data: DashboardPayload }) {
+  const [view, setView] = useState<ExperimentsView>("runs");
   const [query, setQuery] = useState("");
   const [suite, setSuite] = useState<"all" | "bench" | "exp">("all");
   const [filter, setFilter] = useState("all");
@@ -37,6 +120,15 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
   const uniqueTaskCount = useMemo(
     () => new Set((data.tasks || []).map((t) => t.task_id)).size,
     [data.tasks],
+  );
+  const taskArmMetrics = useMemo(
+    () =>
+      computeTaskArmMetrics(
+        data.tasks,
+        data.is_demo_report,
+        data.is_simulation,
+      ),
+    [data.tasks, data.is_demo_report, data.is_simulation],
   );
   const governedNames = (task: TaskSummaryItem) =>
     armNames(task).filter((n) => n !== "baseline");
@@ -109,36 +201,29 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
             {data.tasks?.length || 0} series · {uniqueTaskCount} tasks
           </span>
           {hasQualityView && (
-            <div
-              className="segmented-control"
-              role="tablist"
-              aria-label="Experiment views"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === "runs"}
-                aria-pressed={view === "runs"}
-                onClick={() => setView("runs")}
-              >
-                Experiment Runs ({data.tasks?.length || 0})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === "quality"}
-                aria-pressed={view === "quality"}
-                onClick={() => setView("quality")}
-              >
-                Quality &amp; Rubric Study
-              </button>
-            </div>
+            <SegmentedTabs<ExperimentsView>
+              idPrefix="experiments-views"
+              ariaLabel="Experiment views"
+              value={view}
+              onChange={setView}
+              tabs={[
+                {
+                  value: "runs",
+                  label: `Experiment Runs (${data.tasks?.length || 0})`,
+                },
+                {
+                  value: "quality",
+                  label: "Quality & Rubric Study",
+                },
+              ]}
+            />
           )}
         </div>
       </div>
-      {view === "runs" && (
-        <>
-          <div className="toolbar">
+      {(() => {
+        const runsContent = (
+          <>
+            <div className="toolbar">
             <label className="search-field">
               <Search size={18} />
               <span className="sr-only">Search experiments</span>
@@ -247,29 +332,14 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
           const cardModel =
             task.model || baseline?.model || governed?.model || "";
           const cardKey = task.series_id || `${task.task_id}::${cardModel}`;
-          const arms = armNames(task);
-          const governedNames = arms.filter((n) => n !== "baseline");
-          const pairMatchByArm = Object.fromEntries(
-            governedNames.map((n) => [
-              n,
-              suitePairsDetailed(
-                task,
-                n,
-                isTokenOnly
-                  ? (r) => (finite(r.total_tokens) ? r.total_tokens : null)
-                  : (r) => (isPricedRun(r) ? (r.cost_usd as number) : null),
-              ),
-            ]),
-          );
-          const statsByArm = Object.fromEntries(
-            governedNames.map((n) => [
-              n,
-              pairedDiffStats(pairMatchByArm[n].pairs),
-            ]),
-          );
-          const ciByArm = Object.fromEntries(
-            governedNames.map((n) => [n, suiteBootstrapCI(task, n)]),
-          );
+          const metrics = taskArmMetrics.get(task);
+          const arms = metrics ? metrics.arms : armNames(task);
+          const governedNames = metrics
+            ? metrics.governedNames
+            : arms.filter((n) => n !== "baseline");
+          const pairMatchByArm = metrics ? metrics.pairMatchByArm : {};
+          const statsByArm = metrics ? metrics.statsByArm : {};
+          const ciByArm = metrics ? metrics.ciByArm : {};
           const armBadges = (name: string) => {
             const st = statsByArm[name];
             const pm = pairMatchByArm[name];
@@ -584,9 +654,27 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
               </div>
             </div>
           )}
-        </>
-      )}
-      {view === "quality" && data.operational?.has_data && data.operational.summary && (
+          </>
+        );
+        return hasQualityView ? (
+          <SegmentedTabPanel<ExperimentsView>
+            idPrefix="experiments-views"
+            value="runs"
+            activeValue={view}
+          >
+            {runsContent}
+          </SegmentedTabPanel>
+        ) : (
+          runsContent
+        );
+      })()}
+      {hasQualityView && (
+        <SegmentedTabPanel<ExperimentsView>
+          idPrefix="experiments-views"
+          value="quality"
+          activeValue={view}
+        >
+          {data.operational?.has_data && data.operational.summary && (
         <section className="panel operational-panel">
           <div className="panel-heading">
             <div>
@@ -632,7 +720,7 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
           </p>
         </section>
       )}
-      {view === "quality" && data.quality_rubric?.has_data && (
+      {data.quality_rubric?.has_data && (
         <section className="panel operational-panel">
           <div className="panel-heading">
             <div>
@@ -759,6 +847,8 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
           </p>
         </section>
       )}
+        </SegmentedTabPanel>
+      )}
       {(() => {
         const unmeasured = (data.declared_benchmarks || []).filter(
           (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured",
@@ -797,4 +887,6 @@ export default function Experiments({ data }: { data: DashboardPayload }) {
       })()}
     </>
   );
-}
+});
+
+export default Experiments;
