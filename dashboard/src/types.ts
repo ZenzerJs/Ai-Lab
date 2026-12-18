@@ -238,7 +238,7 @@ export interface CumulativeSummary {
   savings_usd_per_mtok?: number | null;
   projected_savings_10m?: number | null;
   projected_savings_100m?: number | null;
-  tasks: TaskSummaryItem[];
+  tasks?: TaskSummaryItem[];
   thinking_tokens_saved_percent?: number | null;
 }
 

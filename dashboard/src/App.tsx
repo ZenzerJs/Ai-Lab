@@ -58,7 +58,7 @@ export function App() {
     setError(null);
     try {
       const response = await fetch(getPublicUrl("data.json"), {
-        cache: "no-store",
+        cache: "no-cache",
         signal: controller.signal,
       });
       if (!response.ok)

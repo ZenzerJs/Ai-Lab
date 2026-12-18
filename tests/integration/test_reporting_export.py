@@ -1040,4 +1040,54 @@ def test_iteration_lineage_empty_placeholder_and_secret_redaction(tmp_path: Path
     assert "[REDACTED_SECRET]" in dumped
 
 
+def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
+    """export_data writes compact JSON and omits cumulative.tasks and campaign.all_attempts."""
+    db_file = tmp_path / "compact_export.db"
+    conn = ledger.get_connection(db_file)
+    ledger.seed_pricing(conn=conn)
+
+    ev_file = tmp_path / "compact_ev.ndjson"
+    ev_file.write_text('{"event": "start"}\n{"event": "complete"}\n', encoding="utf-8")
+    ev_hash = hashlib.sha256(ev_file.read_bytes()).hexdigest()
+
+    for arm, inp, out in (("baseline", 10_000, 1_000), ("icm", 5_000, 500)):
+        ledger.record_run(
+            task_id="TASK-COMPACT",
+            arm=arm,
+            model="gemini-2.5-pro",
+            run_index=1,
+            timestamp="2026-11-22T12:00:00Z",
+            input_tokens=inp,
+            output_tokens=out,
+            source_kind="live",
+            evidence_status="verified",
+            evidence_ref=str(ev_file),
+            evidence_hash=ev_hash,
+            verification_status="passed",
+            conn=conn,
+        )
+    conn.close()
+
+    out_file = tmp_path / "data.json"
+    build_data.export_data(output_file=out_file, db_path=db_file)
+    raw_text = out_file.read_text(encoding="utf-8")
+
+    # Compact serialization: no indent=2 pretty-printing
+    assert "\n  " not in raw_text
+    assert "\n" not in raw_text
+
+    exported = json.loads(raw_text)
+    assert raw_text == json.dumps(exported, separators=(",", ":"))
+
+    # Duplicate arrays stripped while preserving top-level tasks and campaign metadata
+    assert "tasks" in exported and len(exported["tasks"]) == 1
+    assert "cumulative" in exported and "tasks" not in exported["cumulative"]
+    assert "campaign" in exported and exported["campaign"] is not None
+    assert "all_attempts" not in exported["campaign"]
+    assert "campaign_id" in exported["campaign"]
+    assert "status" in exported["campaign"]
+    assert "total_scheduled" in exported["campaign"]
+
+
+
 
