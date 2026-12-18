@@ -17,7 +17,8 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -61,30 +62,38 @@ def base_model_id(model: str) -> str:
     return model
 
 
+_RE_WIN_USER_PATH = re.compile(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]")
+_RE_UNIX_USER_PATH = re.compile(r"/(?:home|Users)/[^/]+/")
+_RE_GENERIC_SECRET = re.compile(
+    r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
+    flags=re.IGNORECASE,
+)
+_RE_GEMINI_KEY = re.compile(r"AIzaSy[a-zA-Z0-9_-]{30,}")
+_RE_ANTHROPIC_KEY = re.compile(r"sk-ant-[a-zA-Z0-9_-]{20,}")
+_RE_OPENAI_KEY = re.compile(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}")
+_RE_GITHUB_TOKEN = re.compile(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})")
+_RE_PATH_SPLIT = re.compile(r"[\\/]")
+
+
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
     if not text:
         return text
     # Windows user paths (both backslash and forward slash)
-    cleaned = re.sub(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]", lambda _: r".../...", text)
+    cleaned = _RE_WIN_USER_PATH.sub(r".../...", text)
     # Unix user paths
-    cleaned = re.sub(r"/(?:home|Users)/[^/]+/", lambda _: ".../", cleaned)
+    cleaned = _RE_UNIX_USER_PATH.sub(".../", cleaned)
     # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = re.sub(
-        r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
-        lambda _: "[REDACTED_SECRET]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
+    cleaned = _RE_GENERIC_SECRET.sub("[REDACTED_SECRET]", cleaned)
     # Provider-specific key tokens:
     # Google AI Studio / Gemini: AIzaSy...
-    cleaned = re.sub(r"AIzaSy[a-zA-Z0-9_-]{30,}", "[REDACTED_SECRET]", cleaned)
+    cleaned = _RE_GEMINI_KEY.sub("[REDACTED_SECRET]", cleaned)
     # Anthropic API Key: sk-ant-...
-    cleaned = re.sub(r"sk-ant-[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
+    cleaned = _RE_ANTHROPIC_KEY.sub("[REDACTED_SECRET]", cleaned)
     # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = re.sub(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
+    cleaned = _RE_OPENAI_KEY.sub("[REDACTED_SECRET]", cleaned)
     # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = re.sub(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})", "[REDACTED_SECRET]", cleaned)
+    cleaned = _RE_GITHUB_TOKEN.sub("[REDACTED_SECRET]", cleaned)
     return cleaned
 
 
@@ -133,7 +142,11 @@ PUBLIC_RUN_KEYS = {
 }
 
 
-def to_public_run(run: Dict[str, Any], sanitize: bool = True) -> Dict[str, Any]:
+def to_public_run(
+    run: Dict[str, Any],
+    sanitize: bool = True,
+    pre_sanitized: Optional[Tuple[Optional[str], Optional[str]]] = None,
+) -> Dict[str, Any]:
     """Convert an internal run dict to an allowlisted sanitized public representation."""
     out = {}
     for k in PUBLIC_RUN_KEYS:
@@ -150,12 +163,19 @@ def to_public_run(run: Dict[str, Any], sanitize: bool = True) -> Dict[str, Any]:
             pass
 
     if sanitize:
-        if out.get("evidence_ref"):
-            ref_str = str(out["evidence_ref"])
-            filename = re.split(r"[\\/]", ref_str)[-1]
-            out["evidence_ref"] = sanitize_export_text(filename)
-        if out.get("notes"):
-            out["notes"] = sanitize_export_text(str(out["notes"]))
+        if pre_sanitized is not None:
+            san_ev, san_notes = pre_sanitized
+            if out.get("evidence_ref"):
+                out["evidence_ref"] = san_ev
+            if out.get("notes"):
+                out["notes"] = san_notes
+        else:
+            if out.get("evidence_ref"):
+                ref_str = str(out["evidence_ref"])
+                filename = _RE_PATH_SPLIT.split(ref_str)[-1]
+                out["evidence_ref"] = sanitize_export_text(filename)
+            if out.get("notes"):
+                out["notes"] = sanitize_export_text(str(out["notes"]))
 
     return out
 
@@ -905,25 +925,43 @@ def validate_evidence_file(
     }
 
 
-def evaluate_run_eligibility(
-    run: Dict[str, Any],
+def _resolve_evidence_file_path(ev_ref: Any) -> Path:
+    """Resolve an evidence reference path against CWD or DEFAULT_ROOT."""
+    p = Path(ev_ref)
+    if not p.is_file() and not p.is_absolute():
+        candidate = DEFAULT_ROOT / p
+        if candidate.is_file():
+            p = candidate
+    return p
+
+
+def evaluate_run_provenance(
+    run: Mapping[str, Any],
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Shared eligibility, provenance validation, cost completeness, and correctness evaluation rules.
-    Decouples provenance validity, correctness evaluation, cost completeness, and comparison eligibility (Finding 1 & 5).
+    Evaluate cost-independent provenance validity and base reporting category for a run.
+    Optionally deduplicates disk SHA-256 checks via ``evidence_cache`` keyed by
+    ``(resolved_path, expected_hash)``.
     """
     provenance_reasons: List[str] = []
-    cost_reasons: List[str] = []
-    execution_reasons: List[str] = []
-    correctness_reasons: List[str] = []
 
     source_kind = str(run.get("source_kind", "unknown")).lower()
     evidence_status = str(run.get("evidence_status", "unverified")).lower()
     is_simulation = bool(run.get("is_simulation", 0))
-    cost_status = str(run.get("cost_status", "unknown")).lower()
 
     policy = (capture_policy or run.get("capture_policy") or "approved").lower()
+
+    def _validate_cached(p: Path, ev_hash: Optional[str]) -> Dict[str, Any]:
+        if evidence_cache is None:
+            return validate_evidence_file(p, ev_hash)
+        cache_key = (str(p.resolve()), ev_hash)
+        cached = evidence_cache.get(cache_key)
+        if cached is None:
+            cached = validate_evidence_file(p, ev_hash)
+            evidence_cache[cache_key] = cached
+        return cached
 
     category = "measured"
     if source_kind == "fixture":
@@ -951,13 +989,9 @@ def evaluate_run_eligibility(
                 provenance_reasons.append("evidence_hash_missing")
                 category = "historical"
             else:
-                p = Path(ev_ref)
-                if not p.is_file() and not p.is_absolute():
-                    candidate = DEFAULT_ROOT / p
-                    if candidate.is_file():
-                        p = candidate
+                p = _resolve_evidence_file_path(ev_ref)
                 if p.is_file():
-                    val = validate_evidence_file(p, ev_hash)
+                    val = _validate_cached(p, ev_hash)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -975,13 +1009,9 @@ def evaluate_run_eligibility(
                 else:
                     provenance_reasons.append("unverified_evidence")
             elif ev_ref and ev_hash:
-                p = Path(ev_ref)
-                if not p.is_file() and not p.is_absolute():
-                    candidate = DEFAULT_ROOT / p
-                    if candidate.is_file():
-                        p = candidate
+                p = _resolve_evidence_file_path(ev_ref)
                 if p.is_file():
-                    val = validate_evidence_file(p, ev_hash)
+                    val = _validate_cached(p, ev_hash)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -995,6 +1025,55 @@ def evaluate_run_eligibility(
             category = "simulation"
 
     provenance_valid = (len(provenance_reasons) == 0 and category == "measured")
+
+    # Pre-parse stored exclusion reasons once per run (cost-independent)
+    stored_reasons_parsed: List[Any] = []
+    stored_reasons = run.get("exclusion_reasons")
+    if stored_reasons:
+        if isinstance(stored_reasons, str):
+            try:
+                parsed_r = json.loads(stored_reasons)
+                if isinstance(parsed_r, list):
+                    stored_reasons_parsed.extend(parsed_r)
+            except Exception:
+                pass
+        elif isinstance(stored_reasons, list):
+            stored_reasons_parsed.extend(stored_reasons)
+
+    return {
+        "provenance_valid": provenance_valid,
+        "base_category": category,
+        "provenance_reasons": tuple(provenance_reasons),
+        "stored_reasons": tuple(stored_reasons_parsed),
+    }
+
+
+def evaluate_run_eligibility(
+    run: Mapping[str, Any],
+    capture_policy: str = "approved",
+    provenance: Optional[Mapping[str, Any]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Shared eligibility, provenance validation, cost completeness, and correctness evaluation rules.
+    Decouples provenance validity, correctness evaluation, cost completeness, and comparison eligibility (Finding 1 & 5).
+    When precomputed ``provenance`` is supplied, skips disk evidence hashing and evaluates only
+    cost completeness, execution status, correctness, and exclusion reasons in memory.
+    """
+    prov = (
+        provenance
+        if provenance is not None
+        else evaluate_run_provenance(run, capture_policy=capture_policy, evidence_cache=evidence_cache)
+    )
+    provenance_reasons: List[str] = list(prov["provenance_reasons"])
+    category: str = str(prov["base_category"])
+    provenance_valid: bool = bool(prov["provenance_valid"])
+
+    cost_reasons: List[str] = []
+    execution_reasons: List[str] = []
+    correctness_reasons: List[str] = []
+
+    cost_status = str(run.get("cost_status", "unknown")).lower()
 
     # Cost completeness evaluation
     input_tokens = run.get("input_tokens")
@@ -1023,19 +1102,22 @@ def evaluate_run_eligibility(
         is_correct = False
         correctness_reasons.append(f"verification_{verif_status}")
 
-    # Parse stored exclusion reasons
-    stored_reasons_parsed = []
-    stored_reasons = run.get("exclusion_reasons")
-    if stored_reasons:
-        if isinstance(stored_reasons, str):
-            try:
-                parsed_r = json.loads(stored_reasons)
-                if isinstance(parsed_r, list):
-                    stored_reasons_parsed.extend(parsed_r)
-            except Exception:
-                pass
-        elif isinstance(stored_reasons, list):
-            stored_reasons_parsed.extend(stored_reasons)
+    # Parse stored exclusion reasons (reuse pre-parsed tuple when provenance came from snapshot)
+    if "stored_reasons" in prov and provenance is not None:
+        stored_reasons_parsed = list(prov["stored_reasons"])
+    else:
+        stored_reasons_parsed = []
+        stored_reasons = run.get("exclusion_reasons")
+        if stored_reasons:
+            if isinstance(stored_reasons, str):
+                try:
+                    parsed_r = json.loads(stored_reasons)
+                    if isinstance(parsed_r, list):
+                        stored_reasons_parsed.extend(parsed_r)
+                except Exception:
+                    pass
+            elif isinstance(stored_reasons, list):
+                stored_reasons_parsed.extend(stored_reasons)
 
     # Measurement exclusion reasons: provenance, cost, and execution issues (NOT correctness failures)
     measurement_exclusion_reasons: List[str] = []
@@ -1521,6 +1603,357 @@ def _declared_pricing_models() -> Set[str]:
     return set(models) if isinstance(models, dict) else set()
 
 
+def _load_declared_pricing_rows() -> Dict[str, Dict[str, Any]]:
+    """Load declared pricing rows from config/PRICING.json normalized to DB column names."""
+    with open(DEFAULT_PRICING_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    models = data.get("models") or {}
+    if not isinstance(models, dict):
+        return {}
+    rows: Dict[str, Dict[str, Any]] = {}
+    for model_id, rates in models.items():
+        if not isinstance(rates, dict):
+            continue
+        rows[model_id] = {
+            "model": model_id,
+            "input_usd_per_mtok": float(rates["input_usd_per_mtok"]),
+            "cache_read_usd_per_mtok": float(rates["cache_read_usd_per_mtok"]),
+            "output_usd_per_mtok": float(rates["output_usd_per_mtok"]),
+            "source_url": str(rates["source_url"]),
+            "fetched_at": str(rates.get("fetched_at", "")),
+            "pricing_mode": rates.get("pricing_mode"),
+            "provider_note": rates.get("provider_note"),
+            "cache_accounting": rates.get("cache_accounting", "separate"),
+            "thinking_usd_per_mtok": (
+                float(rates["thinking_usd_per_mtok"]) if "thinking_usd_per_mtok" in rates else None
+            ),
+            "thinking_billed_as": rates.get("thinking_billed_as"),
+        }
+    return rows
+
+
+def _run_arm_index_sort_key(row: Mapping[str, Any]) -> Tuple[bool, str, bool, Any]:
+    """Match SQLite ORDER BY arm, run_index (NULLs first)."""
+    arm = row.get("arm")
+    ridx = row.get("run_index")
+    return (arm is not None, str(arm) if arm is not None else "", ridx is not None, ridx if ridx is not None else 0)
+
+
+class LedgerSnapshot:
+    """
+    Immutable in-memory read model of the ledger ``runs`` and ``pricing`` tables.
+
+    Constructed once per export or reporting call, pre-validating evidence files
+    and provenance fields once per unique ``(resolved_path, expected_hash)`` so
+    all downstream aggregations, cascade simulations, and campaign reports run
+    purely in memory without repeated SQL queries or disk SHA-256 checks.
+    """
+
+    __slots__ = (
+        "_capture_policy",
+        "_runs",
+        "_pricing_rows",
+        "_pricing_by_model",
+        "_runs_by_task_model",
+        "_runs_by_task",
+        "_task_model_keys",
+        "_provenance_by_run_obj",
+        "_provenance_by_run_id",
+        "_run_by_id",
+        "_sanitized_fields_by_run_obj",
+        "_source_kind_counts",
+        "_evidence_status_counts",
+        "_frozen",
+    )
+
+    def __init__(
+        self,
+        *,
+        runs: Sequence[Mapping[str, Any]],
+        pricing_rows: Sequence[Mapping[str, Any]],
+        capture_policy: str = "approved",
+    ) -> None:
+        object.__setattr__(self, "_frozen", False)
+        policy_norm = (capture_policy or "approved").lower()
+        object.__setattr__(self, "_capture_policy", policy_norm)
+
+        frozen_pricing_rows: Tuple[Mapping[str, Any], ...] = tuple(
+            MappingProxyType(dict(p)) for p in pricing_rows
+        )
+        pricing_map: Dict[str, Mapping[str, Any]] = {}
+        for p in frozen_pricing_rows:
+            mdl = p.get("model")
+            if mdl is not None:
+                pricing_map[str(mdl)] = p
+
+        frozen_runs: Tuple[Mapping[str, Any], ...] = tuple(
+            MappingProxyType(dict(r)) for r in runs
+        )
+
+        # Pre-validate provenance once per run with per-snapshot evidence deduplication
+        evidence_cache: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        prov_by_obj: Dict[int, Mapping[str, Any]] = {}
+        prov_by_id: Dict[int, Mapping[str, Any]] = {}
+        run_by_id: Dict[int, Mapping[str, Any]] = {}
+        sanitized_by_obj: Dict[int, Tuple[Optional[str], Optional[str]]] = {}
+
+        grouped_tm: Dict[Tuple[Any, Any], List[Mapping[str, Any]]] = {}
+        grouped_task: Dict[Any, List[Mapping[str, Any]]] = {}
+
+        source_kind_counts: Dict[Any, int] = {}
+        evidence_status_counts: Dict[Any, int] = {}
+        has_source_kind_col = bool(frozen_runs) and ("source_kind" in frozen_runs[0])
+        has_evidence_status_col = bool(frozen_runs) and ("evidence_status" in frozen_runs[0])
+
+        for r in frozen_runs:
+            prov = MappingProxyType(
+                evaluate_run_provenance(r, capture_policy=capture_policy, evidence_cache=evidence_cache)
+            )
+            prov_by_obj[id(r)] = prov
+            rid = r.get("id")
+            if rid is not None:
+                prov_by_id[rid] = prov
+                run_by_id[rid] = r
+
+            raw_ev_ref = r.get("evidence_ref")
+            san_ev = sanitize_export_text(_RE_PATH_SPLIT.split(str(raw_ev_ref))[-1]) if raw_ev_ref else None
+            raw_notes = r.get("notes")
+            san_notes = sanitize_export_text(str(raw_notes)) if raw_notes else None
+            sanitized_by_obj[id(r)] = (san_ev, san_notes)
+
+            tid = r.get("task_id")
+            mdl = r.get("model")
+            grouped_tm.setdefault((tid, mdl), []).append(r)
+            grouped_task.setdefault(tid, []).append(r)
+
+            if has_source_kind_col:
+                sk = r["source_kind"]
+                source_kind_counts[sk] = source_kind_counts.get(sk, 0) + 1
+            if has_evidence_status_col:
+                es = r["evidence_status"]
+                evidence_status_counts[es] = evidence_status_counts.get(es, 0) + 1
+
+        if frozen_runs and not has_source_kind_col:
+            source_kind_counts = {"unknown": len(frozen_runs)}
+        if frozen_runs and not has_evidence_status_col:
+            evidence_status_counts = {"unverified": len(frozen_runs)}
+
+        sorted_tm_keys = tuple(
+            sorted(
+                grouped_tm.keys(),
+                key=lambda tm: (
+                    tm[0] is not None,
+                    str(tm[0]) if tm[0] is not None else "",
+                    tm[1] is not None,
+                    str(tm[1]) if tm[1] is not None else "",
+                ),
+            )
+        )
+        frozen_runs_by_tm = MappingProxyType(
+            {
+                k: tuple(sorted(v, key=_run_arm_index_sort_key))
+                for k, v in grouped_tm.items()
+            }
+        )
+        frozen_runs_by_task = MappingProxyType(
+            {
+                k: tuple(sorted(v, key=_run_arm_index_sort_key))
+                for k, v in grouped_task.items()
+            }
+        )
+
+        object.__setattr__(self, "_runs", frozen_runs)
+        object.__setattr__(self, "_pricing_rows", frozen_pricing_rows)
+        object.__setattr__(self, "_pricing_by_model", MappingProxyType(pricing_map))
+        object.__setattr__(self, "_runs_by_task_model", frozen_runs_by_tm)
+        object.__setattr__(self, "_runs_by_task", frozen_runs_by_task)
+        object.__setattr__(self, "_task_model_keys", sorted_tm_keys)
+        object.__setattr__(self, "_provenance_by_run_obj", MappingProxyType(prov_by_obj))
+        object.__setattr__(self, "_provenance_by_run_id", MappingProxyType(prov_by_id))
+        object.__setattr__(self, "_run_by_id", MappingProxyType(run_by_id))
+        object.__setattr__(self, "_sanitized_fields_by_run_obj", MappingProxyType(sanitized_by_obj))
+        object.__setattr__(self, "_source_kind_counts", MappingProxyType(source_kind_counts))
+        object.__setattr__(self, "_evidence_status_counts", MappingProxyType(evidence_status_counts))
+        object.__setattr__(self, "_frozen", True)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if getattr(self, "_frozen", False):
+            raise AttributeError("LedgerSnapshot is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("LedgerSnapshot is immutable")
+
+    @classmethod
+    def from_connection(
+        cls,
+        conn: sqlite3.Connection,
+        capture_policy: str = "approved",
+        *,
+        task_id: Optional[str] = None,
+        model_filter: Optional[str] = None,
+        extra_models: Iterable[str] = (),
+    ) -> "LedgerSnapshot":
+        """Load ``pricing`` and ``runs`` once from SQLite into an immutable snapshot."""
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM pricing")
+        pricing_rows = [dict(r) for r in cursor.fetchall()]
+
+        if task_id is not None and model_filter is not None:
+            cursor.execute(
+                "SELECT * FROM runs WHERE task_id = ? AND model = ? ORDER BY id ASC",
+                (task_id, model_filter),
+            )
+        elif task_id is not None:
+            cursor.execute(
+                "SELECT * FROM runs WHERE task_id = ? ORDER BY id ASC",
+                (task_id,),
+            )
+        else:
+            cursor.execute("SELECT * FROM runs ORDER BY id ASC")
+        raw_runs = [dict(r) for r in cursor.fetchall()]
+
+        # Match get_pricing auto-seed semantics only when a needed declared model is absent
+        present_models = {str(p["model"]) for p in pricing_rows if p.get("model") is not None}
+        needed_models: Set[str] = {str(r["model"]) for r in raw_runs if r.get("model")}
+        for em in extra_models:
+            if em:
+                needed_models.add(str(em))
+        unresolved = {m for m in needed_models if m not in present_models}
+        if unresolved:
+            try:
+                declared = _declared_pricing_models()
+                missing_declared = declared - present_models
+                if any(m in missing_declared or base_model_id(m) in missing_declared for m in unresolved):
+                    seed_pricing(conn=conn)
+                    cursor.execute("SELECT * FROM pricing")
+                    pricing_rows = [dict(r) for r in cursor.fetchall()]
+            except Exception:
+                pass
+
+        return cls(runs=raw_runs, pricing_rows=pricing_rows, capture_policy=capture_policy)
+
+    @classmethod
+    def from_db(
+        cls,
+        db_path: Optional[Path] = None,
+        conn: Optional[sqlite3.Connection] = None,
+        capture_policy: str = "approved",
+        *,
+        task_id: Optional[str] = None,
+        model_filter: Optional[str] = None,
+        extra_models: Iterable[str] = (),
+    ) -> "LedgerSnapshot":
+        """Construct a snapshot from an existing connection or database path."""
+        should_close = False
+        if conn is None:
+            conn = get_connection(db_path)
+            should_close = True
+        try:
+            return cls.from_connection(
+                conn,
+                capture_policy=capture_policy,
+                task_id=task_id,
+                model_filter=model_filter,
+                extra_models=extra_models,
+            )
+        finally:
+            if should_close:
+                conn.close()
+
+    @property
+    def capture_policy(self) -> str:
+        return self._capture_policy
+
+    @property
+    def runs(self) -> Tuple[Mapping[str, Any], ...]:
+        return self._runs
+
+    @property
+    def pricing_rows(self) -> Tuple[Mapping[str, Any], ...]:
+        return self._pricing_rows
+
+    @property
+    def pricing_by_model(self) -> Mapping[str, Mapping[str, Any]]:
+        return self._pricing_by_model
+
+    @property
+    def runs_by_task_model(self) -> Mapping[Tuple[Any, Any], Tuple[Mapping[str, Any], ...]]:
+        return self._runs_by_task_model
+
+    @property
+    def runs_by_task(self) -> Mapping[Any, Tuple[Mapping[str, Any], ...]]:
+        return self._runs_by_task
+
+    @property
+    def task_model_keys(self) -> Tuple[Tuple[Any, Any], ...]:
+        return self._task_model_keys
+
+    @property
+    def source_kind_counts(self) -> Mapping[Any, int]:
+        return self._source_kind_counts
+
+    @property
+    def evidence_status_counts(self) -> Mapping[Any, int]:
+        return self._evidence_status_counts
+
+    def get_pricing(self, model: str) -> Dict[str, Any]:
+        """Resolve pricing rates in memory with base_model_id fallback."""
+        rates = self._pricing_by_model.get(model)
+        if rates is not None:
+            return dict(rates)
+        base = base_model_id(model)
+        if base != model:
+            rates = self._pricing_by_model.get(base)
+            if rates is not None:
+                return dict(rates)
+        # Fallback for declared models if snapshot was created from an unseeded table
+        try:
+            declared = _load_declared_pricing_rows()
+            if model in declared:
+                return dict(declared[model])
+            if base != model and base in declared:
+                return dict(declared[base])
+        except Exception:
+            pass
+        raise ValueError(
+            f"Pricing not found for model '{model}'. "
+            f"Add rates to config/PRICING.json and re-run seed."
+        )
+
+    def get_provenance(self, run: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+        """Return pre-validated provenance for a snapshot run proxy or run_id."""
+        prov = self._provenance_by_run_obj.get(id(run))
+        if prov is not None:
+            return prov
+        rid = run.get("id")
+        if rid is not None:
+            return self._provenance_by_run_id.get(rid)
+        return None
+
+    def get_provenance_by_run_id(self, run_id: int) -> Optional[Mapping[str, Any]]:
+        """Return pre-validated provenance by database run id."""
+        return self._provenance_by_run_id.get(run_id)
+
+    def get_run_by_id(self, run_id: int) -> Optional[Mapping[str, Any]]:
+        """Return the immutable raw run mapping by database run id."""
+        return self._run_by_id.get(run_id)
+
+    def get_sanitized_fields(self, run: Mapping[str, Any]) -> Optional[Tuple[Optional[str], Optional[str]]]:
+        """Return pre-sanitized (evidence_ref, notes) for a snapshot run proxy."""
+        return self._sanitized_fields_by_run_obj.get(id(run))
+
+    def get_runs_for_task(
+        self,
+        task_id: str,
+        model_filter: Optional[str] = None,
+    ) -> Tuple[Mapping[str, Any], ...]:
+        """Return immutable run tuples sorted by (arm, run_index) for a task (and optional model)."""
+        if model_filter is not None:
+            return self._runs_by_task_model.get((task_id, model_filter), ())
+        return self._runs_by_task.get(task_id, ())
+
+
 def get_pricing(model: str, conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> Dict[str, Any]:
     """Retrieve pricing rates for a given model from DB, auto-seeding if needed."""
     should_close = False
@@ -1579,6 +2012,7 @@ def calculate_cost_detailed(
     db_path: Optional[Path] = None,
     is_simulation: bool = False,
     is_partial: bool = False,
+    snapshot: Optional["LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """
     Compute cache-aware USD cost for token profile with provider semantics.
@@ -1593,7 +2027,7 @@ def calculate_cost_detailed(
         }
 
     try:
-        rates = get_pricing(model, conn=conn, db_path=db_path)
+        rates = snapshot.get_pricing(model) if snapshot is not None else get_pricing(model, conn=conn, db_path=db_path)
     except ValueError:
         return {
             "cost_usd": None,
@@ -2575,24 +3009,28 @@ def _compute_arm_efficiency_metrics(arm_rows: List[Dict[str, Any]]) -> Dict[str,
 
 def _compute_task_summary_with_rows(
     task_id: str,
-    conn: sqlite3.Connection,
+    conn: Optional[sqlite3.Connection] = None,
     model_override: Optional[str] = None,
     include_all: bool = False,
     capture_policy: str = "approved",
     model_filter: Optional[str] = None,
+    snapshot: Optional["LedgerSnapshot"] = None,
+    include_task_details: bool = True,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Internal helper returning (task_summary_dict, enriched_rows)."""
-    cursor = conn.cursor()
-    if model_filter is not None:
-        cursor.execute(
-            "SELECT * FROM runs WHERE task_id = ? AND model = ? ORDER BY arm, run_index",
-            (task_id, model_filter),
+    if snapshot is None:
+        if conn is None:
+            raise ValueError("Either conn or snapshot must be provided")
+        snapshot = LedgerSnapshot.from_connection(
+            conn,
+            capture_policy=capture_policy,
+            task_id=task_id,
+            model_filter=model_filter,
+            extra_models=(model_override,) if model_override else (),
         )
-    else:
-        cursor.execute("SELECT * FROM runs WHERE task_id = ? ORDER BY arm, run_index", (task_id,))
-    rows = [dict(r) for r in cursor.fetchall()]
 
-    if not rows:
+    raw_proxies = snapshot.get_runs_for_task(task_id, model_filter=model_filter)
+    if not raw_proxies:
         return {
             "task_id": task_id,
             "model": model_filter,
@@ -2610,8 +3048,17 @@ def _compute_task_summary_with_rows(
         }, []
 
     is_sim = (model_override is not None)
+    policy_norm = (capture_policy or "approved").lower()
+    use_snapshot_prov = (snapshot.capture_policy == policy_norm)
+    fallback_evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = (
+        None if use_snapshot_prov else {}
+    )
 
-    for r in rows:
+    rows: List[Dict[str, Any]] = []
+    sanitized_by_row: Dict[int, Optional[Tuple[Optional[str], Optional[str]]]] = {}
+    for raw_proxy in raw_proxies:
+        r = dict(raw_proxy)
+        sanitized_by_row[id(r)] = snapshot.get_sanitized_fields(raw_proxy)
         model_to_use = model_override or r["model"]
         is_row_partial = (r.get("cost_status") == "incomplete") or (
             isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
@@ -2622,7 +3069,7 @@ def _compute_task_summary_with_rows(
             r["output_tokens"],
             model_to_use,
             thinking_tokens=r.get("thinking_tokens"),
-            conn=conn,
+            snapshot=snapshot,
             is_simulation=is_sim or bool(r.get("is_simulation", 0)),
             is_partial=is_row_partial,
         )
@@ -2634,7 +3081,13 @@ def _compute_task_summary_with_rows(
         if r.get("cost_usd") is None or is_sim:
             r["cost_usd"] = cost_info["cost_usd"]
 
-        elig = evaluate_run_eligibility(r, capture_policy=capture_policy)
+        prov = snapshot.get_provenance(raw_proxy) if use_snapshot_prov else None
+        elig = evaluate_run_eligibility(
+            r,
+            capture_policy=capture_policy,
+            provenance=prov,
+            evidence_cache=fallback_evidence_cache,
+        )
         r["is_eligible"] = elig["is_eligible"]
         r["is_measurement_eligible"] = elig["is_measurement_eligible"]
         r["is_comparison_eligible"] = elig["is_comparison_eligible"]
@@ -2647,6 +3100,7 @@ def _compute_task_summary_with_rows(
 
         if is_sim:
             r["is_simulation"] = 1
+        rows.append(r)
 
     # Partition runs
     measured_runs = [r for r in rows if r["reporting_category"] == "measured" and not r.get("is_simulation")]
@@ -2674,6 +3128,48 @@ def _compute_task_summary_with_rows(
         if arm not in arms_data:
             arms_data[arm] = []
         arms_data[arm].append(r)
+
+    if not include_task_details:
+        # Fast aggregate-only path for cascade simulations that only consume savings totals
+        if not active_runs or len(arms_data) == 0:
+            return {
+                "task_id": task_id,
+                "model": model_filter or (rows[0]["model"] if rows else None),
+                "has_measured_data": False,
+                "arms": {},
+                "governed_arm": None,
+            }, rows
+
+        gov_arm = None
+        for candidate in ("icm-subagents", "icm", "delegation", "icm_v3", "icm_staged", "icm_v2", "icm_lite"):
+            if candidate in arms_data and len(arms_data[candidate]) > 0:
+                gov_arm = candidate
+                break
+        if gov_arm is None:
+            for k in sorted(arms_data):
+                if k != "baseline" and len(arms_data[k]) > 0:
+                    gov_arm = k
+                    break
+
+        arms_lite: Dict[str, Any] = {}
+        for arm_name, q_runs in arms_data.items():
+            arms_lite[arm_name] = {
+                "n": len(q_runs),
+                "runs": q_runs,
+            }
+        has_valid_pair_costs = (
+            "baseline" in arms_data
+            and gov_arm is not None
+            and any(r.get("cost_usd") is not None for r in arms_data["baseline"])
+            and any(r.get("cost_usd") is not None for r in arms_data[gov_arm])
+        )
+        return {
+            "task_id": task_id,
+            "model": model_filter or (rows[0]["model"] if rows else None),
+            "has_measured_data": has_measured,
+            "arms": arms_lite,
+            "governed_arm": gov_arm if has_valid_pair_costs else None,
+        }, rows
 
     task_exc_reasons: List[str] = []
     for r in rows:
@@ -2717,7 +3213,7 @@ def _compute_task_summary_with_rows(
         "arms": {},
         "savings": None,
         "excluded_runs": [
-            to_public_run(r)
+            to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r)))
             for r in rows if not r.get("is_comparison_eligible")
         ],
     }
@@ -2810,7 +3306,7 @@ def _compute_task_summary_with_rows(
             "mean_num_turns": (sum(turns) / len(turns)) if turns else 0,
             "mean_duration_seconds": (sum(durations) / len(durations)) if durations else 0.0,
             "cache_hit_ratio": cache_hit_ratio,
-            "runs": [to_public_run(r) for r in qualifying_runs],
+            "runs": [to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r))) for r in qualifying_runs],
         }
 
     is_task_demo = bool(not has_measured and len(rows) > 0)
@@ -2878,10 +3374,11 @@ def task_summary(
     include_all: bool = False,
     capture_policy: str = "approved",
     model_filter: Optional[str] = None,
+    snapshot: Optional["LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """Calculate per-arm means, error bands, and savings metrics for a task."""
     should_close = False
-    if conn is None:
+    if snapshot is None and conn is None:
         conn = get_connection(db_path)
         should_close = True
 
@@ -2893,10 +3390,11 @@ def task_summary(
             include_all=include_all,
             capture_policy=capture_policy,
             model_filter=model_filter,
+            snapshot=snapshot,
         )
         return summary
     finally:
-        if should_close:
+        if should_close and conn is not None:
             conn.close()
 
 
@@ -2906,16 +3404,27 @@ def cumulative_savings(
     model_override: Optional[str] = None,
     include_mock: bool = False,
     capture_policy: str = "approved",
+    snapshot: Optional["LedgerSnapshot"] = None,
+    include_task_details: bool = True,
 ) -> Dict[str, Any]:
     """Compute total measured savings across all tasks using shared eligibility."""
     should_close = False
-    if conn is None:
-        conn = get_connection(db_path)
-        should_close = True
+    if snapshot is None:
+        if conn is None:
+            conn = get_connection(db_path)
+            should_close = True
+        try:
+            snapshot = LedgerSnapshot.from_connection(
+                conn,
+                capture_policy=capture_policy,
+                extra_models=(model_override,) if model_override else (),
+            )
+        finally:
+            if should_close and conn is not None:
+                conn.close()
+                should_close = False
 
-    cursor = conn.cursor()
-    cursor.execute("SELECT DISTINCT task_id, model FROM runs ORDER BY task_id, model")
-    all_task_models = [(row["task_id"], row["model"]) for row in cursor.fetchall()]
+    all_task_models = snapshot.task_model_keys
 
     is_sim = (model_override is not None)
 
@@ -2945,22 +3454,24 @@ def cumulative_savings(
     for tid, model_name in all_task_models:
         s, enriched_rows = _compute_task_summary_with_rows(
             tid,
-            conn=conn,
             model_override=model_override,
             capture_policy=capture_policy,
             model_filter=model_name,
+            snapshot=snapshot,
+            include_task_details=include_task_details,
         )
-        task_summaries.append(s)
-        all_enriched_rows.extend(enriched_rows)
+        if include_task_details:
+            task_summaries.append(s)
+            all_enriched_rows.extend(enriched_rows)
 
-        total_fixture_count += s.get("fixture_runs_count", 0)
-        total_historical_count += s.get("historical_runs_count", 0)
-        total_imported_count += s.get("imported_runs_count", 0)
-        total_simulated_count += s.get("simulated_runs_count", 0)
-        total_passed_count += s.get("passed_runs_count", 0)
-        total_failed_count += s.get("failed_runs_count", 0)
-        total_cost_incomplete_count += s.get("cost_incomplete_runs_count", 0)
-        total_comparison_eligible_count += s.get("comparison_eligible_runs_count", 0)
+            total_fixture_count += s.get("fixture_runs_count", 0)
+            total_historical_count += s.get("historical_runs_count", 0)
+            total_imported_count += s.get("imported_runs_count", 0)
+            total_simulated_count += s.get("simulated_runs_count", 0)
+            total_passed_count += s.get("passed_runs_count", 0)
+            total_failed_count += s.get("failed_runs_count", 0)
+            total_cost_incomplete_count += s.get("cost_incomplete_runs_count", 0)
+            total_comparison_eligible_count += s.get("comparison_eligible_runs_count", 0)
 
         gov_arm = s.get("governed_arm")
         if s.get("has_measured_data") and "baseline" in s.get("arms", {}) and gov_arm and gov_arm in s.get("arms", {}):
@@ -3007,6 +3518,33 @@ def cumulative_savings(
         savings_usd_per_mtok = None
         icm_cache_hit_pct = None
         baseline_cache_hit_pct = None
+
+    if not include_task_details:
+        if should_close and conn is not None:
+            conn.close()
+        return {
+            "has_measured_data": has_measured_pairs,
+            "is_simulation": is_sim,
+            "counter_semantics_qualification": (
+                "Token counts represent source model tokenizer outputs; cross-model repricing is an indicative rate-card simulation that does not adjust for target model tokenization ratios, cache threshold semantics, or thinking token billing differences."
+                if is_sim else None
+            ),
+            "total_runs": total_measured_runs,
+            "total_baseline_cost_usd": total_baseline_cost if has_measured_pairs else None,
+            "total_icm_cost_usd": total_icm_cost if has_measured_pairs else None,
+            "total_baseline_tokens": total_baseline_tokens if has_measured_pairs else None,
+            "total_icm_tokens": total_icm_tokens if has_measured_pairs else None,
+            "cumulative_savings_usd": measured_savings_usd,
+            "cumulative_savings_percent": savings_pct,
+            "pct_saved_usd": savings_pct,
+            "baseline_cache_hit_pct": baseline_cache_hit_pct,
+            "icm_cache_hit_pct": icm_cache_hit_pct,
+            "cost_per_mtok_baseline": cost_per_mtok_base,
+            "cost_per_mtok_icm": cost_per_mtok_icm,
+            "savings_usd_per_mtok": savings_usd_per_mtok,
+            "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
+            "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+        }
 
     # Compute per-arm counts across all task summaries
     per_arm_counts: Dict[str, Dict[str, Any]] = {}
@@ -3064,23 +3602,8 @@ def cumulative_savings(
 
     is_demo = bool(not has_measured_pairs and (total_fixture_count > 0 or total_historical_count > 0 or total_imported_count > 0 or total_simulated_count > 0 or total_scheduled > 0))
 
-    cursor.execute("PRAGMA table_info(runs)")
-    table_cols = {row[1] for row in cursor.fetchall()}
-    if "source_kind" in table_cols:
-        cursor.execute("SELECT source_kind, count(*) as c FROM runs GROUP BY source_kind")
-        source_kind_counts = {row["source_kind"]: row["c"] for row in cursor.fetchall()}
-    else:
-        cursor.execute("SELECT count(*) as c FROM runs")
-        total_c = cursor.fetchone()["c"]
-        source_kind_counts = {"unknown": total_c} if total_c > 0 else {}
-
-    if "evidence_status" in table_cols:
-        cursor.execute("SELECT evidence_status, count(*) as c FROM runs GROUP BY evidence_status")
-        evidence_status_counts = {row["evidence_status"]: row["c"] for row in cursor.fetchall()}
-    else:
-        cursor.execute("SELECT count(*) as c FROM runs")
-        total_c = cursor.fetchone()["c"]
-        evidence_status_counts = {"unverified": total_c} if total_c > 0 else {}
+    source_kind_counts = dict(snapshot.source_kind_counts)
+    evidence_status_counts = dict(snapshot.evidence_status_counts)
 
     result = {
         "has_measured_data": has_measured_pairs,
@@ -3130,7 +3653,7 @@ def cumulative_savings(
         "tasks": task_summaries,
     }
 
-    if should_close:
+    if should_close and conn is not None:
         conn.close()
 
     return result
@@ -3144,9 +3667,11 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
         should_close = True
 
     try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pricing ORDER BY input_usd_per_mtok ASC")
-        pricing_rows = [dict(r) for r in cursor.fetchall()]
+        snapshot = LedgerSnapshot.from_connection(conn)
+        pricing_rows = sorted(
+            (dict(r) for r in snapshot.pricing_rows),
+            key=lambda r: r.get("input_usd_per_mtok", 0.0),
+        )
 
         if not pricing_rows:
             print("No pricing models found in ledger.")
@@ -3161,7 +3686,7 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
 
         for p in pricing_rows:
             m = p["model"]
-            cum = cumulative_savings(conn=conn, model_override=m)
+            cum = cumulative_savings(snapshot=snapshot, model_override=m)
             b_cost = cum["total_baseline_cost_usd"]
             i_cost = cum["total_icm_cost_usd"]
             saved = cum["cumulative_savings_usd"]

@@ -83,29 +83,7 @@ def get_build_identity() -> str:
 
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
-    if not text:
-        return text
-    # Windows user paths (both backslash and forward slash)
-    cleaned = re.sub(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]", lambda _: r".../...", text)
-    # Unix user paths
-    cleaned = re.sub(r"/(?:home|Users)/[^/]+/", lambda _: ".../", cleaned)
-    # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = re.sub(
-        r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
-        lambda _: "[REDACTED_SECRET]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    # Provider-specific key tokens:
-    # Google AI Studio / Gemini: AIzaSy...
-    cleaned = re.sub(r"AIzaSy[a-zA-Z0-9_-]{30,}", "[REDACTED_SECRET]", cleaned)
-    # Anthropic API Key: sk-ant-...
-    cleaned = re.sub(r"sk-ant-[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = re.sub(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = re.sub(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})", "[REDACTED_SECRET]", cleaned)
-    return cleaned
+    return ledger.sanitize_export_text(text)
 
 
 def sanitize_export_payload(obj: Any) -> Any:
@@ -934,17 +912,15 @@ def build_data_payload(
     """Extract and structure data for the local dashboard using shared ledger helpers."""
     conn = ledger.get_connection(db_path)
     try:
-        # Fetch pricing
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pricing")
-        pricing_rows = [dict(r) for r in cursor.fetchall()]
+        # Load pricing and runs once into an immutable snapshot with pre-validated provenance
+        snapshot = ledger.LedgerSnapshot.from_connection(conn, capture_policy=capture_policy)
+        pricing_rows = [dict(r) for r in snapshot.pricing_rows]
 
-        # Fetch cumulative metrics via shared helper
-        cum = ledger.cumulative_savings(conn=conn, db_path=db_path, capture_policy=capture_policy)
+        # Fetch cumulative metrics via shared helper backed by the snapshot
+        cum = ledger.cumulative_savings(snapshot=snapshot, capture_policy=capture_policy)
 
-        # Fetch all runs without task-prefix bias
-        cursor.execute("SELECT * FROM runs ORDER BY id ASC")
-        raw_runs = [dict(r) for r in cursor.fetchall()]
+        # Working copies of all runs in id ASC order without task-prefix bias
+        raw_runs = [dict(r) for r in snapshot.runs]
 
         ordered_models, hidden_models, show_if_recorded = _load_pricing_display_config()
         order_index = {m: idx for idx, m in enumerate(ordered_models)}
@@ -966,7 +942,8 @@ def build_data_payload(
         task_pairs: Dict[Tuple[str, str], Dict[int, Dict[str, Any]]] = {}
         processed_runs: List[Dict[str, Any]] = []
 
-        for r in raw_runs:
+        for idx, r in enumerate(raw_runs):
+            raw_proxy = snapshot.runs[idx]
             is_row_partial = (r.get("cost_status") == "incomplete") or (
                 isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
             )
@@ -976,8 +953,7 @@ def build_data_payload(
                 r["output_tokens"],
                 r["model"],
                 thinking_tokens=r.get("thinking_tokens"),
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 is_simulation=bool(r.get("is_simulation", 0)),
                 is_partial=is_row_partial,
             )
@@ -992,7 +968,19 @@ def build_data_payload(
             r["source_kind"] = r.get("source_kind") or "unknown"
             r["evidence_status"] = r.get("evidence_status") or "unverified"
 
-            elig = ledger.evaluate_run_eligibility(r, capture_policy=capture_policy)
+            prov = (
+                snapshot.get_provenance(raw_proxy)
+                if (
+                    r["source_kind"] == raw_proxy.get("source_kind")
+                    and r["evidence_status"] == raw_proxy.get("evidence_status")
+                )
+                else None
+            )
+            elig = ledger.evaluate_run_eligibility(
+                r,
+                capture_policy=capture_policy,
+                provenance=prov,
+            )
             r["is_eligible"] = elig["is_eligible"]
             r["is_comparison_eligible"] = elig["is_comparison_eligible"]
             r["reporting_category"] = elig["category"]
@@ -1054,7 +1042,12 @@ def build_data_payload(
         cascade: List[Dict[str, Any]] = []
         for p in simulator_pricing_rows:
             m = p["model"]
-            m_cum = ledger.cumulative_savings(conn=conn, db_path=db_path, model_override=m, capture_policy=capture_policy)
+            m_cum = ledger.cumulative_savings(
+                snapshot=snapshot,
+                model_override=m,
+                capture_policy=capture_policy,
+                include_task_details=False,
+            )
             cascade.append({
                 "model": m,
                 "is_simulation": True,
@@ -1086,8 +1079,7 @@ def build_data_payload(
         campaign_rep = None
         try:
             campaign_rep = campaign.generate_campaign_report(
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 strict_manifest=False,
                 capture_policy=capture_policy,
             )
