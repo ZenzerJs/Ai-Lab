@@ -1,4 +1,4 @@
-import { type CSSProperties, useMemo, useState } from "react";
+import { type CSSProperties, memo, useMemo, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -231,7 +231,7 @@ function Metric({ stat }: { stat: HeadlineStat }) {
   );
 }
 
-export function Overview({ data }: { data: DashboardPayload }) {
+export const Overview = memo(function Overview({ data }: { data: DashboardPayload }) {
   const [activeTab, setActiveTab] = useState<OverviewTab>("cost");
   const [showAllPriced, setShowAllPriced] = useState(false);
   const measured =
@@ -918,7 +918,7 @@ export function Overview({ data }: { data: DashboardPayload }) {
       </section>
     </>
   );
-}
+});
 
 function SlidersIcon() {
   return <Cpu size={24} strokeWidth={1.5} />;
