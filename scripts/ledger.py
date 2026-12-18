@@ -61,30 +61,42 @@ def base_model_id(model: str) -> str:
     return model
 
 
+_RE_WIN_USER_PATH = re.compile(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]")
+_RE_UNIX_USER_PATH = re.compile(r"/(?:home|Users)/[^/]+/")
+_RE_GENERIC_SECRET = re.compile(
+    r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
+    flags=re.IGNORECASE,
+)
+_RE_PROVIDER_SECRET = re.compile(
+    r"AIzaSy[a-zA-Z0-9_-]{30,}"
+    r"|sk-ant-[a-zA-Z0-9_-]{20,}"
+    r"|sk-(?:proj-)?[a-zA-Z0-9_-]{20,}"
+    r"|gh[pours]_[a-zA-Z0-9]{36}"
+    r"|github_pat_[a-zA-Z0-9_]{50,}"
+)
+_RE_SANITIZE_NEEDED = re.compile(
+    r"[A-Za-z]:[\\/][Uu]sers[\\/]"
+    r"|/(?:home|Users)/"
+    r"|(?i:(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=])"
+    r"|AIzaSy|sk-ant-|sk-|gh[pours]_|github_pat_"
+)
+_RE_PATH_SPLIT = re.compile(r"[\\/]")
+
+
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
     if not text:
         return text
+    if not _RE_SANITIZE_NEEDED.search(text):
+        return text
     # Windows user paths (both backslash and forward slash)
-    cleaned = re.sub(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]", lambda _: r".../...", text)
+    cleaned = _RE_WIN_USER_PATH.sub(r".../...", text)
     # Unix user paths
-    cleaned = re.sub(r"/(?:home|Users)/[^/]+/", lambda _: ".../", cleaned)
+    cleaned = _RE_UNIX_USER_PATH.sub(".../", cleaned)
     # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = re.sub(
-        r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
-        lambda _: "[REDACTED_SECRET]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    # Provider-specific key tokens:
-    # Google AI Studio / Gemini: AIzaSy...
-    cleaned = re.sub(r"AIzaSy[a-zA-Z0-9_-]{30,}", "[REDACTED_SECRET]", cleaned)
-    # Anthropic API Key: sk-ant-...
-    cleaned = re.sub(r"sk-ant-[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = re.sub(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = re.sub(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})", "[REDACTED_SECRET]", cleaned)
+    cleaned = _RE_GENERIC_SECRET.sub("[REDACTED_SECRET]", cleaned)
+    # Provider-specific key tokens (Google, Anthropic, OpenAI, GitHub)
+    cleaned = _RE_PROVIDER_SECRET.sub("[REDACTED_SECRET]", cleaned)
     return cleaned
 
 
@@ -152,7 +164,7 @@ def to_public_run(run: Dict[str, Any], sanitize: bool = True) -> Dict[str, Any]:
     if sanitize:
         if out.get("evidence_ref"):
             ref_str = str(out["evidence_ref"])
-            filename = re.split(r"[\\/]", ref_str)[-1]
+            filename = _RE_PATH_SPLIT.split(ref_str)[-1]
             out["evidence_ref"] = sanitize_export_text(filename)
         if out.get("notes"):
             out["notes"] = sanitize_export_text(str(out["notes"]))
@@ -849,6 +861,7 @@ def validate_and_parse_telemetry(
 def validate_evidence_file(
     file_path: Any,
     expected_hash: Optional[str] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Validate a referenced evidence artifact.
@@ -862,15 +875,26 @@ def validate_evidence_file(
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+    cache_key: Optional[Tuple[str, Optional[str]]] = None
+    if evidence_cache is not None:
+        cache_key = (os.path.abspath(os.fspath(file_path)), expected_hash)
+        cached = evidence_cache.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+
     path = Path(file_path)
     if not path.is_file():
-        return {
+        result = {
             "status": "missing",
             "is_valid": False,
             "exclusion_reason": "evidence_file_missing",
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+        if evidence_cache is not None and cache_key is not None:
+            evidence_cache[cache_key] = result
+            return dict(result)
+        return result
     try:
         h = hashlib.sha256()
         with open(path, "rb") as f:
@@ -878,36 +902,86 @@ def validate_evidence_file(
                 h.update(chunk)
         actual_hash = h.hexdigest()
     except (OSError, PermissionError) as exc:
-        return {
+        result = {
             "status": "unreadable",
             "is_valid": False,
             "exclusion_reason": f"evidence_file_unreadable: {exc}",
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+        if evidence_cache is not None and cache_key is not None:
+            evidence_cache[cache_key] = result
+            return dict(result)
+        return result
 
     if expected_hash:
         if actual_hash.lower() != expected_hash.lower():
-            return {
+            result = {
                 "status": "invalid",
                 "is_valid": False,
                 "exclusion_reason": "evidence_hash_mismatch",
                 "actual_hash": actual_hash,
                 "expected_hash": expected_hash,
             }
+            if evidence_cache is not None and cache_key is not None:
+                evidence_cache[cache_key] = result
+                return dict(result)
+            return result
 
-    return {
+    result = {
         "status": "verified",
         "is_valid": True,
         "exclusion_reason": None,
         "actual_hash": actual_hash,
         "expected_hash": expected_hash or actual_hash,
     }
+    if evidence_cache is not None and cache_key is not None:
+        evidence_cache[cache_key] = result
+        return dict(result)
+    return result
+
+
+def _validate_evidence_ref(
+    ev_ref: Any,
+    ev_hash: Optional[str],
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Resolve and validate an evidence_ref, returning cached results without disk I/O when available."""
+    if evidence_cache is not None:
+        ev_str = str(ev_ref)
+        abs_direct = os.path.abspath(ev_str)
+        cached = evidence_cache.get((abs_direct, ev_hash))
+        if cached is None and not os.path.isabs(ev_str):
+            abs_root = os.path.abspath(os.fspath(DEFAULT_ROOT / ev_str))
+            cached = evidence_cache.get((abs_root, ev_hash))
+        if cached is not None:
+            return dict(cached)
+
+    p = Path(ev_ref)
+    if not p.is_file() and not p.is_absolute():
+        candidate = DEFAULT_ROOT / p
+        if candidate.is_file():
+            p = candidate
+    if p.is_file():
+        return validate_evidence_file(p, ev_hash, evidence_cache=evidence_cache)
+
+    result = {
+        "status": "missing",
+        "is_valid": False,
+        "exclusion_reason": "evidence_file_missing",
+        "actual_hash": None,
+        "expected_hash": ev_hash,
+    }
+    if evidence_cache is not None:
+        evidence_cache[(os.path.abspath(str(ev_ref)), ev_hash)] = result
+        return dict(result)
+    return result
 
 
 def evaluate_run_eligibility(
     run: Dict[str, Any],
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Shared eligibility, provenance validation, cost completeness, and correctness evaluation rules.
@@ -951,19 +1025,10 @@ def evaluate_run_eligibility(
                 provenance_reasons.append("evidence_hash_missing")
                 category = "historical"
             else:
-                p = Path(ev_ref)
-                if not p.is_file() and not p.is_absolute():
-                    candidate = DEFAULT_ROOT / p
-                    if candidate.is_file():
-                        p = candidate
-                if p.is_file():
-                    val = validate_evidence_file(p, ev_hash)
-                    if not val["is_valid"]:
-                        category = "historical"
-                        provenance_reasons.append(val["exclusion_reason"])
-                else:
-                    provenance_reasons.append("evidence_file_missing")
+                val = _validate_evidence_ref(ev_ref, ev_hash, evidence_cache=evidence_cache)
+                if not val["is_valid"]:
                     category = "historical"
+                    provenance_reasons.append(val["exclusion_reason"])
         else:
             # Permissive / legacy testing policy
             if evidence_status != "verified":
@@ -975,16 +1040,10 @@ def evaluate_run_eligibility(
                 else:
                     provenance_reasons.append("unverified_evidence")
             elif ev_ref and ev_hash:
-                p = Path(ev_ref)
-                if not p.is_file() and not p.is_absolute():
-                    candidate = DEFAULT_ROOT / p
-                    if candidate.is_file():
-                        p = candidate
-                if p.is_file():
-                    val = validate_evidence_file(p, ev_hash)
-                    if not val["is_valid"]:
-                        category = "historical"
-                        provenance_reasons.append(val["exclusion_reason"])
+                val = _validate_evidence_ref(ev_ref, ev_hash, evidence_cache=evidence_cache)
+                if val["status"] != "missing" and not val["is_valid"]:
+                    category = "historical"
+                    provenance_reasons.append(val["exclusion_reason"])
     else:
         category = "historical"
         provenance_reasons.append(f"unrecognized_source_{source_kind}")
@@ -1521,8 +1580,50 @@ def _declared_pricing_models() -> Set[str]:
     return set(models) if isinstance(models, dict) else set()
 
 
-def get_pricing(model: str, conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Retrieve pricing rates for a given model from DB, auto-seeding if needed."""
+def get_pricing(
+    model: str,
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Retrieve pricing rates for a given model from DB (or pricing_cache), auto-seeding if needed."""
+    if pricing_cache is not None:
+        if model in pricing_cache:
+            return dict(pricing_cache[model])
+        base = base_model_id(model)
+        if base != model and base in pricing_cache:
+            return dict(pricing_cache[base])
+
+        # Run auto-seed check only when a declared model is absent from the cache.
+        try:
+            declared = _declared_pricing_models()
+            if model in declared or base in declared:
+                should_close_seed = False
+                seed_conn = conn
+                if seed_conn is None:
+                    seed_conn = get_connection(db_path)
+                    should_close_seed = True
+                try:
+                    seed_pricing(conn=seed_conn)
+                    seed_cursor = seed_conn.cursor()
+                    seed_cursor.execute("SELECT * FROM pricing")
+                    for r in seed_cursor.fetchall():
+                        pricing_cache[r["model"]] = dict(r)
+                finally:
+                    if should_close_seed:
+                        seed_conn.close()
+                if model in pricing_cache:
+                    return dict(pricing_cache[model])
+                if base != model and base in pricing_cache:
+                    return dict(pricing_cache[base])
+        except Exception:
+            pass
+
+        raise ValueError(
+            f"Pricing not found for model '{model}'. "
+            f"Add rates to config/PRICING.json and re-run seed."
+        )
+
     should_close = False
     if conn is None:
         conn = get_connection(db_path)
@@ -1579,6 +1680,7 @@ def calculate_cost_detailed(
     db_path: Optional[Path] = None,
     is_simulation: bool = False,
     is_partial: bool = False,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Compute cache-aware USD cost for token profile with provider semantics.
@@ -1593,7 +1695,7 @@ def calculate_cost_detailed(
         }
 
     try:
-        rates = get_pricing(model, conn=conn, db_path=db_path)
+        rates = get_pricing(model, conn=conn, db_path=db_path, pricing_cache=pricing_cache)
     except ValueError:
         return {
             "cost_usd": None,
@@ -2580,17 +2682,24 @@ def _compute_task_summary_with_rows(
     include_all: bool = False,
     capture_policy: str = "approved",
     model_filter: Optional[str] = None,
+    preloaded_rows: Optional[List[Dict[str, Any]]] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Internal helper returning (task_summary_dict, enriched_rows)."""
-    cursor = conn.cursor()
-    if model_filter is not None:
-        cursor.execute(
-            "SELECT * FROM runs WHERE task_id = ? AND model = ? ORDER BY arm, run_index",
-            (task_id, model_filter),
-        )
+    if preloaded_rows is not None:
+        # Copy each row dict so in-place enrichment or simulator overrides never mutate caller data.
+        rows = [dict(r) for r in preloaded_rows]
     else:
-        cursor.execute("SELECT * FROM runs WHERE task_id = ? ORDER BY arm, run_index", (task_id,))
-    rows = [dict(r) for r in cursor.fetchall()]
+        cursor = conn.cursor()
+        if model_filter is not None:
+            cursor.execute(
+                "SELECT * FROM runs WHERE task_id = ? AND model = ? ORDER BY arm, run_index",
+                (task_id, model_filter),
+            )
+        else:
+            cursor.execute("SELECT * FROM runs WHERE task_id = ? ORDER BY arm, run_index", (task_id,))
+        rows = [dict(r) for r in cursor.fetchall()]
 
     if not rows:
         return {
@@ -2625,6 +2734,7 @@ def _compute_task_summary_with_rows(
             conn=conn,
             is_simulation=is_sim or bool(r.get("is_simulation", 0)),
             is_partial=is_row_partial,
+            pricing_cache=pricing_cache,
         )
         if not is_sim and r.get("cost_status") in ("unavailable", "incomplete"):
             pass
@@ -2634,7 +2744,7 @@ def _compute_task_summary_with_rows(
         if r.get("cost_usd") is None or is_sim:
             r["cost_usd"] = cost_info["cost_usd"]
 
-        elig = evaluate_run_eligibility(r, capture_policy=capture_policy)
+        elig = evaluate_run_eligibility(r, capture_policy=capture_policy, evidence_cache=evidence_cache)
         r["is_eligible"] = elig["is_eligible"]
         r["is_measurement_eligible"] = elig["is_measurement_eligible"]
         r["is_comparison_eligible"] = elig["is_comparison_eligible"]
@@ -2906,6 +3016,9 @@ def cumulative_savings(
     model_override: Optional[str] = None,
     include_mock: bool = False,
     capture_policy: str = "approved",
+    preloaded_runs: Optional[List[Dict[str, Any]]] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Compute total measured savings across all tasks using shared eligibility."""
     should_close = False
@@ -2914,8 +3027,28 @@ def cumulative_savings(
         should_close = True
 
     cursor = conn.cursor()
-    cursor.execute("SELECT DISTINCT task_id, model FROM runs ORDER BY task_id, model")
-    all_task_models = [(row["task_id"], row["model"]) for row in cursor.fetchall()]
+    if preloaded_runs is None:
+        cursor.execute("SELECT * FROM runs ORDER BY task_id, model, arm, run_index")
+        source_runs = [dict(r) for r in cursor.fetchall()]
+    else:
+        source_runs = preloaded_runs
+
+    if pricing_cache is None:
+        cursor.execute("SELECT * FROM pricing")
+        pricing_cache = {r["model"]: dict(r) for r in cursor.fetchall()}
+
+    if evidence_cache is None:
+        evidence_cache = {}
+
+    grouped_runs: Dict[Tuple[Any, Any], List[Dict[str, Any]]] = {}
+    for row in source_runs:
+        key = (row.get("task_id"), row.get("model"))
+        grouped_runs.setdefault(key, []).append(row)
+
+    all_task_models = sorted(
+        grouped_runs.keys(),
+        key=lambda k: (k[0] is not None, str(k[0] or ""), k[1] is not None, str(k[1] or "")),
+    )
 
     is_sim = (model_override is not None)
 
@@ -2943,12 +3076,26 @@ def cumulative_savings(
     has_measured_pairs = False
 
     for tid, model_name in all_task_models:
+        pair_rows = grouped_runs[(tid, model_name)]
+        if preloaded_runs is not None:
+            pair_rows = sorted(
+                pair_rows,
+                key=lambda r: (
+                    r.get("arm") is not None,
+                    str(r.get("arm") or ""),
+                    r.get("run_index") is not None,
+                    r.get("run_index") if r.get("run_index") is not None else 0,
+                ),
+            )
         s, enriched_rows = _compute_task_summary_with_rows(
             tid,
             conn=conn,
             model_override=model_override,
             capture_policy=capture_policy,
             model_filter=model_name,
+            preloaded_rows=pair_rows,
+            pricing_cache=pricing_cache,
+            evidence_cache=evidence_cache,
         )
         task_summaries.append(s)
         all_enriched_rows.extend(enriched_rows)
@@ -3064,23 +3211,22 @@ def cumulative_savings(
 
     is_demo = bool(not has_measured_pairs and (total_fixture_count > 0 or total_historical_count > 0 or total_imported_count > 0 or total_simulated_count > 0 or total_scheduled > 0))
 
-    cursor.execute("PRAGMA table_info(runs)")
-    table_cols = {row[1] for row in cursor.fetchall()}
-    if "source_kind" in table_cols:
-        cursor.execute("SELECT source_kind, count(*) as c FROM runs GROUP BY source_kind")
-        source_kind_counts = {row["source_kind"]: row["c"] for row in cursor.fetchall()}
-    else:
-        cursor.execute("SELECT count(*) as c FROM runs")
-        total_c = cursor.fetchone()["c"]
-        source_kind_counts = {"unknown": total_c} if total_c > 0 else {}
+    source_kind_counts: Dict[Any, int] = {}
+    evidence_status_counts: Dict[Any, int] = {}
+    if source_runs:
+        if "source_kind" in source_runs[0]:
+            for row in source_runs:
+                sk = row.get("source_kind")
+                source_kind_counts[sk] = source_kind_counts.get(sk, 0) + 1
+        else:
+            source_kind_counts = {"unknown": len(source_runs)}
 
-    if "evidence_status" in table_cols:
-        cursor.execute("SELECT evidence_status, count(*) as c FROM runs GROUP BY evidence_status")
-        evidence_status_counts = {row["evidence_status"]: row["c"] for row in cursor.fetchall()}
-    else:
-        cursor.execute("SELECT count(*) as c FROM runs")
-        total_c = cursor.fetchone()["c"]
-        evidence_status_counts = {"unverified": total_c} if total_c > 0 else {}
+        if "evidence_status" in source_runs[0]:
+            for row in source_runs:
+                es = row.get("evidence_status")
+                evidence_status_counts[es] = evidence_status_counts.get(es, 0) + 1
+        else:
+            evidence_status_counts = {"unverified": len(source_runs)}
 
     result = {
         "has_measured_data": has_measured_pairs,

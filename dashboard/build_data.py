@@ -934,17 +934,30 @@ def build_data_payload(
     """Extract and structure data for the local dashboard using shared ledger helpers."""
     conn = ledger.get_connection(db_path)
     try:
-        # Fetch pricing
+        # Fetch pricing once and build per-export pricing_cache
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM pricing")
         pricing_rows = [dict(r) for r in cursor.fetchall()]
+        pricing_cache: Dict[str, Dict[str, Any]] = {
+            r["model"]: dict(r) for r in pricing_rows if r.get("model")
+        }
 
-        # Fetch cumulative metrics via shared helper
-        cum = ledger.cumulative_savings(conn=conn, db_path=db_path, capture_policy=capture_policy)
-
-        # Fetch all runs without task-prefix bias
+        # Fetch all runs once without task-prefix bias (keep raw_runs unmutated across passes)
         cursor.execute("SELECT * FROM runs ORDER BY id ASC")
         raw_runs = [dict(r) for r in cursor.fetchall()]
+
+        # Per-export evidence hash cache shared across ledger, enrichment, and campaign loops
+        evidence_cache: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+
+        # Fetch cumulative metrics via shared helper
+        cum = ledger.cumulative_savings(
+            conn=conn,
+            db_path=db_path,
+            capture_policy=capture_policy,
+            preloaded_runs=raw_runs,
+            pricing_cache=pricing_cache,
+            evidence_cache=evidence_cache,
+        )
 
         ordered_models, hidden_models, show_if_recorded = _load_pricing_display_config()
         order_index = {m: idx for idx, m in enumerate(ordered_models)}
@@ -965,8 +978,10 @@ def build_data_payload(
         # Process each run through shared eligibility and accounting
         task_pairs: Dict[Tuple[str, str], Dict[int, Dict[str, Any]]] = {}
         processed_runs: List[Dict[str, Any]] = []
+        enriched_runs: List[Dict[str, Any]] = []
 
-        for r in raw_runs:
+        for raw_r in raw_runs:
+            r = dict(raw_r)
             is_row_partial = (r.get("cost_status") == "incomplete") or (
                 isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
             )
@@ -980,6 +995,7 @@ def build_data_payload(
                 db_path=db_path,
                 is_simulation=bool(r.get("is_simulation", 0)),
                 is_partial=is_row_partial,
+                pricing_cache=pricing_cache,
             )
             if r.get("cost_status") in ("unavailable", "incomplete"):
                 pass
@@ -992,7 +1008,11 @@ def build_data_payload(
             r["source_kind"] = r.get("source_kind") or "unknown"
             r["evidence_status"] = r.get("evidence_status") or "unverified"
 
-            elig = ledger.evaluate_run_eligibility(r, capture_policy=capture_policy)
+            elig = ledger.evaluate_run_eligibility(
+                r,
+                capture_policy=capture_policy,
+                evidence_cache=evidence_cache,
+            )
             r["is_eligible"] = elig["is_eligible"]
             r["is_comparison_eligible"] = elig["is_comparison_eligible"]
             r["reporting_category"] = elig["category"]
@@ -1000,6 +1020,7 @@ def build_data_payload(
             r["_provenance_valid"] = elig["provenance_valid"]
             r["_is_cost_complete"] = elig["is_cost_complete"]
 
+            enriched_runs.append(r)
             public_r = ledger.to_public_run(r)
             processed_runs.append(public_r)
 
@@ -1054,7 +1075,15 @@ def build_data_payload(
         cascade: List[Dict[str, Any]] = []
         for p in simulator_pricing_rows:
             m = p["model"]
-            m_cum = ledger.cumulative_savings(conn=conn, db_path=db_path, model_override=m, capture_policy=capture_policy)
+            m_cum = ledger.cumulative_savings(
+                conn=conn,
+                db_path=db_path,
+                model_override=m,
+                capture_policy=capture_policy,
+                preloaded_runs=raw_runs,
+                pricing_cache=pricing_cache,
+                evidence_cache=evidence_cache,
+            )
             cascade.append({
                 "model": m,
                 "is_simulation": True,
@@ -1086,10 +1115,12 @@ def build_data_payload(
         campaign_rep = None
         try:
             campaign_rep = campaign.generate_campaign_report(
+                runs=raw_runs,
                 conn=conn,
                 db_path=db_path,
                 strict_manifest=False,
                 capture_policy=capture_policy,
+                evidence_cache=evidence_cache,
             )
             if campaign_rep and campaign_rep.get("is_demo_report"):
                 is_demo_report = True
@@ -1115,7 +1146,7 @@ def build_data_payload(
             except TypeError:
                 q_rep = evaluate_all()
             outlines = _build_multi_file_outlines(cum.get("tasks", []))
-            tool_errors = _compute_db_tool_errors(raw_runs)
+            tool_errors = _compute_db_tool_errors(enriched_runs)
             quality_block = {
                 "has_data": bool(q_rep.get("tasks")),
                 "tasks": q_rep["tasks"],
@@ -1126,7 +1157,7 @@ def build_data_payload(
         except Exception:
             quality_block = None
 
-        iteration_lineage = build_iteration_lineage(raw_runs, pricing_rows)
+        iteration_lineage = build_iteration_lineage(enriched_runs, pricing_rows)
 
         payload = {
             "schema_version": "1.0",
