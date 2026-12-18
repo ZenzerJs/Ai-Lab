@@ -25,6 +25,9 @@ import {
   suitePairsDetailed,
 } from "../../lib/analytics";
 import { formatArm, formatCurrency, formatSignedPercent, formatTokens } from "../../lib/formatters";
+import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
+
+type ExperimentsView = "runs" | "quality";
 
 const PAGE_SIZE = 12;
 
@@ -96,7 +99,7 @@ export function computeTaskArmMetrics(
 }
 
 const Experiments = memo(function Experiments({ data }: { data: DashboardPayload }) {
-  const [view, setView] = useState<"runs" | "quality">("runs");
+  const [view, setView] = useState<ExperimentsView>("runs");
   const [query, setQuery] = useState("");
   const [suite, setSuite] = useState<"all" | "bench" | "exp">("all");
   const [filter, setFilter] = useState("all");
@@ -198,36 +201,29 @@ const Experiments = memo(function Experiments({ data }: { data: DashboardPayload
             {data.tasks?.length || 0} series · {uniqueTaskCount} tasks
           </span>
           {hasQualityView && (
-            <div
-              className="segmented-control"
-              role="tablist"
-              aria-label="Experiment views"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === "runs"}
-                aria-pressed={view === "runs"}
-                onClick={() => setView("runs")}
-              >
-                Experiment Runs ({data.tasks?.length || 0})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === "quality"}
-                aria-pressed={view === "quality"}
-                onClick={() => setView("quality")}
-              >
-                Quality &amp; Rubric Study
-              </button>
-            </div>
+            <SegmentedTabs<ExperimentsView>
+              idPrefix="experiments-views"
+              ariaLabel="Experiment views"
+              value={view}
+              onChange={setView}
+              tabs={[
+                {
+                  value: "runs",
+                  label: `Experiment Runs (${data.tasks?.length || 0})`,
+                },
+                {
+                  value: "quality",
+                  label: "Quality & Rubric Study",
+                },
+              ]}
+            />
           )}
         </div>
       </div>
-      {view === "runs" && (
-        <>
-          <div className="toolbar">
+      {(() => {
+        const runsContent = (
+          <>
+            <div className="toolbar">
             <label className="search-field">
               <Search size={18} />
               <span className="sr-only">Search experiments</span>
@@ -658,9 +654,27 @@ const Experiments = memo(function Experiments({ data }: { data: DashboardPayload
               </div>
             </div>
           )}
-        </>
-      )}
-      {view === "quality" && data.operational?.has_data && data.operational.summary && (
+          </>
+        );
+        return hasQualityView ? (
+          <SegmentedTabPanel<ExperimentsView>
+            idPrefix="experiments-views"
+            value="runs"
+            activeValue={view}
+          >
+            {runsContent}
+          </SegmentedTabPanel>
+        ) : (
+          runsContent
+        );
+      })()}
+      {hasQualityView && (
+        <SegmentedTabPanel<ExperimentsView>
+          idPrefix="experiments-views"
+          value="quality"
+          activeValue={view}
+        >
+          {data.operational?.has_data && data.operational.summary && (
         <section className="panel operational-panel">
           <div className="panel-heading">
             <div>
@@ -706,7 +720,7 @@ const Experiments = memo(function Experiments({ data }: { data: DashboardPayload
           </p>
         </section>
       )}
-      {view === "quality" && data.quality_rubric?.has_data && (
+      {data.quality_rubric?.has_data && (
         <section className="panel operational-panel">
           <div className="panel-heading">
             <div>
@@ -832,6 +846,8 @@ const Experiments = memo(function Experiments({ data }: { data: DashboardPayload
             .
           </p>
         </section>
+      )}
+        </SegmentedTabPanel>
       )}
       {(() => {
         const unmeasured = (data.declared_benchmarks || []).filter(

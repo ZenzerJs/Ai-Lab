@@ -30,6 +30,7 @@ import {
 import { armNames, experimentNames, finite, governedArm, governedArmName } from "../../lib/workspace";
 import AdaptiveICM from "./AdaptiveICM";
 import IterationLineage from "./IterationLineage";
+import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
 
 type OverviewTab = "cost" | "models";
 
@@ -661,34 +662,24 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
             <span className="eyebrow">EXPLORE THE DATA</span>
             <h2 id="hub-title">Cost per task &amp; model summary</h2>
           </div>
-          <div
-            className="segmented-control"
-            role="tablist"
-            aria-label="Overview chart sections"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "cost"}
-              aria-pressed={activeTab === "cost"}
-              onClick={() => setActiveTab("cost")}
-            >
-              Cost by task ({pricedTasks.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "models"}
-              aria-pressed={activeTab === "models"}
-              onClick={() => setActiveTab("models")}
-            >
-              By model ({modelSummaries.length})
-            </button>
-          </div>
+          <SegmentedTabs<OverviewTab>
+            idPrefix="overview-hub"
+            ariaLabel="Overview chart sections"
+            value={activeTab}
+            onChange={setActiveTab}
+            tabs={[
+              { value: "cost", label: `Cost by task (${pricedTasks.length})` },
+              { value: "models", label: `By model (${modelSummaries.length})` },
+            ]}
+          />
         </div>
 
-        {activeTab === "cost" && (
-          <div className="hub-tab-body">
+        <SegmentedTabPanel<OverviewTab>
+          idPrefix="overview-hub"
+          value="cost"
+          activeValue={activeTab}
+          className="hub-tab-body"
+        >
             <section
               className="comparison-panel hub-panel-inner"
               aria-labelledby="comparison-title"
@@ -804,11 +795,14 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
                 </a>
               </div>
             </section>
-          </div>
-        )}
+        </SegmentedTabPanel>
 
-        {activeTab === "models" && (
-          <div className="hub-tab-body" aria-labelledby="cross-model-title">
+        <SegmentedTabPanel<OverviewTab>
+          idPrefix="overview-hub"
+          value="models"
+          activeValue={activeTab}
+          className="hub-tab-body"
+        >
             <div className="panel-heading">
               <div>
                 <h3 id="cross-model-title">
@@ -890,8 +884,7 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
             ) : (
               <p className="empty-inline">No live model runs in this snapshot.</p>
             )}
-          </div>
-        )}
+        </SegmentedTabPanel>
       </section>
 
       {/* Block 5: Compact Next-Step Strip */}
