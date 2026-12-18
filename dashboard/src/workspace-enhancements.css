@@ -275,11 +275,13 @@
   --paper: #24202b;
   --ink: #f2eff5;
   --muted: #b8afbf;
+  --muted-on-dark: var(--muted);
   --subtle: #2c2734;
   --line: #40364b;
   --night: #1b1820;
   --iris: #a78bfa;
   --iris-dark: #d0c3ff;
+  --iris-muted: var(--iris);
   --iris-soft: #342a46;
   --sea: #67d2ae;
   --sea-soft: #20352f;
@@ -1189,7 +1191,7 @@
   margin: 0 14px 6px;
   font-size: 11px;
   letter-spacing: 1.8px;
-  color: var(--muted);
+  color: var(--muted-on-dark);
   font-weight: 600;
 }
 
