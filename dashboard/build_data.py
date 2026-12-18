@@ -1159,6 +1159,14 @@ def build_data_payload(
 
         iteration_lineage = build_iteration_lineage(enriched_runs, pricing_rows)
 
+        tasks = cum.get("tasks", [])
+        cumulative_summary = {k: v for k, v in cum.items() if k != "tasks"}
+        campaign_summary = (
+            {k: v for k, v in campaign_rep.items() if k != "all_attempts"}
+            if isinstance(campaign_rep, dict)
+            else campaign_rep
+        )
+
         payload = {
             "schema_version": "1.0",
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -1168,15 +1176,15 @@ def build_data_payload(
             "is_simulation": False,
             "headline": headline_block,
             "declared_benchmarks": declared_benchmarks,
-            "cumulative": cum,
-            "tasks": cum.get("tasks", []),
+            "cumulative": cumulative_summary,
+            "tasks": tasks,
             "runs": processed_runs,
             "timeline": timeline,
             "pricing": simulator_pricing_rows,
             "cascade": cascade,
             "operational": ops_block,
             "quality_rubric": quality_block,
-            "campaign": campaign_rep,
+            "campaign": campaign_summary,
             "iteration_lineage": iteration_lineage,
         }
         return sanitize_export_payload(payload)
@@ -1192,7 +1200,7 @@ def export_data(
     """Export the payload to static data.json."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
     data = build_data_payload(db_path=db_path, capture_policy=capture_policy)
-    raw_json = json.dumps(data, indent=2)
+    raw_json = json.dumps(data, separators=(",", ":"))
     sanitized_json = sanitize_export_text(raw_json) or raw_json
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(sanitized_json)
