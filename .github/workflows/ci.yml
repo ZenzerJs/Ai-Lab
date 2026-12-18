@@ -8,6 +8,11 @@ on:
     # labeled/unlabeled: re-run so the snapshot guard sees data-publish label changes
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+# Supersede stale PR checks while keeping push runs independent.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify-stack:
     runs-on: ubuntu-latest
@@ -48,11 +53,21 @@ jobs:
           python -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
 
       - name: Set up Node.js
+        id: node
+        timeout-minutes: 2
+        continue-on-error: true
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
           cache-dependency-path: dashboard/package-lock.json
+
+      - name: Retry Node.js setup without the npm cache
+        if: steps.node.outcome == 'failure'
+        timeout-minutes: 3
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
 
       - name: Run OKF v0.2 Frontmatter Linter
         run: python scripts/lint_frontmatter.py
@@ -70,7 +85,7 @@ jobs:
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
         run: |
-          npm ci
+          npm ci --prefer-offline
           npm test
 
       - name: Build Dashboard Data & Compile Vite App
