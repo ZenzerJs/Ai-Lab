@@ -837,6 +837,7 @@
     background-color 160ms ease;
 }
 .lineage-bar-row:hover,
+.lineage-bar-row:focus-visible,
 .lineage-bar-row.is-active {
   border-color: var(--iris);
 }
@@ -899,6 +900,7 @@
   padding: 0 25px 25px;
 }
 .lineage-card {
+  position: relative;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--canvas);
@@ -912,7 +914,8 @@
     border-color 160ms ease,
     background-color 160ms ease;
 }
-.lineage-card:hover {
+.lineage-card:hover,
+.lineage-card:has(.lineage-card-trigger:focus-visible) {
   border-color: var(--iris);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -926,6 +929,27 @@
 .lineage-card.is-active {
   border-color: var(--iris);
   background: var(--iris-soft);
+}
+.lineage-card-trigger {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+}
+.lineage-card-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+.lineage-card-trigger:focus-visible {
+  outline: 2px solid var(--iris);
+  outline-offset: 2px;
 }
 .lineage-card-head {
   display: flex;

@@ -555,7 +555,7 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
           <div className="lineage-svg-wrap" key={animKey}>
             <svg
               viewBox={`0 0 ${W} ${H}`}
-              role="img"
+              role="group"
               aria-label={`Pareto frontier plot for ${activeCohort.model}: ${xAxisLabel} versus pass rate across ${activeCohort.points.length} harness versions`}
               className="lineage-svg"
             >
@@ -588,8 +588,9 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
                 </linearGradient>
               </defs>
 
-              {/* Hairline grid */}
-              {yTicks.map((yt) => {
+              <g aria-hidden="true">
+                {/* Hairline grid */}
+                {yTicks.map((yt) => {
                 const y = scaleY(yt);
                 return (
                   <g key={`y-${yt}`}>
@@ -743,6 +744,7 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
                   />
                 );
               })}
+              </g>
 
               {/* Interactive nodes */}
               {plottedPoints.map((p, idx) => {
@@ -1008,8 +1010,11 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
                   type="button"
                   className={`lineage-bar-row ${isSelected ? "is-active" : ""}`}
                   style={{ ["--bar-order" as string]: idx }}
+                  aria-pressed={lockedVersion === p.version}
                   onMouseEnter={() => setHoveredVersion(p.version)}
                   onMouseLeave={() => setHoveredVersion(null)}
+                  onFocus={() => setHoveredVersion(p.version)}
+                  onBlur={() => setHoveredVersion(null)}
                   onClick={() =>
                     setLockedVersion((cur) =>
                       cur === p.version ? null : p.version,
@@ -1176,17 +1181,27 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
                 <article
                   key={p.version}
                   className={`lineage-card ${active ? "is-active" : ""}`}
-                  onClick={() =>
-                    setLockedVersion((cur) => (cur === p.version ? null : p.version))
-                  }
                 >
                   <div className="lineage-card-head">
                     <div>
-                      <span
-                        className={`badge ${p.version === "baseline" ? "badge-neutral" : "badge-purple"}`}
+                      <button
+                        type="button"
+                        className="lineage-card-trigger"
+                        aria-pressed={lockedVersion === p.version}
+                        onFocus={() => setHoveredVersion(p.version)}
+                        onBlur={() => setHoveredVersion(null)}
+                        onClick={() =>
+                          setLockedVersion((cur) =>
+                            cur === p.version ? null : p.version,
+                          )
+                        }
                       >
-                        {p.label}
-                      </span>
+                        <span
+                          className={`badge ${p.version === "baseline" ? "badge-neutral" : "badge-purple"}`}
+                        >
+                          {p.label}
+                        </span>
+                      </button>
                       {isPareto && (
                         <span className="badge badge-green">Pareto</span>
                       )}
