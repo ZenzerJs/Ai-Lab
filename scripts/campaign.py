@@ -827,18 +827,44 @@ def _slot_has_valid_cost(slot: CampaignSlot) -> bool:
     return True
 
 
-def _evaluate_slot_eligibility(slot: CampaignSlot, capture_policy: str = "approved") -> Dict[str, Any]:
+def _evaluate_slot_eligibility(
+    slot: CampaignSlot,
+    capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Evaluate slot through shared ledger eligibility rules (Finding 1)."""
     run_dict = slot.to_ledger_run()
-    return ledger.evaluate_run_eligibility(run_dict, capture_policy=capture_policy)
+    return ledger.evaluate_run_eligibility(run_dict, capture_policy=capture_policy, evidence_cache=evidence_cache)
 
 
-def _is_slot_empirical_measured(slot: CampaignSlot, capture_policy: str = "approved") -> bool:
+def _is_slot_empirical_measured(
+    slot: CampaignSlot,
+    capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+) -> bool:
     """Determine if a slot qualifies as an empirical measured run under shared ledger rules (Finding 1)."""
     if slot.is_simulation or slot.source_kind != "live":
         return False
-    elig = _evaluate_slot_eligibility(slot, capture_policy=capture_policy)
+    elig = _evaluate_slot_eligibility(slot, capture_policy=capture_policy, evidence_cache=evidence_cache)
     return bool(elig.get("is_measurement_eligible") and elig.get("category") == "measured")
+
+
+def _get_slot_empirical_measured(
+    slot: CampaignSlot,
+    capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    slot_empirical_cache: Optional[Dict[int, bool]] = None,
+) -> bool:
+    """Evaluate _is_slot_empirical_measured at most once per slot within a report call."""
+    if slot_empirical_cache is not None:
+        sid = id(slot)
+        cached = slot_empirical_cache.get(sid)
+        if cached is not None:
+            return cached
+        val = _is_slot_empirical_measured(slot, capture_policy=capture_policy, evidence_cache=evidence_cache)
+        slot_empirical_cache[sid] = val
+        return val
+    return _is_slot_empirical_measured(slot, capture_policy=capture_policy, evidence_cache=evidence_cache)
 
 
 def _is_slot_cost_eligible(slot: CampaignSlot) -> bool:
@@ -852,6 +878,8 @@ def _compute_arm_metrics(
     arm_slots: List[CampaignSlot],
     empirical_only: bool = False,
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    slot_empirical_cache: Optional[Dict[int, bool]] = None,
 ) -> Dict[str, Any]:
     """Compute decoupled correctness and cost metrics for a single arm (REP-03, REP-06, REP-07, Findings 1, 2 & 3)."""
     n_scheduled = len(arm_slots)
@@ -887,6 +915,9 @@ def _compute_arm_metrics(
             "missing_cost_sample_count": 0,
         }
 
+    if slot_empirical_cache is None:
+        slot_empirical_cache = {}
+
     executed_slots = [s for s in arm_slots if s.status in ("completed", "failed", "timed_out", "interrupted")]
     n_executed = len(executed_slots)
 
@@ -904,14 +935,18 @@ def _compute_arm_metrics(
 
     # 2. Cost completeness & eligibility (REP-07, Finding 1)
     if empirical_only:
-        cost_eligible_slots = [
-            s for s in arm_slots
-            if _is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy)
-        ]
-        cost_excluded_slots = [
-            s for s in arm_slots
-            if not (_is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy))
-        ]
+        cost_eligible_slots = []
+        cost_excluded_slots = []
+        for s in arm_slots:
+            if _is_slot_cost_eligible(s) and _get_slot_empirical_measured(
+                s,
+                capture_policy=capture_policy,
+                evidence_cache=evidence_cache,
+                slot_empirical_cache=slot_empirical_cache,
+            ):
+                cost_eligible_slots.append(s)
+            else:
+                cost_excluded_slots.append(s)
     else:
         cost_eligible_slots = [s for s in arm_slots if _is_slot_cost_eligible(s)]
         cost_excluded_slots = [s for s in arm_slots if not _is_slot_cost_eligible(s)]
@@ -920,7 +955,12 @@ def _compute_arm_metrics(
     for s in cost_excluded_slots:
         if s.status != "completed":
             cost_exclusion_reasons.append(f"status_{s.status}")
-        elif empirical_only and not _is_slot_empirical_measured(s, capture_policy=capture_policy):
+        elif empirical_only and not _get_slot_empirical_measured(
+            s,
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+            slot_empirical_cache=slot_empirical_cache,
+        ):
             cost_exclusion_reasons.append("mixed_population_fixture_excluded")
         elif s.input_tokens is None or s.output_tokens is None:
             cost_exclusion_reasons.append("missing_usage_telemetry")
@@ -948,17 +988,26 @@ def _compute_arm_metrics(
     # 3. Cost per success (Findings 2 & 3):
     # Include all known failure/timeout spend across executed attempts, and disclose missing spend
     if empirical_only:
-        executed_with_cost = [
-            s for s in executed_slots
-            if _slot_has_valid_cost(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy)
-        ]
-        executed_missing_cost = [
-            s for s in executed_slots
-            if not (_slot_has_valid_cost(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy))
-        ]
+        executed_with_cost = []
+        executed_missing_cost = []
+        for s in executed_slots:
+            if _slot_has_valid_cost(s) and _get_slot_empirical_measured(
+                s,
+                capture_policy=capture_policy,
+                evidence_cache=evidence_cache,
+                slot_empirical_cache=slot_empirical_cache,
+            ):
+                executed_with_cost.append(s)
+            else:
+                executed_missing_cost.append(s)
         cost_eligible_passed = [
             s for s in passed_slots
-            if _is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy)
+            if _is_slot_cost_eligible(s) and _get_slot_empirical_measured(
+                s,
+                capture_policy=capture_policy,
+                evidence_cache=evidence_cache,
+                slot_empirical_cache=slot_empirical_cache,
+            )
         ]
     else:
         executed_with_cost = [s for s in executed_slots if _slot_has_valid_cost(s)]
@@ -1023,6 +1072,8 @@ def _compute_savings_and_pairs(
     arms_summary: Dict[str, Any],
     empirical_only: bool = False,
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    slot_empirical_cache: Optional[Dict[int, bool]] = None,
 ) -> Dict[str, Any]:
     """
     Compute savings, paired differences, and handle edge cases across all evaluated arms:
@@ -1031,6 +1082,9 @@ def _compute_savings_and_pairs(
     - Supports multi-arm comparisons (Arm A vs Arm B, Arm A vs Arm C).
     - Finding 1: When empirical_only is True, fixtures/simulations in mixed populations cannot enter empirical paired differences.
     """
+    if slot_empirical_cache is None:
+        slot_empirical_cache = {}
+
     comparison_arms = [k for k in arms_summary.keys() if k != "baseline"]
     primary_gov_arm = "icm" if "icm" in comparison_arms else ("delegation" if "delegation" in comparison_arms else (comparison_arms[0] if comparison_arms else None))
 
@@ -1097,12 +1151,28 @@ def _compute_savings_and_pairs(
                 b_cost_ok = (
                     b_s is not None
                     and _is_slot_cost_eligible(b_s)
-                    and (not empirical_only or _is_slot_empirical_measured(b_s, capture_policy=capture_policy))
+                    and (
+                        not empirical_only
+                        or _get_slot_empirical_measured(
+                            b_s,
+                            capture_policy=capture_policy,
+                            evidence_cache=evidence_cache,
+                            slot_empirical_cache=slot_empirical_cache,
+                        )
+                    )
                 )
                 g_cost_ok = (
                     g_s is not None
                     and _is_slot_cost_eligible(g_s)
-                    and (not empirical_only or _is_slot_empirical_measured(g_s, capture_policy=capture_policy))
+                    and (
+                        not empirical_only
+                        or _get_slot_empirical_measured(
+                            g_s,
+                            capture_policy=capture_policy,
+                            evidence_cache=evidence_cache,
+                            slot_empirical_cache=slot_empirical_cache,
+                        )
+                    )
                 )
 
                 if (
@@ -1160,8 +1230,13 @@ def _compute_single_stratum_summary(
     stratum_slots: List[CampaignSlot],
     arms: List[str],
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    slot_empirical_cache: Optional[Dict[int, bool]] = None,
 ) -> Dict[str, Any]:
     """Compute metrics for a homogenous stratum of slots."""
+    if slot_empirical_cache is None:
+        slot_empirical_cache = {}
+
     total_scheduled = len(stratum_slots)
     completed_slots = [s for s in stratum_slots if s.status == "completed"]
     failed_slots = [s for s in stratum_slots if s.status == "failed"]
@@ -1172,7 +1247,15 @@ def _compute_single_stratum_summary(
     total_executed = len(completed_slots) + len(failed_slots) + len(timed_out_slots) + len(interrupted_slots)
 
     # Finding 1: Empirical measurement eligibility via shared ledger rules
-    empirical_measured_slots = [s for s in stratum_slots if _is_slot_empirical_measured(s, capture_policy=capture_policy)]
+    empirical_measured_slots = [
+        s for s in stratum_slots
+        if _get_slot_empirical_measured(
+            s,
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+            slot_empirical_cache=slot_empirical_cache,
+        )
+    ]
     has_measured_data = len(empirical_measured_slots) > 0
     is_demo_report = (not has_measured_data) and (total_executed > 0 or any(s.cost_usd is not None for s in stratum_slots))
 
@@ -1190,7 +1273,13 @@ def _compute_single_stratum_summary(
     scheduled_counts: Dict[str, int] = {}
     for arm in arms:
         arm_slots = [s for s in stratum_slots if s.arm == arm]
-        arm_res = _compute_arm_metrics(arm_slots, empirical_only=has_measured_data, capture_policy=capture_policy)
+        arm_res = _compute_arm_metrics(
+            arm_slots,
+            empirical_only=has_measured_data,
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+            slot_empirical_cache=slot_empirical_cache,
+        )
         arms_summary[arm] = arm_res
         sample_counts[arm] = arm_res["sample_count"]
         scheduled_counts[arm] = arm_res["n_scheduled"]
@@ -1206,7 +1295,14 @@ def _compute_single_stratum_summary(
     balance_status = "balanced" if is_balanced else "uneven"
 
     # Savings & paired differences
-    sp_res = _compute_savings_and_pairs(stratum_slots, arms_summary, empirical_only=has_measured_data, capture_policy=capture_policy)
+    sp_res = _compute_savings_and_pairs(
+        stratum_slots,
+        arms_summary,
+        empirical_only=has_measured_data,
+        capture_policy=capture_policy,
+        evidence_cache=evidence_cache,
+        slot_empirical_cache=slot_empirical_cache,
+    )
 
     status = "completed" if has_measured_data else ("demo_report" if is_demo_report else "no_eligible_measured_runs")
     if total_scheduled == 0:
@@ -1248,6 +1344,7 @@ def generate_campaign_report(
     pooling_method: str = "macro_average",  # "macro_average" or "micro_sum"
     strict_manifest: bool = True,
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Generate comprehensive campaign report covering REP-02 through REP-10.
@@ -1284,7 +1381,7 @@ def generate_campaign_report(
 
     # 2. Enrich or import from runs/ledger if supplied
     all_runs: List[Dict[str, Any]] = []
-    if runs:
+    if runs is not None:
         all_runs = list(runs)
     elif conn is not None or db_path is not None:
         db_conn = conn or ledger.get_connection(db_path)
@@ -1514,20 +1611,43 @@ def generate_campaign_report(
     cache_conditions_present = sorted(list(set(s.cache_condition for s in active_slots)))
     has_multiple_strata = (len(cache_conditions_present) > 1)
 
+    # Per-report caches scoped strictly to this invocation
+    if evidence_cache is None:
+        evidence_cache = {}
+    slot_empirical_cache: Dict[int, bool] = {}
+
     # 3. Stratified reporting (REP-09: Cold and warm conditions reported separately)
     strata_reports: Dict[str, Any] = {}
     for cond in cache_conditions_present:
         c_slots = [s for s in active_slots if s.cache_condition == cond]
-        strata_reports[cond] = _compute_single_stratum_summary(c_slots, arms, capture_policy=capture_policy)
+        strata_reports[cond] = _compute_single_stratum_summary(
+            c_slots,
+            arms,
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+            slot_empirical_cache=slot_empirical_cache,
+        )
 
     # 4. Task-level breakdown (REP-10: Large and small tasks coexist)
     by_task: Dict[str, Any] = {}
     for tid in tasks:
         t_slots = [s for s in active_slots if s.task_id == tid]
-        by_task[tid] = _compute_single_stratum_summary(t_slots, arms, capture_policy=capture_policy)
+        by_task[tid] = _compute_single_stratum_summary(
+            t_slots,
+            arms,
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+            slot_empirical_cache=slot_empirical_cache,
+        )
 
     # 5. Pooled summary with explicit pooling method (REP-10)
-    overall_summary = _compute_single_stratum_summary(active_slots, arms, capture_policy=capture_policy)
+    overall_summary = _compute_single_stratum_summary(
+        active_slots,
+        arms,
+        capture_policy=capture_policy,
+        evidence_cache=evidence_cache,
+        slot_empirical_cache=slot_empirical_cache,
+    )
 
     # If macro_average requested, average per-task means for pooled summary
     if pooling_method == "macro_average" and len(tasks) > 1:
@@ -1559,6 +1679,8 @@ def generate_campaign_report(
             macro_arms,
             empirical_only=overall_summary["has_measured_data"],
             capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+            slot_empirical_cache=slot_empirical_cache,
         )
         overall_summary["savings"] = sp_macro["savings"]
 
