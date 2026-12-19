@@ -407,3 +407,116 @@ def test_compute_quality_ci():
     assert design_ci["mean_delta"] is None
     assert design_ci["ci_95"] is None
     assert design_ci["n"] == 0
+
+
+def test_compute_quality_ci_determinism_single_pair_and_constant_deltas():
+    """Verify compute_quality_ci determinism, n == 1 collapsed bounds, and constant deltas."""
+    single_pair = (
+        {"correctness": 3, "engineering": 4, "maintainability": 2, "process": 3, "design": None, "normalized_pct": 60.0},
+        {"correctness": 5, "engineering": 4, "maintainability": 4, "process": 5, "design": None, "normalized_pct": 90.0},
+    )
+    single_res = compute_quality_ci([single_pair], seed=42, iterations=200)
+    assert single_res["sample_count"] == 1
+    assert single_res["correctness"] == {"mean_delta": 2.0, "ci_95": [2.0, 2.0], "n": 1}
+    assert single_res["engineering"] == {"mean_delta": 0.0, "ci_95": [0.0, 0.0], "n": 1}
+    assert single_res["normalized_pct"] == {"mean_delta": 30.0, "ci_95": [30.0, 30.0], "n": 1}
+    assert single_res["design"] == {"mean_delta": None, "ci_95": None, "n": 0}
+
+    # Determinism across repeated calls with varied pairs
+    pairs = [
+        single_pair,
+        (
+            {"correctness": 4, "engineering": 3, "maintainability": 3, "process": 4, "design": 3, "normalized_pct": 68.0},
+            {"correctness": 5, "engineering": 5, "maintainability": 4, "process": 5, "design": 4, "normalized_pct": 92.0},
+        ),
+        (
+            {"correctness": 2, "engineering": 3, "maintainability": 2, "process": 3, "design": 2, "normalized_pct": 52.0},
+            {"correctness": 4, "engineering": 4, "maintainability": 5, "process": 4, "design": 5, "normalized_pct": 88.0},
+        ),
+    ]
+    first = compute_quality_ci(pairs, seed=99, iterations=300)
+    second = compute_quality_ci(pairs, seed=99, iterations=300)
+    assert first == second
+
+
+def test_compute_quality_ci_matches_reference_distribution():
+    """Verify batch rng.choices produces statistically equivalent CIs to per-element rng.choice."""
+    import math
+    import random
+
+    dims = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
+    gen = random.Random(2026)
+    pairs = []
+    for _ in range(60):
+        b_dict = {d: gen.uniform(1.0, 4.0) if d != "normalized_pct" else gen.uniform(40.0, 75.0) for d in dims}
+        g_dict = {
+            d: b_dict[d] + (gen.uniform(-0.2, 1.4) if d != "normalized_pct" else gen.uniform(-2.0, 22.0))
+            for d in dims
+        }
+        pairs.append((b_dict, g_dict))
+
+    iterations = 1000
+    actual = compute_quality_ci(pairs, seed=42, iterations=iterations)
+
+    # Reference per-element rng.choice implementation
+    rng = random.Random(42)
+    low_idx = int(math.floor(0.025 * (iterations - 1)))
+    high_idx = int(math.ceil(0.975 * (iterations - 1)))
+    for dim in dims:
+        deltas = [float(g[dim]) - float(b[dim]) for b, g in pairs]
+        n = len(deltas)
+        ref_mean = round(sum(deltas) / n, 3)
+        boot_means = sorted(sum(rng.choice(deltas) for _ in range(n)) / n for _ in range(iterations))
+        ref_ci = [round(boot_means[low_idx], 3), round(boot_means[high_idx], 3)]
+
+        tol = 1.0 if dim == "normalized_pct" else 0.08
+        assert actual[dim]["mean_delta"] == ref_mean
+        assert actual[dim]["n"] == n
+        assert actual[dim]["ci_95"][0] == pytest.approx(ref_ci[0], abs=tol)
+        assert actual[dim]["ci_95"][1] == pytest.approx(ref_ci[1], abs=tol)
+
+
+def test_compute_quality_ci_uses_batch_choices_not_per_element_sampling(monkeypatch):
+    """Regression guard: compute_quality_ci must use batch rng.choices rather than rng.choice/randint."""
+    import random
+
+    orig_choice = random.Random.choice
+    orig_randint = random.Random.randint
+    orig_choices = random.Random.choices
+    counts = {"choice": 0, "randint": 0, "choices": 0}
+
+    def spy_choice(self, seq):
+        counts["choice"] += 1
+        return orig_choice(self, seq)
+
+    def spy_randint(self, a, b):
+        counts["randint"] += 1
+        return orig_randint(self, a, b)
+
+    def spy_choices(self, population, weights=None, *, cum_weights=None, k=1):
+        counts["choices"] += 1
+        return orig_choices(self, population, weights=weights, cum_weights=cum_weights, k=k)
+
+    monkeypatch.setattr(random.Random, "choice", spy_choice)
+    monkeypatch.setattr(random.Random, "randint", spy_randint)
+    monkeypatch.setattr(random.Random, "choices", spy_choices)
+
+    dims = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
+    pairs = [
+        ({d: 2.0 for d in dims}, {d: 4.0 for d in dims}),
+        ({d: 3.0 for d in dims}, {d: 5.0 for d in dims}),
+        ({d: 1.0 for d in dims}, {d: 3.0 for d in dims}),
+    ]
+    res = compute_quality_ci(pairs, seed=42, iterations=40)
+    assert res["sample_count"] == 3
+    for dim in dims:
+        assert res[dim]["ci_95"] == [2.0, 2.0]
+    assert counts["choice"] == 0
+    assert counts["randint"] == 0
+    assert counts["choices"] == 6 * 40
+
+
+@pytest.mark.parametrize("iterations", [0, -1])
+def test_quality_ci_rejects_invalid_resample_counts(iterations):
+    with pytest.raises(ValueError, match="iterations"):
+        compute_quality_ci([], iterations=iterations)
