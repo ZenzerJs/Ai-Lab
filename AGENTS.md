@@ -53,3 +53,11 @@ All scripts are implemented as cross-platform Python 3 utilities with `.ps1` and
 - `scripts/repo_map.py`: Tree-sitter AST symbol extractor with `tiktoken` binary-search pruning enforcing a strict 1,800-token margin budget.
 - `scripts/filter_output.py`: Output wrapper collapsing successful test runs into a 1-line summary (`✓ Command succeeded: [args]`) and isolating failure traces.
 - `scripts/lint_frontmatter.py`: Linter enforcing OKF v0.2 frontmatter compliance, case sensitivity, link integrity, and schema house rules across `docs/`.
+
+### Local Tier 1 Verification
+Run the Tier 1 Python test suites locally through `scripts/filter_output.py` to match the CI `verify-stack` checks:
+```sh
+python3 scripts/filter_output.py -- python3 -m pytest tests/unit/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/integration/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
+```
