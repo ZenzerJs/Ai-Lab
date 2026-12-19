@@ -12,14 +12,14 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
+import ledger  # noqa: E402
 
 
 def _remove_sqlite_files(db_path: Path) -> None:

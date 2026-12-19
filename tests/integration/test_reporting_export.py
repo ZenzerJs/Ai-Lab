@@ -103,7 +103,7 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 
     # Get ledger report
     cum_ledger = ledger.cumulative_savings(conn=conn)
-    task_ledger = ledger.task_summary("EXP-MEASURED", conn=conn)
+    ledger.task_summary("EXP-MEASURED", conn=conn)
 
     # Get export payload
     payload = build_data.build_data_payload(db_path=db_file)
@@ -115,7 +115,8 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
     assert len(payload["runs"]) == 5
 
     # Verify cumulative financial metrics agreement
-    assert payload["cumulative"]["has_measured_data"] == cum_ledger["has_measured_data"] == True
+    assert payload["cumulative"]["has_measured_data"] is True
+    assert cum_ledger["has_measured_data"] is True
     assert payload["cumulative"]["total_baseline_cost_usd"] == cum_ledger["total_baseline_cost_usd"]
     assert payload["cumulative"]["total_icm_cost_usd"] == cum_ledger["total_icm_cost_usd"]
     assert payload["cumulative"]["cumulative_savings_usd"] == cum_ledger["cumulative_savings_usd"]

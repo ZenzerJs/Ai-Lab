@@ -1,6 +1,4 @@
 import hashlib
-import json
-import sqlite3
 from pathlib import Path
 import pytest
 
@@ -339,7 +337,7 @@ def test_acc_07_incomplete_telemetry_partial_cost_marked_incomplete(tmp_path: Pa
     assert cost_info["cost_usd"] is not None
 
     # Record incomplete run in DB (with live provenance, but cost_status incomplete)
-    run_id = ledger.record_run(
+    ledger.record_run(
         task_id="EXP-PARTIAL",
         arm="baseline",
         model="gemini-2.5-pro",

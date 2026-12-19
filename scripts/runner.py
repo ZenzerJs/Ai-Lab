@@ -14,7 +14,6 @@ manual import adapters:
 """
 
 import argparse
-import copy
 from contextlib import contextmanager
 import dataclasses
 import difflib
@@ -51,10 +50,10 @@ WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import stat
-import ledger
-import pricing
-from complexity_router import (
+import stat  # noqa: E402
+import ledger  # noqa: E402
+import pricing  # noqa: E402
+from complexity_router import (  # noqa: E402
     ICM_LITE,
     ICM_STAGED,
     ICM_V2,
@@ -68,7 +67,6 @@ from complexity_router import (
     count_ast_symbols,
     extract_ast_symbol_spans,
     resolve_contract_metadata,
-    resolve_mode,
 )
 
 DEVIN_API_BASE_URL = "https://api.devin.ai"
@@ -1264,8 +1262,8 @@ class OfflineExecutionAdapter:
             if self.fixtures_path.exists():
                 lines = self.fixtures_path.read_text(encoding="utf-8").splitlines()
                 events = []
-                for l in lines:
-                    l_str = l.strip()
+                for line in lines:
+                    l_str = line.strip()
                     if not l_str:
                         continue
                     try:

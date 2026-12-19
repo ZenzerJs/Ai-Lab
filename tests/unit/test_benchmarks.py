@@ -9,7 +9,6 @@ Covers acceptance criteria BEN-01 through BEN-04 across all six first-party task
 
 Total test count: 6 tasks x 4 acceptance criteria = 24 test cases.
 """
-import hashlib
 import json
 import os
 from pathlib import Path

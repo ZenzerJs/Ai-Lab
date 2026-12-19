@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.campaign import score_workspace, prepare_blind_ab_packet, compute_quality_ci
-from scripts.complexity_router import ICM_LITE, ICM_STAGED, ICM_V2, ICM_V3
+from scripts.campaign import score_workspace, prepare_blind_ab_packet, compute_quality_ci  # noqa: E402
+from scripts.complexity_router import ICM_LITE, ICM_STAGED, ICM_V2, ICM_V3  # noqa: E402
 
 
 def _count_ndjson_errors(pattern: str) -> int:

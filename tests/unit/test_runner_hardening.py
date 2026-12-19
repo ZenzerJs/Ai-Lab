@@ -1,9 +1,8 @@
 import tempfile
-import sqlite3
 import os
 from pathlib import Path
 import pytest
-from scripts.run_experiment import execute_verification, get_next_run_index, parse_task_file
+from scripts.run_experiment import execute_verification, get_next_run_index
 import scripts.ledger as ledger
 import runner
 

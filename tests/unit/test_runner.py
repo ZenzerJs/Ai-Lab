@@ -778,7 +778,7 @@ def test_run_11_manual_adapter_preserves_custom_model(tmp_path: Path):
     eval_file.write_text("import sol; assert sol.x == 1\n", encoding="utf-8")
     evaluator = runner.ProtectedEvaluator(eval_file)
 
-    res = runner.ManualExecutionAdapter.record_manual_completion(
+    runner.ManualExecutionAdapter.record_manual_completion(
         task_id="MAN-M1",
         arm="baseline",
         run_index=1,

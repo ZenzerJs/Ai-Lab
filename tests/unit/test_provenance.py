@@ -1,6 +1,5 @@
 import hashlib
 import json
-import sqlite3
 from pathlib import Path
 import pytest
 
@@ -381,7 +380,7 @@ def test_imp_02_conflict_on_turns_or_duration(tmp_path: Path):
         "num_turns": 2,
         "duration_seconds": 10.0,
     }
-    id1 = ledger.import_run(conn, payload1)
+    ledger.import_run(conn, payload1)
 
     payload2 = dict(payload1)
     payload2["num_turns"] = 5  # Conflicting turns

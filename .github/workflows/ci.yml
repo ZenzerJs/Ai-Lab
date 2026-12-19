@@ -50,6 +50,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Run Python Linter (Ruff)
+        run: ruff check scripts/ src/ tests/ dashboard/build_data.py
+
       - name: Run Python Unit Tests
         run: |
           python -m pytest tests/unit/ -v --tb=short
