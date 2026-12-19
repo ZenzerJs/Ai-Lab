@@ -7,6 +7,7 @@ from data/usage.db and writes dashboard/public/data.json.
 Gracefully handles empty databases by generating valid schema structures.
 """
 
+import itertools
 import json
 import os
 import re
@@ -86,15 +87,53 @@ def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     return ledger.sanitize_export_text(text)
 
 
+_CACHE_MISSING = object()
+
+
 def sanitize_export_payload(obj: Any) -> Any:
-    """Recursively sanitize string values across nested dictionary and list structures."""
-    if isinstance(obj, str):
-        return sanitize_export_text(obj)
-    elif isinstance(obj, dict):
-        return {k: sanitize_export_payload(v) for k, v in obj.items()}
-    elif isinstance(obj, list):
-        return [sanitize_export_payload(item) for item in obj]
-    return obj
+    """Recursively sanitize string keys and values across nested dictionary and list structures."""
+    cache: Dict[str, Any] = {}
+
+    def _sanitize_str(text: str) -> Optional[str]:
+        cached = cache.get(text, _CACHE_MISSING)
+        if cached is not _CACHE_MISSING:
+            return cached
+        cleaned = sanitize_export_text(text)
+        cache[text] = cleaned
+        return cleaned
+
+    def _walk(value: Any) -> Any:
+        if isinstance(value, str):
+            return _sanitize_str(value)
+        if isinstance(value, dict):
+            new_dict: Optional[Dict[Any, Any]] = None
+            for idx, (k, v) in enumerate(value.items()):
+                new_k = _sanitize_str(k) if isinstance(k, str) else k
+                new_v = _walk(v)
+                if new_dict is None:
+                    if new_k is k and new_v is v:
+                        continue
+                    new_dict = dict(itertools.islice(value.items(), idx))
+                if new_k in new_dict:
+                    raise ValueError("Distinct export keys collide after redaction")
+                new_dict[new_k] = new_v
+            return value if new_dict is None else new_dict
+        if isinstance(value, tuple):
+            return tuple(_walk(item) for item in value)
+        if isinstance(value, list):
+            new_list: Optional[List[Any]] = None
+            for idx, item in enumerate(value):
+                new_item = _walk(item)
+                if new_list is None:
+                    if new_item is not item:
+                        new_list = list(value[:idx])
+                        new_list.append(new_item)
+                else:
+                    new_list.append(new_item)
+            return value if new_list is None else new_list
+        return value
+
+    return _walk(obj)
 
 
 def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any]:
@@ -992,7 +1031,15 @@ def build_data_payload(
             r["_provenance_valid"] = elig["provenance_valid"]
             r["_is_cost_complete"] = elig["is_cost_complete"]
 
-            public_r = ledger.to_public_run(r)
+            pre_sanitized = (
+                snapshot.get_sanitized_fields(raw_proxy)
+                if (
+                    r.get("evidence_ref") == raw_proxy.get("evidence_ref")
+                    and r.get("notes") == raw_proxy.get("notes")
+                )
+                else None
+            )
+            public_r = ledger.to_public_run(r, pre_sanitized=pre_sanitized)
             processed_runs.append(public_r)
 
             # Only pair eligible measured runs for timeline (requires comparison eligibility)
@@ -1166,9 +1213,8 @@ def export_data(
     output_file.parent.mkdir(parents=True, exist_ok=True)
     data = build_data_payload(db_path=db_path, capture_policy=capture_policy)
     raw_json = json.dumps(data, separators=(",", ":"))
-    sanitized_json = sanitize_export_text(raw_json) or raw_json
     with open(output_file, "w", encoding="utf-8") as f:
-        f.write(sanitized_json)
+        f.write(raw_json)
     print(f"✓ Dashboard data exported to: {output_file} ({len(data['runs'])} runs, {len(data['tasks'])} tasks)")
     return output_file
 
