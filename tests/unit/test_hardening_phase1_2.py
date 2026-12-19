@@ -1,9 +1,6 @@
 import hashlib
 import json
-import math
-import re
 import socket
-import sqlite3
 from pathlib import Path
 import pytest
 
@@ -74,7 +71,7 @@ def test_finding1_live_run_requires_evidence_under_approved_policy(tmp_path: Pat
         verification_status="passed",
         conn=conn,
     )
-    rid4 = ledger.record_run(
+    ledger.record_run(
         task_id="EXP-F1-VALID",
         arm="icm",
         model="gemini-2.5-pro",

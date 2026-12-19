@@ -1,0 +1,22 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (Python lint)
+        entry: ruff check
+        language: system
+        types: [python]
+        files: ^(scripts/|src/|tests/|dashboard/build_data\.py$)
+        exclude: ^(benchmarks|sandbox)/
+      - id: lint-frontmatter
+        name: OKF v0.2 frontmatter lint
+        entry: python scripts/lint_frontmatter.py
+        language: system
+        files: ^docs/.*\.md$
+        pass_filenames: false
+      - id: dashboard-typecheck
+        name: dashboard TypeScript typecheck
+        entry: npm --prefix dashboard run typecheck
+        language: system
+        files: ^dashboard/(src/.*\.tsx?|tsconfig(\.node)?\.json)$
+        pass_filenames: false

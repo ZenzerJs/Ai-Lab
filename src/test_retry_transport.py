@@ -6,15 +6,12 @@ No live external network requests are executed.
 
 from datetime import datetime, timezone
 import email.utils
-import http.client
-import math
 import unittest
 from unittest.mock import MagicMock, patch
 import urllib.error
 import urllib.request
 
 from src.retry_transport import (
-    DEFAULT_RETRY_STATUS_CODES,
     HTTPResponse,
     JitterStrategy,
     MaxRetriesExceededError,

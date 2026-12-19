@@ -9,7 +9,6 @@ Gracefully handles empty databases by generating valid schema structures.
 
 import json
 import os
-import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -23,9 +22,9 @@ SCRIPTS_DIR = WORKSPACE_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
-import campaign
-from complexity_router import (
+import ledger  # noqa: E402
+import campaign  # noqa: E402
+from complexity_router import (  # noqa: E402
     ARM_TO_CONTRACT_ID,
     ICM_LITE,
     ICM_STAGED,
