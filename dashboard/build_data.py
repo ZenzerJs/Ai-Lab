@@ -1040,14 +1040,14 @@ def build_data_payload(
 
         # Multi-model cascade
         cascade: List[Dict[str, Any]] = []
+        cascade_by_model = ledger.batch_cascade_savings(
+            snapshot=snapshot,
+            model_ids=[p["model"] for p in simulator_pricing_rows],
+            capture_policy=capture_policy,
+        )
         for p in simulator_pricing_rows:
             m = p["model"]
-            m_cum = ledger.cumulative_savings(
-                snapshot=snapshot,
-                model_override=m,
-                capture_policy=capture_policy,
-                include_task_details=False,
-            )
+            m_cum = cascade_by_model[m]
             cascade.append({
                 "model": m,
                 "is_simulation": True,
