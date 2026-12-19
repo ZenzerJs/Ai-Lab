@@ -77,23 +77,31 @@ _RE_PATH_SPLIT = re.compile(r"[\\/]")
 
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
-    if not text:
+    if not text or len(text) < 5:
         return text
+    cleaned = text
     # Windows user paths (both backslash and forward slash)
-    cleaned = _RE_WIN_USER_PATH.sub(r".../...", text)
+    if ":" in cleaned and ("/" in cleaned or "\\" in cleaned):
+        cleaned = _RE_WIN_USER_PATH.sub(r".../...", cleaned)
     # Unix user paths
-    cleaned = _RE_UNIX_USER_PATH.sub(".../", cleaned)
+    if "/" in cleaned:
+        cleaned = _RE_UNIX_USER_PATH.sub(".../", cleaned)
     # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = _RE_GENERIC_SECRET.sub("[REDACTED_SECRET]", cleaned)
+    if ":" in cleaned or "=" in cleaned:
+        cleaned = _RE_GENERIC_SECRET.sub("[REDACTED_SECRET]", cleaned)
     # Provider-specific key tokens:
     # Google AI Studio / Gemini: AIzaSy...
-    cleaned = _RE_GEMINI_KEY.sub("[REDACTED_SECRET]", cleaned)
-    # Anthropic API Key: sk-ant-...
-    cleaned = _RE_ANTHROPIC_KEY.sub("[REDACTED_SECRET]", cleaned)
-    # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = _RE_OPENAI_KEY.sub("[REDACTED_SECRET]", cleaned)
+    if "AIzaSy" in cleaned:
+        cleaned = _RE_GEMINI_KEY.sub("[REDACTED_SECRET]", cleaned)
+    if "sk-" in cleaned:
+        # Anthropic API Key: sk-ant-...
+        if "sk-ant-" in cleaned:
+            cleaned = _RE_ANTHROPIC_KEY.sub("[REDACTED_SECRET]", cleaned)
+        # OpenAI API Key: sk-... (including sk-proj-...)
+        cleaned = _RE_OPENAI_KEY.sub("[REDACTED_SECRET]", cleaned)
     # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = _RE_GITHUB_TOKEN.sub("[REDACTED_SECRET]", cleaned)
+    if "gh" in cleaned or "github_pat_" in cleaned:
+        cleaned = _RE_GITHUB_TOKEN.sub("[REDACTED_SECRET]", cleaned)
     return cleaned
 
 
