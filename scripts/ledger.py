@@ -15,6 +15,7 @@ import os
 import re
 import sqlite3
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
@@ -3221,16 +3222,7 @@ def _compute_task_summary_with_rows(
                 "governed_arm": None,
             }, rows
 
-        gov_arm = None
-        for candidate in ("icm-subagents", "icm", "delegation", "icm_v3", "icm_staged", "icm_v2", "icm_lite"):
-            if candidate in arms_data and len(arms_data[candidate]) > 0:
-                gov_arm = candidate
-                break
-        if gov_arm is None:
-            for k in sorted(arms_data):
-                if k != "baseline" and len(arms_data[k]) > 0:
-                    gov_arm = k
-                    break
+        gov_arm = _select_governed_arm(arms_data)
 
         arms_lite: Dict[str, Any] = {}
         for arm_name, q_runs in arms_data.items():
@@ -3399,7 +3391,7 @@ def _compute_task_summary_with_rows(
 
     # Compare baseline vs governed arm
     gov_arm = None
-    for candidate in ("icm-subagents", "icm", "delegation", "icm_v3", "icm_staged", "icm_v2", "icm_lite"):
+    for candidate in _GOVERNED_ARM_PRIORITY:
         if candidate in summary["arms"] and summary["arms"][candidate]["n"] > 0:
             gov_arm = candidate
             break
@@ -3752,6 +3744,364 @@ def cumulative_savings(
     return result
 
 
+_GOVERNED_ARM_PRIORITY: Tuple[str, ...] = (
+    "icm-subagents",
+    "icm",
+    "delegation",
+    "icm_v3",
+    "icm_staged",
+    "icm_v2",
+    "icm_lite",
+)
+
+_SIMULATION_COUNTER_SEMANTICS_QUALIFICATION = (
+    "Token counts represent source model tokenizer outputs; cross-model repricing is an "
+    "indicative rate-card simulation that does not adjust for target model tokenization "
+    "ratios, cache threshold semantics, or thinking token billing differences."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _ArmTokenProfile:
+    """Pre-aggregated paired token totals for one arm (baseline or governed)."""
+
+    input_tokens: int = 0
+    subset_uncached_input_tokens: int = 0
+    cache_read_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    total_tokens: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _CascadeTokenProfile:
+    """Model-invariant paired token profile computed in one pass over a LedgerSnapshot."""
+
+    baseline: _ArmTokenProfile
+    governed: _ArmTokenProfile
+    total_runs: int
+    pair_count: int
+    has_measured_pairs: bool
+    has_thinking_tokens: bool
+    baseline_cache_hit_pct: Optional[float]
+    icm_cache_hit_pct: Optional[float]
+
+
+def _select_governed_arm(arms_data: Mapping[str, Sequence[Any]]) -> Optional[str]:
+    """Select the canonical governed arm using the shared priority order."""
+    for candidate in _GOVERNED_ARM_PRIORITY:
+        if candidate in arms_data and len(arms_data[candidate]) > 0:
+            return candidate
+    for arm_name in sorted(arms_data):
+        if arm_name != "baseline" and len(arms_data[arm_name]) > 0:
+            return arm_name
+    return None
+
+
+def _aggregate_cascade_token_profile(
+    snapshot: "LedgerSnapshot",
+    capture_policy: str = "approved",
+) -> _CascadeTokenProfile:
+    """
+    Compute model-invariant simulation eligibility, governed arm selection, and
+    paired `(baseline, governed)` token totals in a single pass over `snapshot`.
+
+    Reuses `evaluate_run_eligibility` once per run without mutating `snapshot`
+    or its underlying run mappings.
+    """
+    policy_norm = (capture_policy or "approved").lower()
+    use_snapshot_prov = snapshot.capture_policy == policy_norm
+    fallback_evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = (
+        None if use_snapshot_prov else {}
+    )
+
+    b_input = 0
+    b_subset_uncached = 0
+    b_cache_read = 0
+    b_output = 0
+    b_thinking = 0
+    b_total = 0
+
+    g_input = 0
+    g_subset_uncached = 0
+    g_cache_read = 0
+    g_output = 0
+    g_thinking = 0
+    g_total = 0
+
+    total_runs = 0
+    pair_count = 0
+    has_thinking_tokens = False
+
+    for tid, model_name in snapshot.task_model_keys:
+        raw_proxies = snapshot.get_runs_for_task(tid, model_filter=model_name)
+        if not raw_proxies:
+            continue
+
+        arms_data: Dict[str, List[Mapping[str, Any]]] = {}
+        for raw_proxy in raw_proxies:
+            has_tokens = (
+                raw_proxy.get("input_tokens") is not None
+                and raw_proxy.get("output_tokens") is not None
+            )
+            sim_run = dict(raw_proxy)
+            sim_run["cost_status"] = "simulation" if has_tokens else "unavailable"
+            prov = snapshot.get_provenance(raw_proxy) if use_snapshot_prov else None
+            elig = evaluate_run_eligibility(
+                sim_run,
+                capture_policy=capture_policy,
+                provenance=prov,
+                evidence_cache=fallback_evidence_cache,
+            )
+            if not (has_tokens and elig["category"] == "measured" and elig["is_comparison_eligible"]):
+                continue
+
+            if (raw_proxy.get("thinking_tokens") or 0) > 0:
+                has_thinking_tokens = True
+
+            arm = str(raw_proxy["arm"]).lower()
+            arms_data.setdefault(arm, []).append(raw_proxy)
+
+        if "baseline" not in arms_data:
+            continue
+
+        gov_arm = _select_governed_arm(arms_data)
+        if gov_arm is None or gov_arm not in arms_data:
+            continue
+
+        b_arm_runs = arms_data["baseline"]
+        g_arm_runs = arms_data[gov_arm]
+        total_runs += len(b_arm_runs) + len(g_arm_runs)
+
+        b_runs = {r["run_index"]: r for r in b_arm_runs}
+        g_runs = {r["run_index"]: r for r in g_arm_runs}
+        common_indexes = sorted(set(b_runs.keys()) & set(g_runs.keys()))
+        for ridx in common_indexes:
+            b_r = b_runs[ridx]
+            g_r = g_runs[ridx]
+
+            bi = b_r.get("input_tokens") or 0
+            bc = b_r.get("cache_read_tokens") or 0
+            b_input += bi
+            b_subset_uncached += max(0, bi - bc)
+            b_cache_read += bc
+            b_output += b_r.get("output_tokens") or 0
+            b_thinking += b_r.get("thinking_tokens") or 0
+            b_total += b_r.get("total_tokens") or 0
+
+            gi = g_r.get("input_tokens") or 0
+            gc = g_r.get("cache_read_tokens") or 0
+            g_input += gi
+            g_subset_uncached += max(0, gi - gc)
+            g_cache_read += gc
+            g_output += g_r.get("output_tokens") or 0
+            g_thinking += g_r.get("thinking_tokens") or 0
+            g_total += g_r.get("total_tokens") or 0
+
+            pair_count += 1
+
+    has_measured_pairs = pair_count > 0
+    if has_measured_pairs:
+        total_base_all_in = b_input + b_cache_read
+        total_icm_all_in = g_input + g_cache_read
+        baseline_cache_hit_pct = (
+            round(b_cache_read / total_base_all_in * 100.0, 1)
+            if total_base_all_in > 0
+            else None
+        )
+        icm_cache_hit_pct = (
+            round(g_cache_read / total_icm_all_in * 100.0, 1)
+            if total_icm_all_in > 0
+            else None
+        )
+    else:
+        baseline_cache_hit_pct = None
+        icm_cache_hit_pct = None
+
+    return _CascadeTokenProfile(
+        baseline=_ArmTokenProfile(
+            input_tokens=b_input,
+            subset_uncached_input_tokens=b_subset_uncached,
+            cache_read_tokens=b_cache_read,
+            output_tokens=b_output,
+            thinking_tokens=b_thinking,
+            total_tokens=b_total,
+        ),
+        governed=_ArmTokenProfile(
+            input_tokens=g_input,
+            subset_uncached_input_tokens=g_subset_uncached,
+            cache_read_tokens=g_cache_read,
+            output_tokens=g_output,
+            thinking_tokens=g_thinking,
+            total_tokens=g_total,
+        ),
+        total_runs=total_runs,
+        pair_count=pair_count,
+        has_measured_pairs=has_measured_pairs,
+        has_thinking_tokens=has_thinking_tokens,
+        baseline_cache_hit_pct=baseline_cache_hit_pct,
+        icm_cache_hit_pct=icm_cache_hit_pct,
+    )
+
+
+def _price_cascade_profile(
+    profile: _CascadeTokenProfile,
+    rates: Mapping[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """
+    Price a pre-aggregated `_CascadeTokenProfile` under one model rate card in O(1) time.
+
+    Returns `None` when the rate card has an unknown `cache_accounting` mode or
+    unspecified thinking pricing while thinking runs exist, signaling the caller
+    to fall back to exact per-run `cumulative_savings`.
+
+    Rounding note: aggregating tokens before 6-decimal rounding avoids per-run
+    iteration per model. Across `P` pairs, each arm's total cost can differ from
+    summing individually 6-decimal-rounded runs by at most `0.5e-6 * P` USD.
+    """
+    cache_mode = rates.get("cache_accounting", "separate")
+    if cache_mode not in ("separate", "subset"):
+        return None
+
+    thinking_billed_as = rates.get("thinking_billed_as")
+    thinking_rate_raw = rates.get("thinking_usd_per_mtok")
+    if thinking_billed_as == "included_in_output":
+        thinking_rate = 0.0
+    elif thinking_billed_as == "output":
+        thinking_rate = float(rates["output_usd_per_mtok"])
+    elif thinking_rate_raw is not None:
+        thinking_rate = float(thinking_rate_raw)
+    elif not profile.has_thinking_tokens:
+        thinking_rate = 0.0
+    else:
+        return None
+
+    has_measured_pairs = profile.has_measured_pairs
+    if has_measured_pairs:
+        input_rate = float(rates["input_usd_per_mtok"])
+        cache_rate = float(rates["cache_read_usd_per_mtok"])
+        output_rate = float(rates["output_usd_per_mtok"])
+
+        b = profile.baseline
+        g = profile.governed
+        b_inp = b.subset_uncached_input_tokens if cache_mode == "subset" else b.input_tokens
+        g_inp = g.subset_uncached_input_tokens if cache_mode == "subset" else g.input_tokens
+
+        b_micro_usd = (
+            b_inp * input_rate
+            + b.cache_read_tokens * cache_rate
+            + b.output_tokens * output_rate
+            + b.thinking_tokens * thinking_rate
+        )
+        g_micro_usd = (
+            g_inp * input_rate
+            + g.cache_read_tokens * cache_rate
+            + g.output_tokens * output_rate
+            + g.thinking_tokens * thinking_rate
+        )
+
+        total_baseline_cost: Optional[float] = round(b_micro_usd / 1_000_000.0, 6)
+        total_icm_cost: Optional[float] = round(g_micro_usd / 1_000_000.0, 6)
+        measured_savings_usd: Optional[float] = total_baseline_cost - total_icm_cost
+        savings_pct: Optional[float] = (
+            (measured_savings_usd / total_baseline_cost * 100.0)
+            if total_baseline_cost > 0
+            else None
+        )
+        cost_per_mtok_base: Optional[float] = (
+            (total_baseline_cost / b.total_tokens * 1_000_000)
+            if b.total_tokens > 0
+            else None
+        )
+        cost_per_mtok_icm: Optional[float] = (
+            (total_icm_cost / g.total_tokens * 1_000_000)
+            if g.total_tokens > 0
+            else None
+        )
+        savings_usd_per_mtok: Optional[float] = (
+            (cost_per_mtok_base - cost_per_mtok_icm)
+            if (cost_per_mtok_base is not None and cost_per_mtok_icm is not None)
+            else None
+        )
+        total_baseline_tokens: Optional[int] = b.total_tokens
+        total_icm_tokens: Optional[int] = g.total_tokens
+    else:
+        total_baseline_cost = None
+        total_icm_cost = None
+        total_baseline_tokens = None
+        total_icm_tokens = None
+        measured_savings_usd = None
+        savings_pct = None
+        cost_per_mtok_base = None
+        cost_per_mtok_icm = None
+        savings_usd_per_mtok = None
+
+    return {
+        "has_measured_data": has_measured_pairs,
+        "is_simulation": True,
+        "counter_semantics_qualification": _SIMULATION_COUNTER_SEMANTICS_QUALIFICATION,
+        "total_runs": profile.total_runs,
+        "total_baseline_cost_usd": total_baseline_cost,
+        "total_icm_cost_usd": total_icm_cost,
+        "total_baseline_tokens": total_baseline_tokens,
+        "total_icm_tokens": total_icm_tokens,
+        "cumulative_savings_usd": measured_savings_usd,
+        "cumulative_savings_percent": savings_pct,
+        "pct_saved_usd": savings_pct,
+        "baseline_cache_hit_pct": profile.baseline_cache_hit_pct,
+        "icm_cache_hit_pct": profile.icm_cache_hit_pct,
+        "cost_per_mtok_baseline": cost_per_mtok_base,
+        "cost_per_mtok_icm": cost_per_mtok_icm,
+        "savings_usd_per_mtok": savings_usd_per_mtok,
+        "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
+        "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+    }
+
+
+def batch_cascade_savings(
+    snapshot: "LedgerSnapshot",
+    model_ids: Sequence[str],
+    capture_policy: str = "approved",
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Compute simulated spend cascade savings across an ordered sequence of models
+    in one aggregation pass over `snapshot` plus O(1) pricing per model.
+
+    Models with missing pricing (`model_rate_absent`), unknown `cache_accounting`,
+    or unspecified thinking pricing when thinking runs exist fall back to exact
+    per-run `cumulative_savings` semantics.
+
+    Note on rounding: for fast-path models, tokens are summed across `P` paired
+    runs before 6-decimal rounding, so total arm cost can differ from summing
+    individually rounded per-run costs by at most `0.5e-6 * P` USD.
+    """
+    if not model_ids:
+        return {}
+
+    profile = _aggregate_cascade_token_profile(snapshot, capture_policy=capture_policy)
+    results: Dict[str, Dict[str, Any]] = {}
+
+    for model_id in model_ids:
+        if model_id in results:
+            continue
+        try:
+            rates = snapshot.get_pricing(model_id)
+        except ValueError:
+            rates = None
+
+        priced = _price_cascade_profile(profile, rates) if rates is not None else None
+        if priced is None:
+            priced = cumulative_savings(
+                snapshot=snapshot,
+                model_override=model_id,
+                capture_policy=capture_policy,
+                include_task_details=False,
+            )
+        results[model_id] = priced
+
+    return results
+
+
 def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> None:
     """Print multi-model spend cascade demonstrating how savings scale across model price tiers."""
     should_close = False
@@ -3770,6 +4120,11 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
             print("No pricing models found in ledger.")
             return
 
+        cascade_by_model = batch_cascade_savings(
+            snapshot=snapshot,
+            model_ids=[p["model"] for p in pricing_rows],
+        )
+
         print("=" * 86)
         print("  SPEND CASCADE ACROSS FOUNDATION MODELS (Measured Token Profile)")
         print("=" * 86)
@@ -3779,7 +4134,7 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
 
         for p in pricing_rows:
             m = p["model"]
-            cum = cumulative_savings(snapshot=snapshot, model_override=m)
+            cum = cascade_by_model[m]
             b_cost = cum["total_baseline_cost_usd"]
             i_cost = cum["total_icm_cost_usd"]
             saved = cum["cumulative_savings_usd"]
@@ -3809,7 +4164,7 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
         print("[ENTERPRISE PROJECTIONS @ 1 BILLION TOKENS]")
         for p in pricing_rows:
             m = p["model"]
-            cum = cumulative_savings(conn=conn, model_override=m)
+            cum = cascade_by_model[m]
             saved_1b = (cum["savings_usd_per_mtok"] * 1000.0) if cum["savings_usd_per_mtok"] is not None else None
             base_1b = (cum["cost_per_mtok_baseline"] * 1000.0) if cum["cost_per_mtok_baseline"] is not None else None
             icm_1b = (cum["cost_per_mtok_icm"] * 1000.0) if cum["cost_per_mtok_icm"] is not None else None
@@ -4295,4 +4650,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
