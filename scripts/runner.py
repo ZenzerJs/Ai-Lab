@@ -31,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -2609,7 +2610,7 @@ def _run_staged_two_phase(
     acus_consumed: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run two-session icm_staged (Phase 1 read-only plan -> fresh-context Phase 2 exec)."""
-    ts = int(start_epoch)
+    ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
     exclusion_reasons: List[str] = []
 
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
@@ -2778,7 +2779,7 @@ def run_benchmark_live(
     instructions_text = instructions_path.read_text(encoding="utf-8")
 
     evaluator = ProtectedEvaluator(evaluator_dir)
-    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}"
+    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
     workspace = WorkspaceManager.prepare_arm_workspace(
         snapshot_dir=snapshot_dir,
         arm=arm,
@@ -2842,7 +2843,7 @@ def run_benchmark_live(
                 prompt = _build_live_prompt(instructions_text, arm, workspace=snapshot_dir)
             else:
                 prompt = build_mode_prompt(instructions_text, arm, workspace=snapshot_dir)
-            evidence_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{int(start_epoch)}.ndjson"
+            evidence_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{int(start_epoch)}_{uuid.uuid4().hex}.ndjson"
             exec_bundle = _invoke_cli_phase_with_infra_retry(
                 cmd_bin=cmd_bin,
                 prompt=prompt,

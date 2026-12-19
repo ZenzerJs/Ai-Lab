@@ -5,13 +5,14 @@ Audits existing EXP-001..EXP-008 artifacts + live EXP-009..EXP-011 builds using
 the TSK-025 5-dimension rubric, blind A/B packet generator, and 95% bootstrap CIs.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import os
 import sqlite3
 import subprocess
 import sys
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -120,7 +121,10 @@ def _count_html_a11y_gaps(html_path: Path) -> int:
     return gaps
 
 
-def evaluate_all(db_path: Optional[Path] = None) -> dict:
+def evaluate_all(db_path: Optional[Path] = None, max_workers: Optional[int] = None) -> dict:
+    if max_workers is not None and max_workers < 1:
+        raise ValueError("max_workers must be >= 1")
+
     paired_scores = []
     rows = []
     db_verdicts = _load_db_verdicts(db_path)
@@ -132,6 +136,50 @@ def evaluate_all(db_path: Optional[Path] = None) -> dict:
         ("EXP-003", ["src/dead_code_finder.py", "src/test_dead_code_finder.py"]),
         ("EXP-004", ["src/retry_transport.py", "src/test_retry_transport.py"]),
     ]
+
+    # EXP-005..008: Full-Stack / UI Sandbox builds (only dedicated sandboxes that exist)
+    ui_map = [
+        ("EXP-005", ROOT / "sandbox/vanilla/index.html", ROOT / "sandbox/governed/index.html"),
+        ("EXP-006", ROOT / "sandbox/exp006_vanilla/index.html", ROOT / "sandbox/exp006_governed/index.html"),
+        ("EXP-007", ROOT / "sandbox/exp007_vanilla/index.html", ROOT / "sandbox/exp007_governed/index.html"),
+        ("EXP-008", ROOT / "sandbox/exp008_vanilla/index.html", ROOT / "sandbox/exp008_governed/index.html"),
+    ]
+
+    # EXP-009..011: Multi-file 6-8 file outlines in sandbox/multi_file_runs/
+    mf_map = [
+        ("EXP-009", "exp-009", "queue_engine/ui.html"),
+        ("EXP-010", "exp-010", "kg_engine/viewer.html"),
+        ("EXP-011", "exp-011", "gateway/console.html"),
+    ]
+
+    # Pre-collect all missing-DB pytest targets across EXP-001..004 and EXP-009..011
+    pytest_jobs: List[Tuple[Tuple[str, str], Path, Path, Optional[Path]]] = []
+    for tid, targets in backend_map:
+        if db_verdicts.get((tid, "baseline")) is None or db_verdicts.get((tid, "governed")) is None:
+            pytest_jobs.append((("backend", tid), ROOT / targets[1], ROOT, None))
+
+    for tid, slug, _html_rel in mf_map:
+        b_dir = ROOT / "sandbox" / "multi_file_runs" / f"{slug}_baseline"
+        g_dir = ROOT / "sandbox" / "multi_file_runs" / f"{slug}_icm"
+        if not (b_dir.is_dir() and g_dir.is_dir()):
+            continue
+        if db_verdicts.get((tid, "baseline")) is None and (b_dir / "tests").is_dir():
+            pytest_jobs.append((("mf_baseline", tid), b_dir / "tests", b_dir, b_dir))
+        if db_verdicts.get((tid, "governed")) is None and (g_dir / "tests").is_dir():
+            pytest_jobs.append((("mf_governed", tid), g_dir / "tests", g_dir, g_dir))
+
+    pytest_results: Dict[Tuple[str, str], bool] = {}
+    if pytest_jobs:
+        default_workers = min(len(pytest_jobs), os.cpu_count() or 4)
+        worker_count = default_workers if max_workers is None else min(len(pytest_jobs), max_workers)
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            futures = [
+                (key, executor.submit(_run_pytest_target, target, cwd, pythonpath))
+                for key, target, cwd, pythonpath in pytest_jobs
+            ]
+            for key, future in futures:
+                pytest_results[key] = bool(future.result())
+
     for tid, targets in backend_map:
         b_errs = _count_ndjson_errors(f"live_{tid}_baseline_*.ndjson")
         g_errs = _count_ndjson_errors(f"live_{tid}_icm_*.ndjson")
@@ -141,7 +189,7 @@ def evaluate_all(db_path: Optional[Path] = None) -> dict:
         b_passed = db_verdicts.get((tid, "baseline"))
         g_passed = db_verdicts.get((tid, "governed"))
         if b_passed is None or g_passed is None:
-            src_passed = _run_pytest_target(ROOT / targets[1], cwd=ROOT)
+            src_passed = pytest_results[("backend", tid)]
             if b_passed is None:
                 b_passed = src_passed
             if g_passed is None:
@@ -152,13 +200,6 @@ def evaluate_all(db_path: Optional[Path] = None) -> dict:
         paired_scores.append((b_score, g_score))
         rows.append({"task_id": tid, "baseline": b_score, "governed": g_score})
 
-    # EXP-005..008: Full-Stack / UI Sandbox builds (only dedicated sandboxes that exist)
-    ui_map = [
-        ("EXP-005", ROOT / "sandbox/vanilla/index.html", ROOT / "sandbox/governed/index.html"),
-        ("EXP-006", ROOT / "sandbox/exp006_vanilla/index.html", ROOT / "sandbox/exp006_governed/index.html"),
-        ("EXP-007", ROOT / "sandbox/exp007_vanilla/index.html", ROOT / "sandbox/exp007_governed/index.html"),
-        ("EXP-008", ROOT / "sandbox/exp008_vanilla/index.html", ROOT / "sandbox/exp008_governed/index.html"),
-    ]
     for tid, v_html, g_html in ui_map:
         if not (v_html.is_file() and g_html.is_file()):
             continue
@@ -176,12 +217,6 @@ def evaluate_all(db_path: Optional[Path] = None) -> dict:
         paired_scores.append((b_score, g_score))
         rows.append({"task_id": tid, "baseline": b_score, "governed": g_score})
 
-    # EXP-009..011: Multi-file 6-8 file outlines in sandbox/multi_file_runs/
-    mf_map = [
-        ("EXP-009", "exp-009", "queue_engine/ui.html"),
-        ("EXP-010", "exp-010", "kg_engine/viewer.html"),
-        ("EXP-011", "exp-011", "gateway/console.html"),
-    ]
     blind_packets = []
     for tid, slug, html_rel in mf_map:
         b_dir = ROOT / "sandbox" / "multi_file_runs" / f"{slug}_baseline"
@@ -196,10 +231,10 @@ def evaluate_all(db_path: Optional[Path] = None) -> dict:
 
         b_passed = db_verdicts.get((tid, "baseline"))
         if b_passed is None:
-            b_passed = _run_pytest_target(b_dir / "tests", cwd=b_dir, pythonpath=b_dir) if (b_dir / "tests").is_dir() else False
+            b_passed = pytest_results.get(("mf_baseline", tid), False)
         g_passed = db_verdicts.get((tid, "governed"))
         if g_passed is None:
-            g_passed = _run_pytest_target(g_dir / "tests", cwd=g_dir, pythonpath=g_dir) if (g_dir / "tests").is_dir() else False
+            g_passed = pytest_results.get(("mf_governed", tid), False)
 
         b_score = score_workspace(b_dir, target_files=b_files, test_passed=bool(b_passed), lint_errors=0, a11y_violations=b_a11y, modified_files=b_files)
         g_score = score_workspace(g_dir, target_files=g_files, test_passed=bool(g_passed), lint_errors=0, a11y_violations=g_a11y, modified_files=g_files)

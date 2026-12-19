@@ -8,6 +8,9 @@ on:
     # labeled/unlabeled: re-run so the snapshot guard sees data-publish label changes
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+permissions:
+  contents: read
+
 # Supersede stale PR checks while keeping push runs independent.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -55,6 +58,9 @@ jobs:
           python -m pytest tests/unit/ -v --tb=short
           python -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
 
+      - name: Run Python Integration Tests
+        run: python -m pytest tests/integration/ -v --tb=short
+
       - name: Set up Node.js
         id: node
         timeout-minutes: 2
@@ -78,7 +84,15 @@ jobs:
       - name: Smoke-Test Filter Output Script
         run: |
           python scripts/filter_output.py -- python -c "print('test passing')"
-          python scripts/filter_output.py -- python -c "import sys; sys.stderr.write('err\n'); sys.exit(1)" || true
+          rc=0
+          python scripts/filter_output.py -- python -c "import sys; sys.stderr.write('err\n'); sys.exit(1)" || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "Expected exit code 1 from filter_output.py, got $rc" >&2
+            exit 1
+          fi
+          rc=0
+          python scripts/filter_output.py -- python -c "import sys; sys.exit(7)" || rc=$?
+          test "$rc" -eq 7
 
       - name: Test Dry-Run A/B Benchmark & Ledger
         run: |

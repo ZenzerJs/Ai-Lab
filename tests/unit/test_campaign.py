@@ -1134,3 +1134,231 @@ def test_execute_batch_links_default_db_when_db_path_none(tmp_path: Path, monkey
         check_conn.close()
 
 
+def test_execute_batch_parallel_disjoint_chains_and_planned_order():
+    """
+    With max_workers > 1, execute_campaign_batch runs disjoint (model, task_id) chains
+    concurrently, enforces strictly ascending planned_order within each chain (REP-01/REP-09),
+    and returns results sorted by planned_order. Fails if execution reverts to serial.
+    """
+    import threading
+
+    manifest = campaign.plan_campaign(
+        tasks=["BENCH-01", "BENCH-02", "BENCH-03"],
+        arms=["baseline", "icm"],
+        repetitions=2,
+        random_seed=42,
+        cache_conditions=["cold", "warm"],
+    )
+    ordered = sorted(manifest.slots, key=lambda s: s.planned_order)
+    expected_chain_sequences: dict = {}
+    for s in ordered:
+        expected_chain_sequences.setdefault((s.model, s.task_id), []).append(
+            (s.arm, s.repetition_index)
+        )
+
+    barrier = threading.Barrier(3, timeout=2.0)
+    lock = threading.Lock()
+    active_chains: set = set()
+    active_count = 0
+    max_concurrent = 0
+    seen_chains: set = set()
+    executed_chain_sequences: dict = {}
+
+    def fake_run(task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None):
+        nonlocal active_count, max_concurrent
+        chain_key = (model, task_id)
+        with lock:
+            # REP-01/REP-09: never execute two slots from the same (model, task_id) concurrently
+            assert chain_key not in active_chains, f"Concurrent execution within same chain {chain_key}"
+            active_chains.add(chain_key)
+            active_count += 1
+            max_concurrent = max(max_concurrent, active_count)
+            first_in_chain = chain_key not in seen_chains
+            seen_chains.add(chain_key)
+            executed_chain_sequences.setdefault(chain_key, []).append((arm, run_index))
+        try:
+            # Regression guard: fails with BrokenBarrierError if execution reverts to serial
+            if first_in_chain:
+                barrier.wait()
+            return {
+                "execution_status": "completed",
+                "verification_status": "passed",
+                "cost_usd": 0.01,
+                "cost_status": "usage_estimate",
+            }
+        finally:
+            with lock:
+                active_chains.remove(chain_key)
+                active_count -= 1
+
+    result = campaign.execute_campaign_batch(
+        manifest,
+        dry_run=False,
+        run_callable=fake_run,
+        max_workers=3,
+    )
+
+    assert max_concurrent == 3, f"Expected 3 disjoint chains to overlap, got {max_concurrent}"
+    assert executed_chain_sequences == expected_chain_sequences
+    assert result["executed_count"] == len(ordered)
+    assert [o["planned_order"] for o in result["results"]] == [s.planned_order for s in ordered]
+    assert [o["slot_id"] for o in result["results"]] == [s.slot_id for s in ordered]
+    assert result["status_counts"] == {"completed": len(ordered)}
+
+
+def test_execute_batch_single_sqlite_connection_and_error_resilience(tmp_path: Path, monkeypatch):
+    """
+    execute_campaign_batch opens ledger.get_connection once per batch (not once per slot),
+    and a sqlite3.Error during bookkeeping never drops an executed slot (REP-02).
+    """
+    import sqlite3
+
+    db_file = tmp_path / "single_conn.db"
+    manifest = campaign.plan_campaign(
+        tasks=["BENCH-01", "BENCH-02"],
+        arms=["baseline", "icm"],
+        repetitions=1,
+        random_seed=7,
+    )
+    ordered = sorted(manifest.slots, key=lambda s: s.planned_order)
+
+    # Pre-seed runs so fake_run returns real run_ids without calling ledger.get_connection
+    seed_conn = ledger.get_connection(db_file)
+    run_ids = {}
+    try:
+        for slot in ordered:
+            rid = ledger.record_run(
+                task_id=slot.task_id,
+                arm=slot.arm,
+                model=slot.model,
+                run_index=slot.repetition_index,
+                timestamp="2026-11-22T00:00:00Z",
+                input_tokens=50,
+                output_tokens=10,
+                total_tokens=60,
+                num_turns=1,
+                duration_seconds=1.0,
+                source_kind="live",
+                evidence_status="verified",
+                db_path=db_file,
+                conn=seed_conn,
+            )
+            run_ids[(slot.task_id, slot.arm, slot.repetition_index)] = rid
+    finally:
+        seed_conn.close()
+
+    orig_get_conn = ledger.get_connection
+    open_calls = []
+
+    def counting_get_connection(path=None):
+        open_calls.append(path)
+        return orig_get_conn(path)
+
+    monkeypatch.setattr(ledger, "get_connection", counting_get_connection)
+
+    def fake_run(task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None):
+        return {
+            "run_id": run_ids[(task_id, arm, run_index)],
+            "execution_status": "completed",
+            "verification_status": "passed",
+        }
+
+    result = campaign.execute_campaign_batch(
+        manifest,
+        db_path=db_file,
+        dry_run=False,
+        run_callable=fake_run,
+        max_workers=2,
+    )
+
+    assert len(open_calls) == 1, f"Expected 1 ledger.get_connection call per batch, got {len(open_calls)}"
+    assert result["executed_count"] == len(ordered)
+    assert [o["planned_order"] for o in result["results"]] == [s.planned_order for s in ordered]
+
+    # Verify all runs were linked via the single persistent connection
+    verify_conn = orig_get_conn(db_file)
+    try:
+        rows = verify_conn.execute("SELECT id, manifest_id, notes FROM runs ORDER BY id").fetchall()
+        assert len(rows) == len(ordered)
+        assert all(r["manifest_id"] == manifest.campaign_id for r in rows)
+    finally:
+        verify_conn.close()
+
+    # Verify a sqlite3.Error during bookkeeping does not drop any executed slot
+    def failing_get_connection(path=None):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ledger, "get_connection", failing_get_connection)
+    res_err = campaign.execute_campaign_batch(
+        manifest,
+        db_path=db_file,
+        dry_run=False,
+        run_callable=fake_run,
+        max_workers=2,
+    )
+    assert res_err["executed_count"] == len(ordered)
+    assert res_err["status_counts"] == {"completed": len(ordered)}
+    assert [o["planned_order"] for o in res_err["results"]] == [s.planned_order for s in ordered]
+
+
+def test_execute_batch_cli_max_workers_option(tmp_path: Path):
+    """CLI `execute-batch` exposes `--max-workers` and rejects invalid values (< 1)."""
+    workspace_root = Path(__file__).resolve().parents[2]
+    script = workspace_root / "scripts" / "campaign.py"
+    manifest_path = tmp_path / "mw_manifest.json"
+
+    manifest = campaign.plan_campaign(
+        tasks=["BENCH-01", "BENCH-02"],
+        arms=["baseline", "icm"],
+        repetitions=1,
+        random_seed=42,
+    )
+    manifest.save(manifest_path)
+
+    ok_proc = subprocess.run(
+        [
+            sys.executable, str(script), "execute-batch",
+            "--manifest", str(manifest_path),
+            "--dry-run",
+            "--max-workers", "4",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        cwd=str(workspace_root),
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    payload = json.loads(ok_proc.stdout)
+    assert payload["dry_run"] is True
+    assert payload["total_slots"] == len(manifest.slots)
+
+    bad_proc = subprocess.run(
+        [
+            sys.executable, str(script), "execute-batch",
+            "--manifest", str(manifest_path),
+            "--dry-run",
+            "--max-workers", "0",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        cwd=str(workspace_root),
+        check=False,
+    )
+    assert bad_proc.returncode == 1
+    assert "max_workers" in bad_proc.stderr.lower()
+
+
+def test_parallel_results_do_not_overwrite_tied_orders():
+    manifest = campaign.plan_campaign(
+        tasks=["BENCH-01", "BENCH-02"], arms=["baseline", "icm"],
+        repetitions=1, random_seed=42,
+    )
+    for slot in manifest.slots:
+        slot.planned_order = 0
+    manifest.manifest_hash = manifest.compute_manifest_hash()
+    result = campaign.execute_campaign_batch(
+        manifest, max_workers=2, run_callable=lambda **kw: {"execution_status": "completed"},
+    )
+    assert [row["slot_id"] for row in result["results"]] == [s.slot_id for s in manifest.slots]

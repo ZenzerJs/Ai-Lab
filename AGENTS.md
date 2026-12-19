@@ -40,6 +40,14 @@ Autonomous agents must strictly comply with the modular rules defined in `.agent
 
 ---
 
+### Local Tier 1 Verification
+Run the Tier 1 Python test suites locally through `scripts/filter_output.py` to match the CI `verify-stack` checks:
+```sh
+python3 scripts/filter_output.py -- python3 -m pytest tests/unit/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/integration/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
+```
+
 ## 3. Tooling & MCP Server Infrastructure
 
 ### Multi-Root MCP Server Configuration (`.agents/mcp_config.json`)
@@ -51,7 +59,19 @@ The workspace provides sandboxed MCP servers configured in `.agents/mcp_config.j
 ### Automation Scripts (`scripts/`)
 All scripts are implemented as cross-platform Python 3 utilities with `.ps1` and `.sh` shims:
 - `scripts/repo_map.py`: Tree-sitter AST symbol extractor with `tiktoken` binary-search pruning enforcing a strict 1,800-token margin budget.
-- `scripts/filter_output.py`: Output wrapper collapsing successful test runs into a 1-line summary (`✓ Command succeeded: [args]`) and isolating failure traces.
+- `scripts/filter_output.py`: Output wrapper collapsing successful test runs into a 1-line summary (`✓ Command succeeded: [args]`) and isolating failure traces. Local smoke test (mirrors CI):
+  ```bash
+  python scripts/filter_output.py -- python -c "print('test passing')"
+  rc=0
+  python scripts/filter_output.py -- python -c "import sys; sys.stderr.write('err\n'); sys.exit(1)" || rc=$?
+  if [ "$rc" -ne 1 ]; then
+    echo "Expected exit code 1 from filter_output.py, got $rc" >&2
+    exit 1
+  fi
+  rc=0
+  python scripts/filter_output.py -- python -c "import sys; sys.exit(7)" || rc=$?
+  test "$rc" -eq 7
+  ```
 - `scripts/lint_frontmatter.py`: Linter enforcing OKF v0.2 frontmatter compliance, case sensitivity, link integrity, and schema house rules across `docs/`.
 
 ---
