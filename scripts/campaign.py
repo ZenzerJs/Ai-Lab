@@ -1987,6 +1987,7 @@ def compute_quality_ci(
     dimensions = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
     results: Dict[str, Any] = {}
     rng = random.Random(seed)
+    choices = rng.choices
 
     for dim in dimensions:
         deltas: List[float] = []
@@ -2006,10 +2007,7 @@ def compute_quality_ci(
             continue
 
         mean_delta = round(sum(deltas) / n, 3)
-        boot_means: List[float] = []
-        for _ in range(iterations):
-            sample = [rng.choice(deltas) for _ in range(n)]
-            boot_means.append(sum(sample) / n)
+        boot_means = [sum(choices(deltas, k=n)) / n for _ in range(iterations)]
         boot_means.sort()
 
         low_idx = int(math.floor(0.025 * (iterations - 1)))
