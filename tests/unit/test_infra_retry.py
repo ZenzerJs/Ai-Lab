@@ -12,9 +12,9 @@ SCRIPTS_DIR = WORKSPACE_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import campaign
-import ledger
-import runner
+import campaign  # noqa: E402
+import ledger  # noqa: E402
+import runner  # noqa: E402
 
 
 def _ok_result_ndjson() -> bytes:

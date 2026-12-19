@@ -16,10 +16,6 @@ Run:
 
 import json
 import os
-import time
-import subprocess
-import tempfile
-import shutil
 import socket
 from pathlib import Path
 
@@ -99,7 +95,6 @@ class TestSnapshotIntegrity:
         cumulative = data.get("cumulative", {})
         # tasks_evaluated from cumulative
         scheduled = cumulative.get("scheduled_count", 0)
-        excluded = cumulative.get("excluded_count", 0)
         # Row count = len(runs)
         assert len(runs) == scheduled, (
             f"runs array length {len(runs)} != cumulative.scheduled_count {scheduled}"
@@ -134,7 +129,6 @@ class TestSnapshotIntegrity:
         cascade = data.get("model_cascade", [])
         # Cascade items that are simulations should be labelled
         for item in cascade:
-            model = item.get("model", "")
             # All non-primary models in cascade are simulations — must have is_simulation key
             if "is_simulation" in item:
                 assert isinstance(item["is_simulation"], bool)

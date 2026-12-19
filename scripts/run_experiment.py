@@ -36,8 +36,8 @@ WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
-from complexity_router import ICM_LITE, ICM_V2, MODES, build_mode_prompt, resolve_mode
+import ledger  # noqa: E402
+from complexity_router import ICM_LITE, ICM_V2, MODES, build_mode_prompt, resolve_mode  # noqa: E402
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -566,7 +566,7 @@ def main():
         sys.exit(1)
 
     print("=" * 72)
-    print(f"  ANTIGRAVITY A/B EXPERIMENT RUNNER")
+    print("  ANTIGRAVITY A/B EXPERIMENT RUNNER")
     print(f"  Task ID:        {task_id}")
     print(f"  Model:          {task['model']}")
     print(f"  Arm:            {arm_to_run.upper()}")

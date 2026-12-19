@@ -53,3 +53,51 @@ All scripts are implemented as cross-platform Python 3 utilities with `.ps1` and
 - `scripts/repo_map.py`: Tree-sitter AST symbol extractor with `tiktoken` binary-search pruning enforcing a strict 1,800-token margin budget.
 - `scripts/filter_output.py`: Output wrapper collapsing successful test runs into a 1-line summary (`✓ Command succeeded: [args]`) and isolating failure traces.
 - `scripts/lint_frontmatter.py`: Linter enforcing OKF v0.2 frontmatter compliance, case sensitivity, link integrity, and schema house rules across `docs/`.
+
+---
+
+## 4. Local CI Verification & Pre-Commit Hooks
+
+All local verification commands mirror `.github/workflows/ci.yml` (`verify-stack`) and are wrapped with `scripts/filter_output.py` per [`.agents/rules/log-sanitation.md`](.agents/rules/log-sanitation.md).
+
+### Pre-Commit Hooks
+Install Python dependencies (which include pinned `ruff` and `pre-commit`) and enable local git hooks once per clone:
+```bash
+pip install -r requirements.txt
+pre-commit install
+```
+
+Run all configured pre-commit hooks (`ruff-check`, `lint-frontmatter`, `dashboard-typecheck`) across the repository:
+```bash
+python scripts/filter_output.py -- pre-commit run --all-files
+```
+
+### Local CI Parity Checks
+Run these commands before opening or updating a pull request:
+```bash
+# Python static lint (excludes benchmarks/ and sandbox/ via pyproject.toml)
+python scripts/filter_output.py -- ruff check scripts/ src/ tests/ dashboard/build_data.py
+
+# Python unit and snapshot/workflow regression tests
+python scripts/filter_output.py -- python -m pytest tests/unit/ -v --tb=short
+python scripts/filter_output.py -- python -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
+
+# OKF v0.2 documentation frontmatter lint
+python scripts/filter_output.py -- python scripts/lint_frontmatter.py
+
+# Filter output wrapper smoke test
+python scripts/filter_output.py -- python -c "print('test passing')"
+
+# Dry-run A/B benchmark and ledger summary
+python scripts/filter_output.py -- python scripts/run_experiment.py --task MOCK-001 --dry-run
+python scripts/filter_output.py -- python scripts/ledger.py summary MOCK-001
+
+# Dashboard unit tests, strict TypeScript typecheck, data build, and Vite production build
+# Note: run `npm --prefix dashboard test` before `build_data.py`; revert `dashboard/public/data.json`
+# after dry-run builds unless intentionally publishing a verified snapshot with the `data-publish` label.
+python scripts/filter_output.py -- npm --prefix dashboard ci
+python scripts/filter_output.py -- npm --prefix dashboard test
+python scripts/filter_output.py -- npm --prefix dashboard run typecheck
+python scripts/filter_output.py -- python dashboard/build_data.py
+python scripts/filter_output.py -- npm --prefix dashboard run build
+```

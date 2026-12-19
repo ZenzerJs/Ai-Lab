@@ -14,8 +14,8 @@ for p in (str(SCRIPTS_DIR), str(DASHBOARD_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import build_data
-import hydrate_db
+import build_data  # noqa: E402
+import hydrate_db  # noqa: E402
 
 
 def test_hydrate_round_trip_matches_snapshot(tmp_path):

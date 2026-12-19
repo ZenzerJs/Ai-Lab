@@ -12,9 +12,7 @@ Behavior:
 - Always preserves and returns the native exit code of the wrapped process.
 """
 
-import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -111,7 +109,7 @@ def extract_failure_context(stdout: str, stderr: str) -> str:
         return "\n".join(failure_blocks)
 
     # Fallback: Filter out known noise, return remaining lines
-    filtered = [l for l in combined if not is_noise(l)]
+    filtered = [line for line in combined if not is_noise(line)]
     if filtered:
         return "\n".join(filtered)
 
@@ -150,7 +148,7 @@ def main():
             encoding="utf-8",
             errors="replace",
         )
-    except FileNotFoundError as fnf:
+    except FileNotFoundError:
         sys.stderr.write(f"Command not found: {cmd_args[0]}\n")
         sys.exit(127)
     except Exception as exc:

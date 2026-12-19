@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from pathlib import Path
 import pytest
 
@@ -107,9 +106,7 @@ def test_tel_03_negative_counts_or_invalid_numeric():
     assert exc2.value.line_number == 1
     assert "cannot be a non-integer float" in str(exc2.value)
 
-    # Boolean in integer token counter
-    stream_bool = """{"event": "turn", "turn": 1, "usage": {"input_tokens": True, "output_tokens": 10}}"""
-    # Note: in json valid boolean is true
+    # Boolean in integer token counter (in JSON valid boolean is true)
     stream_bool_json = """{"event": "turn", "turn": 1, "usage": {"input_tokens": true, "output_tokens": 10}}"""
     with pytest.raises(ledger.TelemetryValidationError) as exc3:
         ledger.validate_and_parse_telemetry(stream_bool_json)

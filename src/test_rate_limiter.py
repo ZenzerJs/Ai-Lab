@@ -1,8 +1,6 @@
 """Unit tests for SlidingWindowRateLimiter."""
 
-from concurrent.futures import ThreadPoolExecutor
 import threading
-import time
 import unittest
 from typing import List
 

@@ -1,5 +1,4 @@
-﻿import pytest
-from playwright.sync_api import Page, expect
+﻿from playwright.sync_api import Page, expect
 
 def test_canvas_and_nodes_render(page: Page):
     page.goto("http://localhost:8000")

@@ -17,9 +17,9 @@ for p in (str(SCRIPTS_DIR), str(DASHBOARD_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import build_data
-import campaign
-import ledger
+import build_data  # noqa: E402
+import campaign  # noqa: E402
+import ledger  # noqa: E402
 
 
 def _write_evidence(path: Path, payload: str) -> str:

@@ -4,7 +4,7 @@ import ast
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, List, Optional, Set, Union
+from typing import List, Optional, Set, Union
 
 
 class FindingType(str, Enum):

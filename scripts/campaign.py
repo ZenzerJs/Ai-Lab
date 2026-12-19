@@ -45,8 +45,8 @@ WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
-import runner
+import ledger  # noqa: E402
+import runner  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Constants & Arm Configurations

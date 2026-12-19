@@ -20,7 +20,6 @@ import json
 import os
 from pathlib import Path
 import pytest
-import sqlite3
 import subprocess
 import sys
 
@@ -208,7 +207,6 @@ def test_manifest_integrity_validation_and_reconciliation(tmp_path: Path):
         campaign.generate_campaign_report(manifest=loaded_no_hash, strict_manifest=True)
 
     # 3. Reconciliation flags duplicate runs and unscheduled runs
-    slot0_id = manifest.slots[0].slot_id
     db_file = tmp_path / "recon_test.db"
     conn = ledger.get_connection(db_file)
 
