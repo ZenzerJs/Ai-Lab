@@ -62,6 +62,7 @@ command from `dashboard/` with `../scripts/filter_output.py`):
 
 ```sh
 python3 scripts/filter_output.py -- python3 -m pytest tests/unit/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/integration/ -v --tb=short
 python3 scripts/filter_output.py -- python3 -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
 python3 scripts/filter_output.py -- python3 scripts/lint_frontmatter.py
 python3 scripts/filter_output.py -- python3 scripts/run_experiment.py --task MOCK-001 --dry-run
