@@ -264,16 +264,20 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
 
 def compute_bootstrap_ci(baseline_vals: List[float], icm_vals: List[float], num_resamples: int = 10000) -> Optional[List[float]]:
     """Compute 95% bootstrap confidence interval for percentage change."""
-    if len(baseline_vals) < 3 or len(baseline_vals) != len(icm_vals):
+    if len(baseline_vals) < 3 or len(baseline_vals) != len(icm_vals) or num_resamples <= 0:
         return None
     import random
     rng = random.Random(9)
-    n = len(baseline_vals)
+    choices = rng.choices
+    pairs = list(zip(baseline_vals, icm_vals))
+    n = len(pairs)
     deltas = []
     for _ in range(num_resamples):
-        indices = [rng.randint(0, n - 1) for _ in range(n)]
-        b_sum = sum(baseline_vals[i] for i in indices)
-        i_sum = sum(icm_vals[i] for i in indices)
+        b_sum = 0.0
+        i_sum = 0.0
+        for b_val, i_val in choices(pairs, k=n):
+            b_sum += b_val
+            i_sum += i_val
         if b_sum > 0:
             deltas.append((b_sum - i_sum) / b_sum * 100.0)
     if not deltas:
@@ -1087,14 +1091,14 @@ def build_data_payload(
 
         # Multi-model cascade
         cascade: List[Dict[str, Any]] = []
+        cascade_by_model = ledger.batch_cascade_savings(
+            snapshot=snapshot,
+            model_ids=[p["model"] for p in simulator_pricing_rows],
+            capture_policy=capture_policy,
+        )
         for p in simulator_pricing_rows:
             m = p["model"]
-            m_cum = ledger.cumulative_savings(
-                snapshot=snapshot,
-                model_override=m,
-                capture_policy=capture_policy,
-                include_task_details=False,
-            )
+            m_cum = cascade_by_model[m]
             cascade.append({
                 "model": m,
                 "is_simulation": True,
