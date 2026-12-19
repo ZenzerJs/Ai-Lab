@@ -40,6 +40,14 @@ Autonomous agents must strictly comply with the modular rules defined in `.agent
 
 ---
 
+### Local Tier 1 Verification
+Run the Tier 1 Python test suites locally through `scripts/filter_output.py` to match the CI `verify-stack` checks:
+```sh
+python3 scripts/filter_output.py -- python3 -m pytest tests/unit/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/integration/ -v --tb=short
+python3 scripts/filter_output.py -- python3 -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
+```
+
 ## 3. Tooling & MCP Server Infrastructure
 
 ### Multi-Root MCP Server Configuration (`.agents/mcp_config.json`)
