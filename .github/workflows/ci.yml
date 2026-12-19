@@ -8,6 +8,9 @@ on:
     # labeled/unlabeled: re-run so the snapshot guard sees data-publish label changes
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+permissions:
+  contents: read
+
 # Supersede stale PR checks while keeping push runs independent.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
