@@ -32,6 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -2780,7 +2781,7 @@ def run_benchmark_live(
     instructions_text = instructions_path.read_text(encoding="utf-8")
 
     evaluator = ProtectedEvaluator(evaluator_dir)
-    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}"
+    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
     workspace = WorkspaceManager.prepare_arm_workspace(
         snapshot_dir=snapshot_dir,
         arm=arm,

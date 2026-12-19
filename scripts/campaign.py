@@ -17,6 +17,8 @@ Implements Phase 4 specifications:
 
 import argparse
 import ast
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 import copy
 import dataclasses
 from dataclasses import dataclass, field
@@ -611,15 +613,19 @@ def execute_campaign_batch(
     cli_cmd: str = "agy",
     timeout_seconds: int = 180,
     run_callable: Optional[Callable] = None,
+    max_workers: int = 1,
 ) -> Dict[str, Any]:
     """
     Execute a pre-planned campaign manifest batch in strictly ascending ``planned_order``.
 
     - Verifies ``manifest.verify_integrity()`` before any slot is touched; raises
       ``ValueError`` on a tampered or unsigned manifest (Finding 4).
-    - Iterates slots in ascending ``slot.planned_order`` so the predeclared
-      randomized arm ordering (REP-01) and ``cache_condition`` stratification
-      (REP-09) are preserved exactly as scheduled.
+    - Iterates slots in ascending ``slot.planned_order`` when ``max_workers == 1``.
+      When ``max_workers > 1``, groups slots into ordered chains by
+      ``(model, task_id)`` so slots in the same chain execute strictly in
+      ascending ``planned_order`` (preserving REP-01 randomized arm ordering and
+      REP-09 ``cache_condition`` stratification) while disjoint chains execute
+      concurrently up to ``max_workers``.
     - ``dry_run=True`` makes zero provider/subprocess calls and returns the exact
       ordered execution plan.
     - ``dry_run=False`` invokes ``run_callable`` (default
@@ -628,10 +634,16 @@ def execute_campaign_batch(
       ``cli_cmd`` and ``timeout_seconds``. ``manifest_id`` and ``planned_order``
       are recorded into every slot outcome, and failed/timed-out attempts are
       never dropped (REP-02).
+    - Opens a single persistent SQLite connection via ``ledger.get_connection``
+      for bookkeeping on the coordinator thread and closes it in a ``finally``
+      block.
 
     Returns a dict with the execution plan, per-slot outcomes, aggregate status
     counts, and (for live runs) the updated manifest copy.
     """
+    if max_workers < 1:
+        raise ValueError("max_workers must be >= 1")
+
     if not manifest.manifest_hash or not manifest.verify_integrity():
         raise ValueError(
             "Campaign manifest integrity verification failed: manifest_hash is missing "
@@ -664,10 +676,38 @@ def execute_campaign_batch(
     executed_manifest = copy.deepcopy(manifest)
     slots_by_id = {s.slot_id: s for s in executed_manifest.slots}
 
-    results: List[Dict[str, Any]] = []
-    status_counts: Dict[str, int] = {}
+    def _invoke_slot(slot: CampaignSlot) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
+        """Execute a single slot without touching shared state or SQLite."""
+        call_kwargs: Dict[str, Any] = {
+            "task_id": slot.task_id,
+            "arm": slot.arm,
+            "run_index": slot.repetition_index,
+            "model": slot.model,
+            "db_path": db_path,
+            "cli_cmd": cli_cmd,
+            "timeout_seconds": timeout_seconds,
+        }
+        # Arms with a dedicated routing contract dispatch through `mode` so the
+        # runner builds that arm's prompt instead of the generic ICM contract.
+        routing_mode = ARM_ROUTING_MODES.get(slot.arm)
+        if routing_mode is not None:
+            call_kwargs["mode"] = routing_mode
+        try:
+            res = runner_fn(**call_kwargs)
+            return ("ok", res, None)
+        except subprocess.TimeoutExpired as exc:
+            return ("timed_out", None, f"Timed out after {timeout_seconds}s: {exc}")
+        except Exception as exc:  # REP-02: failed attempts are retained, never dropped.
+            return ("failed", None, f"{type(exc).__name__}: {exc}")
 
-    for slot in ordered_slots:
+    def _record_slot_outcome(
+        slot: CampaignSlot,
+        kind: str,
+        res: Optional[Dict[str, Any]],
+        err_msg: Optional[str],
+        link_conn: Optional[sqlite3.Connection],
+    ) -> Dict[str, Any]:
+        """Apply a completed slot result to the manifest and link it on the coordinator thread."""
         outcome: Dict[str, Any] = {
             "slot_id": slot.slot_id,
             "planned_order": slot.planned_order,
@@ -679,22 +719,8 @@ def execute_campaign_batch(
             "repetition_index": slot.repetition_index,
         }
         target_slot = slots_by_id[slot.slot_id]
-        try:
-            call_kwargs: Dict[str, Any] = {
-                "task_id": slot.task_id,
-                "arm": slot.arm,
-                "run_index": slot.repetition_index,
-                "model": slot.model,
-                "db_path": db_path,
-                "cli_cmd": cli_cmd,
-                "timeout_seconds": timeout_seconds,
-            }
-            # Arms with a dedicated routing contract dispatch through `mode` so the
-            # runner builds that arm's prompt instead of the generic ICM contract.
-            routing_mode = ARM_ROUTING_MODES.get(slot.arm)
-            if routing_mode is not None:
-                call_kwargs["mode"] = routing_mode
-            res = runner_fn(**call_kwargs)
+
+        if kind == "ok" and res is not None:
             exec_status = str(res.get("execution_status") or "completed")
             outcome.update({
                 "execution_status": exec_status,
@@ -729,70 +755,123 @@ def execute_campaign_batch(
             # Link the recorded ledger run to this slot so campaign reports reconcile it
             # (REP-02/Finding 4): manifest_id + notes.slot_id/planned_order/cache strata.
             run_id = res.get("run_id")
-            link_db = db_path if db_path is not None else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
-            if link_db is not None and run_id is not None:
+            if link_conn is not None and run_id is not None:
                 try:
-                    link_conn = ledger.get_connection(link_db)
-                    try:
-                        row = link_conn.execute(
-                            "SELECT notes FROM runs WHERE id = ?", (run_id,)
-                        ).fetchone()
-                        parsed_notes: Dict[str, Any] = {}
-                        if row is not None and isinstance(row["notes"], str):
-                            try:
-                                loaded_notes = json.loads(row["notes"])
-                                if isinstance(loaded_notes, dict):
-                                    parsed_notes = loaded_notes
-                            except json.JSONDecodeError:
-                                pass
-                        parsed_notes.update({
-                            "slot_id": slot.slot_id,
-                            "campaign_id": manifest.campaign_id,
-                            "planned_order": slot.planned_order,
-                            "cache_condition": slot.cache_condition,
-                            "intended_cache_condition": slot.intended_cache_condition,
-                            # Honest observation: only what the runner actually measured.
-                            # Never substitute the planned condition (REP-09).
-                            "observed_cache_condition": target_slot.observed_cache_condition,
-                        })
-                        link_conn.execute(
-                            "UPDATE runs SET manifest_id = ?, notes = ? WHERE id = ?",
-                            (manifest.campaign_id, json.dumps(parsed_notes), run_id),
-                        )
-                        link_conn.commit()
-                    finally:
-                        link_conn.close()
+                    row = link_conn.execute(
+                        "SELECT notes FROM runs WHERE id = ?", (run_id,)
+                    ).fetchone()
+                    parsed_notes: Dict[str, Any] = {}
+                    if row is not None and isinstance(row["notes"], str):
+                        try:
+                            loaded_notes = json.loads(row["notes"])
+                            if isinstance(loaded_notes, dict):
+                                parsed_notes = loaded_notes
+                        except json.JSONDecodeError:
+                            pass
+                    parsed_notes.update({
+                        "slot_id": slot.slot_id,
+                        "campaign_id": manifest.campaign_id,
+                        "planned_order": slot.planned_order,
+                        "cache_condition": slot.cache_condition,
+                        "intended_cache_condition": slot.intended_cache_condition,
+                        # Honest observation: only what the runner actually measured.
+                        # Never substitute the planned condition (REP-09).
+                        "observed_cache_condition": target_slot.observed_cache_condition,
+                    })
+                    link_conn.execute(
+                        "UPDATE runs SET manifest_id = ?, notes = ? WHERE id = ?",
+                        (manifest.campaign_id, json.dumps(parsed_notes), run_id),
+                    )
+                    link_conn.commit()
                 except sqlite3.Error:
-                    pass  # Bookkeeping failure must never drop an executed attempt.
-        except subprocess.TimeoutExpired as exc:
+                    try:
+                        link_conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                    # Bookkeeping failure must never drop an executed attempt.
+        elif kind == "timed_out":
             outcome.update({
                 "execution_status": "timed_out",
                 "verification_status": None,
                 "run_id": None,
                 "cost_usd": None,
                 "cost_status": None,
-                "error_message": f"Timed out after {timeout_seconds}s: {exc}",
+                "error_message": err_msg,
                 "result": None,
             })
             target_slot.status = "timed_out"
             target_slot.execution_status = "timed_out"
-            target_slot.error_message = outcome["error_message"]
-        except Exception as exc:  # REP-02: failed attempts are retained, never dropped.
+            target_slot.error_message = err_msg
+        else:
             outcome.update({
                 "execution_status": "failed",
                 "verification_status": None,
                 "run_id": None,
                 "cost_usd": None,
                 "cost_status": None,
-                "error_message": f"{type(exc).__name__}: {exc}",
+                "error_message": err_msg,
                 "result": None,
             })
             target_slot.status = "failed"
             target_slot.execution_status = "failed"
-            target_slot.error_message = outcome["error_message"]
+            target_slot.error_message = err_msg
 
-        status_counts[outcome["execution_status"]] = status_counts.get(outcome["execution_status"], 0) + 1
-        results.append(outcome)
+        return outcome
+
+    link_db = db_path if db_path is not None else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
+    link_conn: Optional[sqlite3.Connection] = None
+    if link_db is not None and ordered_slots:
+        try:
+            link_conn = ledger.get_connection(link_db)
+        except sqlite3.Error:
+            link_conn = None
+
+    outcomes_by_order: Dict[int, Dict[str, Any]] = {}
+    try:
+        if max_workers == 1 or len(ordered_slots) <= 1:
+            for slot in ordered_slots:
+                kind, res, err_msg = _invoke_slot(slot)
+                outcomes_by_order[slot.planned_order] = _record_slot_outcome(
+                    slot, kind, res, err_msg, link_conn
+                )
+        else:
+            chains: Dict[Tuple[str, str], deque] = {}
+            for slot in ordered_slots:
+                chain_key = (slot.model, slot.task_id)
+                if chain_key not in chains:
+                    chains[chain_key] = deque()
+                chains[chain_key].append(slot)
+
+            worker_count = min(max_workers, len(chains))
+            with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                pending: Dict[Future, Tuple[Tuple[str, str], CampaignSlot]] = {}
+                for chain_key, chain_queue in chains.items():
+                    first_slot = chain_queue.popleft()
+                    pending[executor.submit(_invoke_slot, first_slot)] = (chain_key, first_slot)
+
+                while pending:
+                    done, _ = wait(pending.keys(), return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        chain_key, slot = pending.pop(fut)
+                        if chains[chain_key]:
+                            next_slot = chains[chain_key].popleft()
+                            pending[executor.submit(_invoke_slot, next_slot)] = (chain_key, next_slot)
+                        kind, res, err_msg = fut.result()
+                        outcomes_by_order[slot.planned_order] = _record_slot_outcome(
+                            slot, kind, res, err_msg, link_conn
+                        )
+    finally:
+        if link_conn is not None:
+            try:
+                link_conn.close()
+            except sqlite3.Error:
+                pass
+
+    results: List[Dict[str, Any]] = [outcomes_by_order[s.planned_order] for s in ordered_slots]
+    status_counts: Dict[str, int] = {}
+    for outcome in results:
+        st = outcome["execution_status"]
+        status_counts[st] = status_counts.get(st, 0) + 1
 
     return {
         "manifest_id": manifest.campaign_id,
@@ -2064,6 +2143,7 @@ def main() -> None:
     exec_parser.add_argument("--dry-run", action="store_true", help="Print ordered execution plan without any provider calls")
     exec_parser.add_argument("--cli", default="agy", help="CLI executable for live runs (default: agy)")
     exec_parser.add_argument("--timeout", type=int, default=180, help="Timeout seconds per run (default: 180)")
+    exec_parser.add_argument("--max-workers", type=int, default=1, help="Maximum concurrent disjoint (model, task_id) chains (default: 1)")
 
     # Command: report
     report_parser = subparsers.add_parser("report", help="Generate campaign report from manifest or database")
@@ -2104,6 +2184,7 @@ def main() -> None:
                 dry_run=args.dry_run,
                 cli_cmd=args.cli,
                 timeout_seconds=args.timeout,
+                max_workers=args.max_workers,
             )
         except ValueError as exc:
             print(f"✗ {exc}", file=sys.stderr)

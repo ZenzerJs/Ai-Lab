@@ -1402,3 +1402,37 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
     assert res_b["verification_status"] == "not_run"
     assert res_b["rolled_back"] is True
     assert res_b["phase2_ref"] is None
+
+
+def test_run_benchmark_live_run_uid_unique_within_same_millisecond(tmp_path: Path, monkeypatch):
+    """Concurrent run_benchmark_live calls within the same millisecond receive distinct run_uid values."""
+    task_dir = tmp_path / "benchmarks" / "UID-001"
+    snap_dir = task_dir / "workspace"
+    eval_dir = task_dir / "evaluator"
+    snap_dir.mkdir(parents=True)
+    eval_dir.mkdir(parents=True)
+    (snap_dir / "INSTRUCTIONS.md").write_text("do work\n", encoding="utf-8")
+    (eval_dir / "test_eval.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
+
+    monkeypatch.setattr(runner, "WORKSPACE_ROOT", tmp_path)
+    monkeypatch.setattr(runner.time, "time", lambda: 1700000000.123)
+
+    seen_run_ids: list[str] = []
+
+    class _StopAfterPrepare(RuntimeError):
+        pass
+
+    def fake_prepare_arm_workspace(*, snapshot_dir, arm, workspace_root=None, run_id=None, **kwargs):
+        seen_run_ids.append(run_id)
+        raise _StopAfterPrepare("stop")
+
+    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", staticmethod(fake_prepare_arm_workspace))
+
+    for _ in range(2):
+        with pytest.raises(_StopAfterPrepare):
+            runner.run_benchmark_live("UID-001", "baseline", run_index=1)
+
+    assert len(seen_run_ids) == 2
+    assert seen_run_ids[0] != seen_run_ids[1]
+    assert all(uid.startswith(f"live_UID-001_{os.getpid()}_1700000000123_") for uid in seen_run_ids)
+
