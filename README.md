@@ -50,26 +50,48 @@ Ai-Lab evolves its workflow contracts step by step and plots every version on a 
 
 ## 📊 What the Data Shows So Far
 
-The current snapshot ([`dashboard/public/data.json`](dashboard/public/data.json)) records **802 runs across 41 tasks and 7 models** (`792` live runs + `10` archived imported runs, spanning `34` automated `BENCH-*` suites and `EXP-001`..`EXP-011`).
+The December 4, 2026 snapshot ([`dashboard/public/data.json`](dashboard/public/data.json)) records **1,008 runs across 41 tasks and 9 models** (`998` live attempts + `10` archived imported runs, spanning `34` automated `BENCH-*` suites and `EXP-001`..`EXP-007`).
 
 ### Key takeaways
 
-1. **Overall v1 governance is roughly cost-neutral (`-1.5%` pooled savings):** Across `202` priced runs on 4 models, total Baseline spend was **`$8.1634`** vs. **`$8.0391`** for governed runs (`95% CI: -10.0% to +12.5%`). Early 5-stage ceremony (`ICM v1`) helped on big multi-file tasks (`EXP-003`, `EXP-006`) but added overhead on small single-file tasks.
-2. **Early `ICM v3` cuts per-run spend in half on Flash:** Across `16` live runs on `gemini-3.8-flash-low`, `ICM v3` averaged **`$0.0593/run`** (`$0.0863/pass`, `11/16` passes) compared to **`$0.1235/run`** (`$0.1560/pass`, `19/24` passes) for Baseline. *(Small early sample — expanding `icm_v3` and `icm_staged` is our top priority.)*
-3. **Priced and unpriced cohorts never mix:** Models with audited provider rate cards (`gemini-3.8-flash-low`, `gemini-4-argon-low`, `gemini-4-hydrogen-low`, `claude-sonnet-5-5-low`) contribute to USD totals; large unpriced cohorts (`swe-2-max-lightning`, `gemini-4-neon-devin`, `claude-fable-5-2-devin`) report pass rates, tokens, and tool calls separately.
+1. **Pooled cost falls 5.6%, but the equal-weight task-model average shows higher costs:** Across `90` matched priced pairs in `62` task-model cohorts (6 models), Baseline estimated spend was **`$10.2828`** vs. **`$9.7093`** for governed runs (savings **`$0.5735`**, `95% bootstrap CI: -3.9% to +14.6%` savings). The equal-weight macro-average is **`-4.5%` savings** (+4.5% cost). The pooled CI includes zero; neither the headline nor its CI establishes a general cost reduction. This is a mixed-arm comparison, not a v1-only result.
+2. **`ICM v3` remains cheaper per run on Flash:** Across `16` live attempts on `gemini-3.8-flash-low`, `ICM v3` averaged **`$0.0593/run`** (`$0.0863/pass`, `11/16` passes) compared to **`$0.1235/run`** (`$0.1560/pass`, `19/24` passes) for Baseline. These are descriptive all-attempt arm averages, not a matched-pair comparison.
+3. **Codex costs are now included and corrected:** [PR #48](https://github.com/ZenzerJs/Ai-Lab/pull/48) added 51 attempts (33 Sol, 18 Luna) to the preceding 957-run snapshot. Sol recorded `24/33` passes and **`$2.704142`** estimated cost; Luna recorded `9/18` passes and **`$0.182218`** across 17 priced attempts (one timeout with no captured usage or cost). Reasoning tokens are already included in Codex output tokens; removing the duplicate reasoning charge changed 47 of 50 priced run estimates, reducing estimated costs by `$0.057937` in total (`$0.037530` Sol, `$0.020407` Luna), to **`$2.886360`**.
 4. **Quality & scope hygiene improved in paired audits:** On the retrospective 5-dimension rubric (`TSK-025`..`TSK-027`), governed runs scored higher on Design/A11y and structure; see [quality findings](docs/concepts/quality-benchmark-findings.md) and [break-even analysis](docs/concepts/icm-breakeven-analysis.md).
+
+### Comparison scope and savings
+
+- `407` runs have recorded USD estimates (397 live, 10 imported); `322` runs are comparison-eligible (97 Baseline, 225 governed). The other `686` remain visible but are excluded from measured comparisons, including imported, unpriced, failed or otherwise ineligible attempts. The headline uses only matching task, model and run index pairs, selecting one eligible governed arm per task-model cohort by ledger priority (77 v1 pairs, 12 v3 pairs, 1 Lite pair). The dashboard's headline counts of 114 Baseline / 208 governed are measurement-cost-eligible counts for the included arm types, not the paired sample size.
+- The six historical Luna staged attempts marked `phase1_plan_missing` retain their raw outcomes (4 passes, 2 failures), usage and estimated costs, but are excluded because Phase 2 received no plan. The Luna v3 timeout is also excluded; missing costs are not treated as zero.
+- Priced cohorts use audited rate-card USD estimates, not necessarily actual billed charges. The 600 unpriced Devin/SWE attempts report evaluator outcomes and available telemetry separately; they and rate-card simulations never enter measured USD comparisons.
+
+For a version-specific view, independently pair each eligible arm with Baseline on task, model and run index. Positive savings mean lower governed cost; negative savings mean higher governed cost. For v1 alone, matched estimated cost sums are `$8.7644` Baseline vs. `$8.6158` governed.
+
+| Governed arm | Matched pairs | Task-model cohorts | Pooled savings | Macro-average savings | 95% CI (pooled savings) |
+|---|---:|---:|---:|---:|---:|
+| `icm` (v1) | 77 | 49 | +1.7% | -12.0% | -9.0% to +12.0% |
+| `icm_lite` | 27 | 26 | +6.7% | +7.2% | +2.8% to +10.9% |
+| `icm_v3` | 49 | 41 | +22.7% | +17.4% | +17.1% to +27.9% |
+| `icm_staged` | 31 | 27 | -18.8% | -25.1% | -27.0% to -11.6% |
+
+Pooled savings are `(sum(baseline) - sum(governed)) / sum(baseline)`; the macro-average weights each paired task-model cohort equally. Intervals use the dashboard's 10,000-resample paired percentile bootstrap (seed 9); the dashboard does not publish a macro-average CI. Arm rows are descriptive recomputations from the snapshot, can reuse Baseline runs, and are not additive or adjusted for multiple comparisons. They condition on eligible passing runs, so they do not account for the cost of all failed attempts.
 
 ### Snapshot by model (live runs)
 
-| Model | Live runs | Passes | Arms tested | Billing |
+| Model | Live attempts | Evaluator passes | Arms tested | Billing |
 |---|---:|---:|---|---|
 | `gemini-3.8-flash-low` | 70 | 56/70 | `baseline`, `icm`, `icm_lite`, `icm_v3`, `icm_staged` | Priced USD |
-| `gemini-4-argon-low` | 54 | 48/54 | `baseline`, `icm`, `icm_lite` | Priced USD |
-| `gemini-4-hydrogen-low` | 50 | 49/50 | `baseline`, `icm`, `icm_lite` | Priced USD |
+| `gemini-4-argon-low` | 73 | 66/73 | `baseline`, `icm`, `icm_lite`, `icm_v3`, `icm_staged` | Priced USD |
+| `gemini-4-hydrogen-low` | 186 | 154/186 | `baseline`, `icm`, `icm_lite`, `icm_v3`, `icm_staged` | Priced USD |
 | `claude-sonnet-5-5-low` | 18 | 17/18 | `baseline`, `icm` | Priced USD |
+| `gpt-6.2-sol` | 33 | 24/33 | `baseline`, `icm`, `icm_v3`, `icm_staged` | Priced USD |
+| `gpt-6-luna` | 18 | 9/18 | `baseline`, `icm_v3`, `icm_staged` | Priced USD (17/18) |
 | `swe-2-max-lightning` | 350 | 242/350 | `baseline`, `icm`, `icm_lite` | Unpriced |
 | `gemini-4-neon-devin` | 190 | 128/190 | `baseline`, `icm`, `icm_lite`, `icm_v2` | Unpriced |
 | `claude-fable-5-2-devin` | 60 | 42/60 | `baseline`, `icm`, `icm_v2` | Unpriced |
+| **Total** | **998** | **738/998** | | **397 priced live attempts** |
+
+Pass counts are raw evaluator outcomes, not comparison-eligible counts; the denominator includes failed and timed-out live attempts.
 
 ---
 
