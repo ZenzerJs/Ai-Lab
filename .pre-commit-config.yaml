@@ -20,3 +20,15 @@ repos:
         language: system
         files: ^dashboard/(src/.*\.tsx?|tsconfig[^/]*\.json|package(-lock)?\.json|vite\.config\.ts)$
         pass_filenames: false
+      - id: dashboard-lint
+        name: dashboard ESLint
+        entry: npm --prefix dashboard run lint
+        language: system
+        files: ^dashboard/
+        pass_filenames: false
+      - id: dashboard-format
+        name: dashboard Prettier (changed files)
+        entry: npm --prefix dashboard run format:check
+        language: system
+        files: ^dashboard/
+        pass_filenames: false
