@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { getPublicUrl } from "../../lib/utils";
+import { SegmentedToggleGroup } from "./SegmentedToggleGroup";
 
 const sandboxes = [
   {
@@ -109,20 +110,15 @@ export default function Workbench({ active = true }: { active?: boolean }) {
           </div>
           <div className="sandbox-preview-actions">
             {current.baseline && (
-              <div className="segmented-control">
-                <button
-                  aria-pressed={activeArm === "governed"}
-                  onClick={() => setArm("governed")}
-                >
-                  Governed
-                </button>
-                <button
-                  aria-pressed={activeArm === "baseline"}
-                  onClick={() => setArm("baseline")}
-                >
-                  Baseline
-                </button>
-              </div>
+              <SegmentedToggleGroup
+                ariaLabel="Sandbox comparison arm"
+                value={activeArm}
+                onChange={setArm}
+                options={[
+                  { value: "governed", label: "Governed" },
+                  { value: "baseline", label: "Baseline" },
+                ]}
+              />
             )}
             <button
               className="icon-button"

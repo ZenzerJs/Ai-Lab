@@ -23,6 +23,7 @@ import {
   suitePairsDetailed,
 } from "../../lib/analytics";
 import { formatArm, formatCurrency, formatSignedPercent, formatTokens } from "../../lib/formatters";
+import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 const totalTokensMetric = (r: RunRecord) => (finite(r.total_tokens) ? r.total_tokens : null);
 const costMetric = (r: RunRecord) => (isPricedRun(r) ? (r.cost_usd as number) : null);
@@ -421,7 +422,11 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
                 : ""}
             </span>
           </div>
-          <div className="ledger-summary" aria-label="Matched ICM-Lite summary">
+          <LabeledSummaryRegion
+            className="ledger-summary"
+            role="group"
+            ariaLabel="Matched ICM-Lite summary"
+          >
             <div>
               <span>Matched token delta</span>
               <strong>
@@ -452,7 +457,7 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
                   : "—"}
               </strong>
             </div>
-          </div>
+          </LabeledSummaryRegion>
         </section>
       )}
       <section
