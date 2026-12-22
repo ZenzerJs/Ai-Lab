@@ -42,7 +42,9 @@ class SlidingWindowRateLimiter:
         if window_seconds <= 0:
             raise ValueError(f"window_seconds must be positive, got {window_seconds}")
         if burst_allowance < 0:
-            raise ValueError(f"burst_allowance must be non-negative, got {burst_allowance}")
+            raise ValueError(
+                f"burst_allowance must be non-negative, got {burst_allowance}"
+            )
 
         self.limit: int = limit
         self.window_seconds: float = float(window_seconds)

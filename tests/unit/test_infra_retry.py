@@ -91,14 +91,20 @@ def test_infra_error_retries_once_and_preserves_attempt_metadata(tmp_path, monke
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
         if len(calls) == 1:
-            return subprocess.CompletedProcess(cmd, 1, stdout=_infra_fail_ndjson(), stderr=b"")
-        return subprocess.CompletedProcess(cmd, 0, stdout=_ok_result_ndjson(), stderr=b"")
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout=_infra_fail_ndjson(), stderr=b""
+            )
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=_ok_result_ndjson(), stderr=b""
+        )
 
     with (
         mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
         mock.patch.object(runner.ProtectedEvaluator, "evaluate_workspace") as mock_eval,
     ):
-        ev_inst = runner.ProtectedEvaluator(WORKSPACE_ROOT / "benchmarks" / "BENCH-005" / "evaluator")
+        ev_inst = runner.ProtectedEvaluator(
+            WORKSPACE_ROOT / "benchmarks" / "BENCH-005" / "evaluator"
+        )
         _, ev_hash = ev_inst.verify_hash()
         mock_eval.return_value = runner.VerificationResult(
             verification_status="passed",
@@ -126,7 +132,9 @@ def test_infra_error_retries_once_and_preserves_attempt_metadata(tmp_path, monke
     assert "infra_error" in res["infra_retry_attempts"][0]["exclusion_reasons"]
 
     check_conn = ledger.get_connection(db_path)
-    row = check_conn.execute("SELECT notes FROM runs WHERE id = ?", (res["run_id"],)).fetchone()
+    row = check_conn.execute(
+        "SELECT notes FROM runs WHERE id = ?", (res["run_id"],)
+    ).fetchone()
     check_conn.close()
     parsed_notes = json.loads(row["notes"])
     assert len(parsed_notes["infra_retry_attempts"]) == 1
@@ -146,13 +154,17 @@ def test_verification_failure_never_retries(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout=_ok_result_ndjson(), stderr=b"")
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=_ok_result_ndjson(), stderr=b""
+        )
 
     with (
         mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
         mock.patch.object(runner.ProtectedEvaluator, "evaluate_workspace") as mock_eval,
     ):
-        ev_inst = runner.ProtectedEvaluator(WORKSPACE_ROOT / "benchmarks" / "BENCH-005" / "evaluator")
+        ev_inst = runner.ProtectedEvaluator(
+            WORKSPACE_ROOT / "benchmarks" / "BENCH-005" / "evaluator"
+        )
         _, ev_hash = ev_inst.verify_hash()
         mock_eval.return_value = runner.VerificationResult(
             verification_status="failed",
@@ -192,7 +204,9 @@ def test_double_infra_failure_records_infra_error(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 1, stdout=_infra_fail_ndjson(), stderr=b"")
+        return subprocess.CompletedProcess(
+            cmd, 1, stdout=_infra_fail_ndjson(), stderr=b""
+        )
 
     with mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
         res = runner.run_benchmark_live(

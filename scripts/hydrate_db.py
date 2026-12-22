@@ -53,8 +53,16 @@ def hydrate_db_from_snapshot(
 
     target_db.parent.mkdir(parents=True, exist_ok=True)
     ws_root = Path(workspace_root) if workspace_root is not None else WORKSPACE_ROOT
-    ev_dir = Path(evidence_dir) if evidence_dir is not None else (ws_root / "experiments" / "evidence")
-    price_file = Path(pricing_path) if pricing_path is not None else (ws_root / "config" / "PRICING.json")
+    ev_dir = (
+        Path(evidence_dir)
+        if evidence_dir is not None
+        else (ws_root / "experiments" / "evidence")
+    )
+    price_file = (
+        Path(pricing_path)
+        if pricing_path is not None
+        else (ws_root / "config" / "PRICING.json")
+    )
 
     snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
     runs = snapshot.get("runs") or []
@@ -76,10 +84,14 @@ def hydrate_db_from_snapshot(
                 ev_file = ev_dir / Path(str(ref)).name
                 if ev_file.is_file():
                     try:
-                        rec["evidence_ref"] = ev_file.resolve().relative_to(ws_root.resolve()).as_posix()
+                        rec["evidence_ref"] = (
+                            ev_file.resolve().relative_to(ws_root.resolve()).as_posix()
+                        )
                     except ValueError:
                         rec["evidence_ref"] = f"experiments/evidence/{ev_file.name}"
-                    rec["evidence_hash"] = hashlib.sha256(ev_file.read_bytes()).hexdigest()
+                    rec["evidence_hash"] = hashlib.sha256(
+                        ev_file.read_bytes()
+                    ).hexdigest()
                     hashed_evidence += 1
 
             for json_field in ("exclusion_reasons", "notes"):
@@ -103,7 +115,11 @@ def hydrate_db_from_snapshot(
             workspace_root=ws_root,
         )
         total = int(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
-        priced = int(conn.execute("SELECT COUNT(*) FROM runs WHERE cost_usd IS NOT NULL").fetchone()[0])
+        priced = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE cost_usd IS NOT NULL"
+            ).fetchone()[0]
+        )
         return {
             "inserted": inserted,
             "total": total,

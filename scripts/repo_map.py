@@ -122,7 +122,12 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
             if node.type in DEF_NODE_TYPES:
                 block_start = None
                 for child in node.children:
-                    if child.type in ("block", "statement_block", "body", "declaration_list"):
+                    if child.type in (
+                        "block",
+                        "statement_block",
+                        "body",
+                        "declaration_list",
+                    ):
                         block_start = child.start_point[0]
                         # Capture docstrings
                         for sub in child.children:
@@ -130,7 +135,9 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
                                 sub.type == "expression_statement"
                                 and any(e.type == "string" for e in sub.children)
                             ):
-                                for doc_l in range(sub.start_point[0], sub.end_point[0] + 1):
+                                for doc_l in range(
+                                    sub.start_point[0], sub.end_point[0] + 1
+                                ):
                                     lois.add(doc_l)
                             # Only check the first statement in the block for docstring
                             break
@@ -147,7 +154,7 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
             continue
         if s.startswith(('"""', "'''", 'r"""', "r'''", 'u"""', "u'''")):
             delimiter = s[:3] if s.startswith(('"""', "'''")) else s[1:4]
-            rest = s[len(delimiter):]
+            rest = s[len(delimiter) :]
             lois.add(i)
             if delimiter in rest:
                 break
@@ -161,10 +168,13 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
     # Fallback to regex if AST didn't capture symbols
     if not lois:
         import re
+
         patterns = [
             re.compile(r"^\s*(?:async\s+)?def\s+[a-zA-Z_]"),
             re.compile(r"^\s*class\s+[a-zA-Z_]"),
-            re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type|function)\s+[a-zA-Z_]"),
+            re.compile(
+                r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type|function)\s+[a-zA-Z_]"
+            ),
         ]
         for idx, line in enumerate(tc.lines):
             if any(p.search(line) for p in patterns):
@@ -257,7 +267,9 @@ def format_map_candidate(
     return full_output, exact_tokens
 
 
-def binary_search_prune(file_blocks: List[Tuple[str, str]], max_tokens: int, enc) -> str:
+def binary_search_prune(
+    file_blocks: List[Tuple[str, str]], max_tokens: int, enc
+) -> str:
     """
     Binary search over file blocks and lines to maximize symbol payload
     while strictly guaranteeing the total emitted output remains <= max_tokens.
@@ -267,7 +279,9 @@ def binary_search_prune(file_blocks: List[Tuple[str, str]], max_tokens: int, enc
         return "# Repository Map: No AST symbols detected."
 
     # 1. Check if complete repo map fits
-    full_text, tokens = format_map_candidate(file_blocks, total_files, None, max_tokens, enc)
+    full_text, tokens = format_map_candidate(
+        file_blocks, total_files, None, max_tokens, enc
+    )
     if tokens <= max_tokens:
         return full_text
 
@@ -279,7 +293,9 @@ def binary_search_prune(file_blocks: List[Tuple[str, str]], max_tokens: int, enc
 
     while low <= high:
         mid = (low + high) // 2
-        cand_text, cand_tokens = format_map_candidate(file_blocks, mid, None, max_tokens, enc)
+        cand_text, cand_tokens = format_map_candidate(
+            file_blocks, mid, None, max_tokens, enc
+        )
         if cand_tokens <= max_tokens:
             best_full_files = mid
             best_text = cand_text

@@ -6,17 +6,20 @@ from scripts.run_experiment import execute_verification, get_next_run_index
 import scripts.ledger as ledger
 import runner
 
+
 def test_execute_verification_success():
     """Verify that a passing command returns 'passed'."""
-    cmd = "python -c \"import sys; sys.exit(0)\""
+    cmd = 'python -c "import sys; sys.exit(0)"'
     res = execute_verification(cmd, Path("."))
     assert res == "passed"
 
+
 def test_execute_verification_failure():
     """Verify that a failing command returns 'failed'."""
-    cmd = "python -c \"import sys; sys.exit(1)\""
+    cmd = 'python -c "import sys; sys.exit(1)"'
     res = execute_verification(cmd, Path("."))
     assert res == "failed"
+
 
 def test_execute_verification_not_run():
     """Verify that an empty command returns 'not_run'."""
@@ -24,6 +27,7 @@ def test_execute_verification_not_run():
     assert res == "not_run"
     res2 = execute_verification("", Path("."))
     assert res2 == "not_run"
+
 
 def test_get_next_run_index():
     """Verify get_next_run_index increments sequentially without overwriting."""
@@ -40,6 +44,7 @@ def test_get_next_run_index():
 
         # Record a run
         from datetime import datetime, timezone
+
         ledger.record_run(
             task_id="TEST-001",
             arm="baseline",
@@ -63,10 +68,13 @@ def test_get_next_run_index():
 # PR 1.1: Isolated git containment hardening
 # ---------------------------------------------------------------------------
 
+
 def _make_snapshot(tmp_path: Path) -> Path:
     snapshot_dir = tmp_path / "task_snapshot"
     snapshot_dir.mkdir()
-    (snapshot_dir / "solution.py").write_text("def solve(): return 1\n", encoding="utf-8")
+    (snapshot_dir / "solution.py").write_text(
+        "def solve(): return 1\n", encoding="utf-8"
+    )
     return snapshot_dir
 
 
@@ -101,18 +109,25 @@ def test_init_git_snapshot_commit_is_deterministic(tmp_path: Path):
 
     snapshot_dir = _make_snapshot(tmp_path)
     ws_a = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline",
-        workspace_root=tmp_path / "ws_a", run_id="det_a",
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=tmp_path / "ws_a",
+        run_id="det_a",
     )
     ws_b = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="icm",
-        workspace_root=tmp_path / "ws_b", run_id="det_b",
+        snapshot_dir=snapshot_dir,
+        arm="icm",
+        workspace_root=tmp_path / "ws_b",
+        run_id="det_b",
     )
     try:
         fmt = "%an|%ae|%cn|%ce|%aI|%cI|%s"
         log_a = subprocess.run(
             ["git", "log", "-1", f"--format={fmt}"],
-            cwd=str(ws_a.path), capture_output=True, text=True, check=True,
+            cwd=str(ws_a.path),
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
         assert log_a == (
             "Ai-Lab|ailab@local|Ai-Lab|ailab@local|"
@@ -121,17 +136,26 @@ def test_init_git_snapshot_commit_is_deterministic(tmp_path: Path):
         # Identical trees + fixed identity/dates -> identical commit hash
         rev_a = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=str(ws_a.path), capture_output=True, text=True, check=True,
+            cwd=str(ws_a.path),
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
         rev_b = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=str(ws_b.path), capture_output=True, text=True, check=True,
+            cwd=str(ws_b.path),
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
         assert rev_a == rev_b
         # Clean index after snapshot commit
         status = subprocess.run(
             ["git", "status", "--porcelain"],
-            cwd=str(ws_a.path), capture_output=True, text=True, check=True,
+            cwd=str(ws_a.path),
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
         assert status == ""
     finally:
@@ -145,8 +169,10 @@ def test_git_dir_ignored_by_hash_tree_and_scope_telemetry(tmp_path: Path):
 
     snapshot_dir = _make_snapshot(tmp_path)
     ws = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline",
-        workspace_root=tmp_path / "workspaces", run_id="git_ignore_test",
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=tmp_path / "workspaces",
+        run_id="git_ignore_test",
     )
     try:
         assert (ws.path / ".git").is_dir()
@@ -159,10 +185,13 @@ def test_git_dir_ignored_by_hash_tree_and_scope_telemetry(tmp_path: Path):
         # _hash_directory_tree output equals the hash of the same tree sans .git
         plain = tmp_path / "plain_tree"
         _shutil.copytree(
-            ws.path, plain,
+            ws.path,
+            plain,
             ignore=_shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"),
         )
-        assert runner._hash_directory_tree(ws.path) == runner._hash_directory_tree(plain)
+        assert runner._hash_directory_tree(ws.path) == runner._hash_directory_tree(
+            plain
+        )
 
         # scope_telemetry sees zero drift (snapshot copied verbatim, .git excluded)
         scope = runner.scope_telemetry(ws.path, snapshot_dir, {})
@@ -176,20 +205,26 @@ def test_git_dir_ignored_by_hash_tree_and_scope_telemetry(tmp_path: Path):
 def test_rollback_preserves_isolated_git_repo(tmp_path: Path):
     """rollback_to_backup restores files but keeps the workspace .git intact and hash-clean."""
     ws = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-        workspace_root=tmp_path / "workspaces", run_id="rb_git_test",
+        snapshot_dir=_make_snapshot(tmp_path),
+        arm="baseline",
+        workspace_root=tmp_path / "workspaces",
+        run_id="rb_git_test",
     )
     try:
         pre_hash = ws.snapshot_tree_hash()
         ws.capture_backup()
 
-        (ws.path / "solution.py").write_text("def solve(): return 999\n", encoding="utf-8")
+        (ws.path / "solution.py").write_text(
+            "def solve(): return 999\n", encoding="utf-8"
+        )
         (ws.path / "rogue.py").write_text("x = 1\n", encoding="utf-8")
 
         restored = ws.rollback_to_backup()
         assert restored == pre_hash
         assert not (ws.path / "rogue.py").exists()
-        assert (ws.path / "solution.py").read_text(encoding="utf-8") == "def solve(): return 1\n"
+        assert (ws.path / "solution.py").read_text(
+            encoding="utf-8"
+        ) == "def solve(): return 1\n"
         assert (ws.path / ".git").is_dir()
         # Backup itself must not contain .git either
         assert not (ws.backup_dir / ".git").exists()
@@ -202,23 +237,38 @@ def test_is_safe_host_target_allows_os_temp_and_refuses_host_paths(tmp_path: Pat
     snap = _make_snapshot(tmp_path)
 
     # OS temp outside WORKSPACE_ROOT -> safe
-    os_temp = Path(tempfile.gettempdir()) / "ai_lab_disposable_workspaces" / "x_baseline"
-    ws_temp = runner.DisposableWorkspace(path=os_temp, arm="baseline", snapshot_dir=snap, run_id="t")
+    os_temp = (
+        Path(tempfile.gettempdir()) / "ai_lab_disposable_workspaces" / "x_baseline"
+    )
+    ws_temp = runner.DisposableWorkspace(
+        path=os_temp, arm="baseline", snapshot_dir=snap, run_id="t"
+    )
     assert ws_temp._is_safe_host_target() is True
 
     # tmp_path (outside the repo checkout) -> safe
-    ws_out = runner.DisposableWorkspace(path=tmp_path / "ws", arm="baseline", snapshot_dir=snap, run_id="t")
+    ws_out = runner.DisposableWorkspace(
+        path=tmp_path / "ws", arm="baseline", snapshot_dir=snap, run_id="t"
+    )
     assert ws_out._is_safe_host_target() is True
 
     # Inside WORKSPACE_ROOT under tmp/ -> allowed
     ws_tmp = runner.DisposableWorkspace(
-        path=runner.WORKSPACE_ROOT / "tmp" / "d", arm="baseline", snapshot_dir=snap, run_id="t"
+        path=runner.WORKSPACE_ROOT / "tmp" / "d",
+        arm="baseline",
+        snapshot_dir=snap,
+        run_id="t",
     )
     assert ws_tmp._is_safe_host_target() is True
 
     # Host root and host subdirectories outside tmp/ -> refused
-    for bad in (runner.WORKSPACE_ROOT, runner.WORKSPACE_ROOT / "scripts", runner.WORKSPACE_ROOT.parent):
-        ws_bad = runner.DisposableWorkspace(path=bad, arm="baseline", snapshot_dir=snap, run_id="t")
+    for bad in (
+        runner.WORKSPACE_ROOT,
+        runner.WORKSPACE_ROOT / "scripts",
+        runner.WORKSPACE_ROOT.parent,
+    ):
+        ws_bad = runner.DisposableWorkspace(
+            path=bad, arm="baseline", snapshot_dir=snap, run_id="t"
+        )
         assert ws_bad._is_safe_host_target() is False, bad
 
 
@@ -228,8 +278,13 @@ def test_canonical_workspace_deterministic_name_per_task_and_arm(tmp_path: Path)
     ws_root = tmp_path / "workspaces"
 
     ws1 = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline", workspace_root=ws_root,
-        run_id="run_1", canonical_workspace=True, task_id="BENCH-042", init_git=False,
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=ws_root,
+        run_id="run_1",
+        canonical_workspace=True,
+        task_id="BENCH-042",
+        init_git=False,
     )
     try:
         assert ws1.path.name == "BENCH-042_baseline"
@@ -238,16 +293,26 @@ def test_canonical_workspace_deterministic_name_per_task_and_arm(tmp_path: Path)
 
     # A later run with a different run_id resolves to the same directory
     ws2 = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline", workspace_root=ws_root,
-        run_id="run_999", canonical_workspace=True, task_id="BENCH-042", init_git=False,
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=ws_root,
+        run_id="run_999",
+        canonical_workspace=True,
+        task_id="BENCH-042",
+        init_git=False,
     )
     assert ws2.path == ws1.path
     ws2.cleanup()
 
     # Different arm -> different canonical dir
     ws3 = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="icm", workspace_root=ws_root,
-        run_id="run_1", canonical_workspace=True, task_id="BENCH-042", init_git=False,
+        snapshot_dir=snapshot_dir,
+        arm="icm",
+        workspace_root=ws_root,
+        run_id="run_1",
+        canonical_workspace=True,
+        task_id="BENCH-042",
+        init_git=False,
     )
     assert ws3.path.name == "BENCH-042_icm"
     ws3.cleanup()
@@ -262,9 +327,12 @@ def test_canonical_workspace_marker_blocks_foreign_dir(tmp_path: Path):
 
     with pytest.raises(RuntimeError, match="missing ownership marker"):
         runner.WorkspaceManager.prepare_arm_workspace(
-            snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-            workspace_root=ws_root, run_id="r1",
-            canonical_workspace=True, task_id="BENCH-042",
+            snapshot_dir=_make_snapshot(tmp_path),
+            arm="baseline",
+            workspace_root=ws_root,
+            run_id="r1",
+            canonical_workspace=True,
+            task_id="BENCH-042",
         )
     assert squatter.exists()
 
@@ -272,8 +340,11 @@ def test_canonical_workspace_marker_blocks_foreign_dir(tmp_path: Path):
 def test_init_git_false_leaves_workspace_without_git_dir(tmp_path: Path):
     """init_git=False preserves the old no-.git behavior."""
     ws = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-        workspace_root=tmp_path / "workspaces", run_id="no_git_test", init_git=False,
+        snapshot_dir=_make_snapshot(tmp_path),
+        arm="baseline",
+        workspace_root=tmp_path / "workspaces",
+        run_id="no_git_test",
+        init_git=False,
     )
     try:
         assert not (ws.path / ".git").exists()
@@ -291,18 +362,25 @@ def test_git_env_leak_cannot_redirect_snapshot_commit(tmp_path: Path, monkeypatc
     monkeypatch.setenv("GIT_WORK_TREE", str(host_dir))
 
     ws = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-        workspace_root=tmp_path / "workspaces", run_id="git_leak_test",
+        snapshot_dir=_make_snapshot(tmp_path),
+        arm="baseline",
+        workspace_root=tmp_path / "workspaces",
+        run_id="git_leak_test",
     )
     try:
         # Workspace got its own repo; host dir was not committed into
         assert (ws.path / ".git").is_dir()
         assert not host_git.exists()
         import subprocess
+
         clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         top = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
-            cwd=str(ws.path), capture_output=True, text=True, check=True, env=clean_env,
+            cwd=str(ws.path),
+            capture_output=True,
+            text=True,
+            check=True,
+            env=clean_env,
         ).stdout.strip()
         assert Path(top).resolve() == ws.path.resolve()
     finally:
@@ -318,7 +396,9 @@ def test_workspace_root_owned_by_other_account_refused(tmp_path: Path, monkeypat
 
     with pytest.raises(RuntimeError, match="owned by another local account"):
         runner.WorkspaceManager.prepare_arm_workspace(
-            snapshot_dir=_make_snapshot(tmp_path), arm="baseline", run_id="r",
+            snapshot_dir=_make_snapshot(tmp_path),
+            arm="baseline",
+            run_id="r",
         )
 
 
@@ -326,17 +406,23 @@ def test_canonical_workspace_refuses_overwrite_while_owner_alive(tmp_path: Path)
     """A canonical dir owned by a live run on this host cannot be reclaimed."""
     snapshot_dir = _make_snapshot(tmp_path)
     ws1 = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline",
-        workspace_root=tmp_path / "workspaces", run_id="run_live",
-        canonical_workspace=True, task_id="BENCH-042",
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=tmp_path / "workspaces",
+        run_id="run_live",
+        canonical_workspace=True,
+        task_id="BENCH-042",
     )
     try:
         # Marker records our own live pid -> second canonical prepare must refuse
         with pytest.raises(RuntimeError, match="still in use by live run"):
             runner.WorkspaceManager.prepare_arm_workspace(
-                snapshot_dir=snapshot_dir, arm="baseline",
-                workspace_root=tmp_path / "workspaces", run_id="run_other",
-                canonical_workspace=True, task_id="BENCH-042",
+                snapshot_dir=snapshot_dir,
+                arm="baseline",
+                workspace_root=tmp_path / "workspaces",
+                run_id="run_other",
+                canonical_workspace=True,
+                task_id="BENCH-042",
             )
         assert ws1.path.exists()
     finally:
@@ -349,7 +435,9 @@ def test_workspace_inside_checkout_outside_tmp_refused(tmp_path: Path, monkeypat
     monkeypatch.setenv("AI_LAB_WORKSPACE_ROOT", str(rejected_root))
     with pytest.raises(ValueError, match="inside the host checkout"):
         runner.WorkspaceManager.prepare_arm_workspace(
-            snapshot_dir=_make_snapshot(tmp_path), arm="baseline", run_id="r",
+            snapshot_dir=_make_snapshot(tmp_path),
+            arm="baseline",
+            run_id="r",
         )
     # Rejection happens before mkdir: the refused root is never created on disk
     assert not rejected_root.exists()
@@ -362,8 +450,10 @@ def test_workspace_inside_checkout_tmp_warns(tmp_path: Path, monkeypatch):
     )
     with pytest.warns(UserWarning, match="host AGENTS.md"):
         ws = runner.WorkspaceManager.prepare_arm_workspace(
-            snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-            run_id="tmp_ws_test", init_git=False,
+            snapshot_dir=_make_snapshot(tmp_path),
+            arm="baseline",
+            run_id="tmp_ws_test",
+            init_git=False,
         )
     try:
         assert runner.WORKSPACE_ROOT.resolve() in ws.path.resolve().parents
@@ -381,8 +471,11 @@ def test_prepare_does_not_chmod_existing_workspace_root(tmp_path: Path):
     os.chmod(ws_root, 0o755)
 
     ws = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-        workspace_root=ws_root, run_id="perm_test", init_git=False,
+        snapshot_dir=_make_snapshot(tmp_path),
+        arm="baseline",
+        workspace_root=ws_root,
+        run_id="perm_test",
+        init_git=False,
     )
     try:
         assert _stat.S_IMODE(ws_root.stat().st_mode) == 0o755
@@ -399,8 +492,10 @@ def test_group_writable_workspace_root_refused(tmp_path: Path):
 
     with pytest.raises(RuntimeError, match="writable by group/other"):
         runner.WorkspaceManager.prepare_arm_workspace(
-            snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-            workspace_root=writable_root, run_id="r",
+            snapshot_dir=_make_snapshot(tmp_path),
+            arm="baseline",
+            workspace_root=writable_root,
+            run_id="r",
         )
 
 
@@ -421,9 +516,12 @@ def test_explicit_invalid_task_id_rejected(tmp_path: Path):
     """canonical_workspace validates an explicit task_id before deriving the dir name."""
     with pytest.raises(ValueError, match="Invalid task_id"):
         runner.WorkspaceManager.prepare_arm_workspace(
-            snapshot_dir=_make_snapshot(tmp_path), arm="baseline",
-            workspace_root=tmp_path / "workspaces", run_id="r",
-            canonical_workspace=True, task_id="BAD TASK!!",
+            snapshot_dir=_make_snapshot(tmp_path),
+            arm="baseline",
+            workspace_root=tmp_path / "workspaces",
+            run_id="r",
+            canonical_workspace=True,
+            task_id="BAD TASK!!",
         )
 
 
@@ -434,20 +532,28 @@ def test_canonical_workspace_reclaimed_after_owner_dies(tmp_path: Path):
     ws_root = tmp_path / "workspaces"
     snapshot_dir = _make_snapshot(tmp_path)
     ws1 = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline",
-        workspace_root=ws_root, run_id="run_dead",
-        canonical_workspace=True, task_id="BENCH-042", init_git=False,
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=ws_root,
+        run_id="run_dead",
+        canonical_workspace=True,
+        task_id="BENCH-042",
+        init_git=False,
     )
     marker = ws_root / f".ai_lab_marker_{ws1.path.name}.json"
     # Simulate a crashed run: rewrite the marker pid to a definitely-dead pid
     payload = _json.loads(marker.read_text(encoding="utf-8"))
-    payload["pid"] = 2 ** 30
+    payload["pid"] = 2**30
     marker.write_text(_json.dumps(payload), encoding="utf-8")
 
     ws2 = runner.WorkspaceManager.prepare_arm_workspace(
-        snapshot_dir=snapshot_dir, arm="baseline",
-        workspace_root=ws_root, run_id="run_new",
-        canonical_workspace=True, task_id="BENCH-042", init_git=False,
+        snapshot_dir=snapshot_dir,
+        arm="baseline",
+        workspace_root=ws_root,
+        run_id="run_new",
+        canonical_workspace=True,
+        task_id="BENCH-042",
+        init_git=False,
     )
     try:
         assert ws2.path == ws1.path

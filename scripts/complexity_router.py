@@ -14,7 +14,16 @@ import tiktoken
 
 import repo_map
 
-MODES = ("auto", "auto-v3", "icm", "icm-lite", "icm-v2", "icm-v3", "icm-staged", "baseline")
+MODES = (
+    "auto",
+    "auto-v3",
+    "icm",
+    "icm-lite",
+    "icm-v2",
+    "icm-v3",
+    "icm-staged",
+    "baseline",
+)
 ICM_LITE = "icm_lite"
 ICM_V1 = "icm_v1"
 ICM_V2 = "icm_v2"
@@ -25,7 +34,13 @@ SYMBOL_THRESHOLD = 10
 ICM_V2_REPO_MAP_MAX_TOKENS = 600
 ICM_V3_REPO_MAP_MAX_TOKENS = 1200
 ICM_STAGED_REPO_MAP_MAX_TOKENS = ICM_V3_REPO_MAP_MAX_TOKENS
-LOC_SOURCES = ("estimated_loc", "target_loc_range", "file_loc", "workspace_footprint", "unknown")
+LOC_SOURCES = (
+    "estimated_loc",
+    "target_loc_range",
+    "file_loc",
+    "workspace_footprint",
+    "unknown",
+)
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS_DIR = _REPO_ROOT / "contracts"
 DEFAULT_CONTRACT_REGISTRY = CONTRACTS_DIR / "registry.json"
@@ -44,14 +59,16 @@ ARM_TO_CONTRACT_ID: Dict[str, str] = {
     ICM_STAGED: ICM_STAGED,
 }
 
-_WORKSPACE_IGNORE_DIRS = frozenset({
-    ".git",
-    "__pycache__",
-    ".pytest_cache",
-    "node_modules",
-    ".venv",
-    "venv",
-})
+_WORKSPACE_IGNORE_DIRS = frozenset(
+    {
+        ".git",
+        "__pycache__",
+        ".pytest_cache",
+        "node_modules",
+        ".venv",
+        "venv",
+    }
+)
 _WORKSPACE_IGNORE_SUFFIXES = frozenset({".pyc", ".pyo"})
 _WORKSPACE_IGNORE_NAMES = frozenset({"INSTRUCTIONS.md"})
 _PYTEST_IMPORT_RE = re.compile(r"(?m)^\s*(?:import\s+pytest|from\s+pytest\b)")
@@ -60,8 +77,12 @@ _UNITTEST_IMPORT_RE = re.compile(r"(?m)^\s*(?:import\s+unittest|from\s+unittest\
 _REGEX_SYMBOL_PATTERNS = (
     re.compile(r"^\s*(?:async\s+)?def\s+[a-zA-Z_]"),
     re.compile(r"^\s*class\s+[a-zA-Z_]"),
-    re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type|function)\s+[a-zA-Z_]"),
-    re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z_$][\w$]*)\s*=>"),
+    re.compile(
+        r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type|function)\s+[a-zA-Z_]"
+    ),
+    re.compile(
+        r"^\s*(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z_$][\w$]*)\s*=>"
+    ),
     re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+[a-zA-Z_]"),
     re.compile(r"^\s*func\s+(?:\([^)]+\)\s+)?[a-zA-Z_]"),
 )
@@ -90,7 +111,12 @@ class RoutingDecision:
 
 def _compute_contract_sha256(contract_path: Path) -> str:
     """Compute SHA-256 over LF-normalized UTF-8 bytes for cross-platform parity."""
-    normalized = contract_path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    normalized = (
+        contract_path.read_text(encoding="utf-8")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .encode("utf-8")
+    )
     return hashlib.sha256(normalized).hexdigest()
 
 
@@ -106,21 +132,35 @@ def _resolve_contract_path(entry_file: str, registry_path: Path) -> Path:
     root_dir = reg_dir.parent if reg_dir.name == "contracts" else reg_dir
 
     if reg_dir.name == "contracts":
-        base = root_dir if (entry_file.startswith("contracts/") or (root_dir / rel).exists()) else reg_dir
+        base = (
+            root_dir
+            if (entry_file.startswith("contracts/") or (root_dir / rel).exists())
+            else reg_dir
+        )
     else:
-        base = reg_dir if (reg_dir / rel).exists() or not (root_dir / rel).exists() else root_dir
+        base = (
+            reg_dir
+            if (reg_dir / rel).exists() or not (root_dir / rel).exists()
+            else root_dir
+        )
 
     candidate = (base / rel).resolve()
     try:
         candidate.relative_to(base.resolve())
     except ValueError as exc:
-        raise ValueError(f"Contract file escapes registry root: {entry_file!r}") from exc
+        raise ValueError(
+            f"Contract file escapes registry root: {entry_file!r}"
+        ) from exc
     return candidate
 
 
-def load_contract_registry(registry_path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+def load_contract_registry(
+    registry_path: Optional[Path] = None,
+) -> Dict[str, Dict[str, Any]]:
     """Load the versioned contract registry mapping contract IDs to metadata dicts."""
-    path = Path(registry_path) if registry_path is not None else DEFAULT_CONTRACT_REGISTRY
+    path = (
+        Path(registry_path) if registry_path is not None else DEFAULT_CONTRACT_REGISTRY
+    )
     if not path.is_file():
         raise ValueError(f"Contract registry not found: {path}")
     try:
@@ -132,7 +172,9 @@ def load_contract_registry(registry_path: Optional[Path] = None) -> Dict[str, Di
         raise ValueError(f"Contract registry must be a JSON object: {path}")
     contracts = raw.get("contracts") if "contracts" in raw else raw
     if not isinstance(contracts, dict) or not contracts:
-        raise ValueError(f"Contract registry must define a non-empty 'contracts' mapping: {path}")
+        raise ValueError(
+            f"Contract registry must define a non-empty 'contracts' mapping: {path}"
+        )
 
     normalized: Dict[str, Dict[str, Any]] = {}
     for cid, entry in contracts.items():
@@ -144,13 +186,17 @@ def load_contract_registry(registry_path: Optional[Path] = None) -> Dict[str, Di
 
 def verify_contract_registry(registry_path: Optional[Path] = None) -> Dict[str, str]:
     """Verify every declared contract file exists and matches its declared SHA-256."""
-    path = Path(registry_path) if registry_path is not None else DEFAULT_CONTRACT_REGISTRY
+    path = (
+        Path(registry_path) if registry_path is not None else DEFAULT_CONTRACT_REGISTRY
+    )
     registry = load_contract_registry(path)
     verified: Dict[str, str] = {}
     for cid, entry in registry.items():
         declared_id = entry.get("id")
         if declared_id is not None and declared_id != cid:
-            raise ValueError(f"Contract entry ID mismatch: key {cid!r} != id {declared_id!r}")
+            raise ValueError(
+                f"Contract entry ID mismatch: key {cid!r} != id {declared_id!r}"
+            )
         expected_hash = entry.get("sha256")
         if not isinstance(expected_hash, str) or not expected_hash.strip():
             raise ValueError(f"Contract '{cid}' is missing a valid sha256 digest")
@@ -165,15 +211,23 @@ def verify_contract_registry(registry_path: Optional[Path] = None) -> Dict[str, 
             if not exec_path.is_file():
                 raise ValueError(f"Missing contract file for '{cid}': {exec_path}")
             exec_hash = _compute_contract_sha256(exec_path)
-            if entry.get("plan_sha256") is not None and plan_hash != str(entry["plan_sha256"]).lower():
+            if (
+                entry.get("plan_sha256") is not None
+                and plan_hash != str(entry["plan_sha256"]).lower()
+            ):
                 raise ValueError(
                     f"SHA-256 mismatch for contract '{cid}' plan file: expected {str(entry['plan_sha256']).lower()}, got {plan_hash}"
                 )
-            if entry.get("exec_sha256") is not None and exec_hash != str(entry["exec_sha256"]).lower():
+            if (
+                entry.get("exec_sha256") is not None
+                and exec_hash != str(entry["exec_sha256"]).lower()
+            ):
                 raise ValueError(
                     f"SHA-256 mismatch for contract '{cid}' exec file: expected {str(entry['exec_sha256']).lower()}, got {exec_hash}"
                 )
-            actual_hash = hashlib.sha256(f"{plan_hash}:{exec_hash}".encode("utf-8")).hexdigest()
+            actual_hash = hashlib.sha256(
+                f"{plan_hash}:{exec_hash}".encode("utf-8")
+            ).hexdigest()
         else:
             actual_hash = plan_hash
 
@@ -193,7 +247,9 @@ def resolve_contract_metadata(
     contract_id = ARM_TO_CONTRACT_ID.get(arm)
     if contract_id is None:
         return None, None
-    path = Path(registry_path) if registry_path is not None else DEFAULT_CONTRACT_REGISTRY
+    path = (
+        Path(registry_path) if registry_path is not None else DEFAULT_CONTRACT_REGISTRY
+    )
     if not path.is_file():
         return contract_id, None
     registry = load_contract_registry(path)
@@ -205,20 +261,28 @@ def resolve_contract_metadata(
 
 _WRAPPER_NODE_TYPES = frozenset({"export_statement", "decorated_definition"})
 _AST_SYMBOL_NODE_TYPES = frozenset(repo_map.DEF_NODE_TYPES) - _WRAPPER_NODE_TYPES
-_FUNC_VALUE_NODE_TYPES = frozenset({"arrow_function", "function_expression", "function"})
+_FUNC_VALUE_NODE_TYPES = frozenset(
+    {"arrow_function", "function_expression", "function"}
+)
 
 
 def _is_ast_symbol_node(node: Any) -> bool:
     if node.type in _AST_SYMBOL_NODE_TYPES:
         return True
     if node.type == "variable_declarator":
-        val = node.child_by_field_name("value") if hasattr(node, "child_by_field_name") else None
+        val = (
+            node.child_by_field_name("value")
+            if hasattr(node, "child_by_field_name")
+            else None
+        )
         if val is not None and val.type in _FUNC_VALUE_NODE_TYPES:
             return True
     return False
 
 
-def extract_ast_symbol_spans(target: Path, code: str) -> Optional[List[Tuple[str, int, int]]]:
+def extract_ast_symbol_spans(
+    target: Path, code: str
+) -> Optional[List[Tuple[str, int, int]]]:
     """Return ``(symbol_key, start_line, end_line)`` spans (1-based) for definitions in *code*."""
     if target.suffix == ".py":
         try:
@@ -229,9 +293,15 @@ def extract_ast_symbol_spans(target: Path, code: str) -> Optional[List[Tuple[str
 
         def _visit(node: ast.AST, prefix: str) -> None:
             for child in ast.iter_child_nodes(node):
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if isinstance(
+                    child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
                     qname = f"{prefix}.{child.name}" if prefix else child.name
-                    decorator_lines = [d.lineno for d in getattr(child, "decorator_list", ()) if hasattr(d, "lineno")]
+                    decorator_lines = [
+                        d.lineno
+                        for d in getattr(child, "decorator_list", ())
+                        if hasattr(d, "lineno")
+                    ]
                     start = min([child.lineno, *decorator_lines])
                     end = getattr(child, "end_lineno", child.lineno) or child.lineno
                     spans.append((qname, start, end))
@@ -269,13 +339,33 @@ def extract_ast_symbol_spans(target: Path, code: str) -> Optional[List[Tuple[str
                 if pos in seen:
                     continue
                 seen.add(pos)
-                name_node = node.child_by_field_name("name") if hasattr(node, "child_by_field_name") else None
-                if name_node is not None and hasattr(name_node, "text") and name_node.text:
-                    sym_name = name_node.text.decode("utf-8", errors="replace") if isinstance(name_node.text, bytes) else str(name_node.text)
+                name_node = (
+                    node.child_by_field_name("name")
+                    if hasattr(node, "child_by_field_name")
+                    else None
+                )
+                if (
+                    name_node is not None
+                    and hasattr(name_node, "text")
+                    and name_node.text
+                ):
+                    sym_name = (
+                        name_node.text.decode("utf-8", errors="replace")
+                        if isinstance(name_node.text, bytes)
+                        else str(name_node.text)
+                    )
                 else:
                     row = node.start_point[0]
-                    sym_name = lines[row].strip() if 0 <= row < len(lines) else f"L{row + 1}"
-                spans.append((f"{node.type}:{sym_name}", node.start_point[0] + 1, node.end_point[0] + 1))
+                    sym_name = (
+                        lines[row].strip() if 0 <= row < len(lines) else f"L{row + 1}"
+                    )
+                spans.append(
+                    (
+                        f"{node.type}:{sym_name}",
+                        node.start_point[0] + 1,
+                        node.end_point[0] + 1,
+                    )
+                )
         return spans
     except Exception:
         return None
@@ -365,20 +455,27 @@ def _iter_workspace_files(workspace: Optional[Path]) -> List[Tuple[str, Path]]:
     return collected
 
 
-def _detect_test_runner(workspace: Optional[Path], rel_files: List[Tuple[str, Path]]) -> str:
+def _detect_test_runner(
+    workspace: Optional[Path], rel_files: List[Tuple[str, Path]]
+) -> str:
     """Deterministically detect the workspace test runner command."""
     if workspace is None or not workspace.exists():
         return "none detected"
 
     rel_map = {rel: fp for rel, fp in rel_files}
-    if any(rel == "pytest.ini" or rel == "conftest.py" or rel.endswith("/conftest.py") for rel in rel_map):
+    if any(
+        rel == "pytest.ini" or rel == "conftest.py" or rel.endswith("/conftest.py")
+        for rel in rel_map
+    ):
         return "pytest -q --tb=short"
 
     for cfg_name in ("pyproject.toml", "setup.cfg"):
         cfg_path = rel_map.get(cfg_name)
         if cfg_path is not None:
             try:
-                cfg_text = cfg_path.read_text(encoding="utf-8", errors="replace").lower()
+                cfg_text = cfg_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ).lower()
             except OSError:
                 cfg_text = ""
             if "pytest" in cfg_text:
@@ -389,7 +486,10 @@ def _detect_test_runner(workspace: Optional[Path], rel_files: List[Tuple[str, Pa
     has_test_files = False
     for rel, fp in rel_files:
         name = Path(rel).name
-        if not ((name.startswith("test_") or name.endswith("_test.py")) and name.endswith(".py")):
+        if not (
+            (name.startswith("test_") or name.endswith("_test.py"))
+            and name.endswith(".py")
+        ):
             continue
         has_test_files = True
         try:
@@ -404,7 +504,11 @@ def _detect_test_runner(workspace: Optional[Path], rel_files: List[Tuple[str, Pa
     if has_pytest_import:
         return "pytest -q --tb=short"
     if has_unittest_import:
-        return "python -m unittest discover -s tests" if (workspace / "tests").is_dir() else "python -m unittest discover"
+        return (
+            "python -m unittest discover -s tests"
+            if (workspace / "tests").is_dir()
+            else "python -m unittest discover"
+        )
     if has_test_files:
         return "pytest -q --tb=short"
     return "none detected"
@@ -447,7 +551,9 @@ def _workspace_footprint(workspace: Optional[Path]) -> Tuple[int, int]:
     return file_count, total_loc
 
 
-def _single_target(metadata: Mapping[str, Any], workspace: Path) -> tuple[bool, Optional[Path]]:
+def _single_target(
+    metadata: Mapping[str, Any], workspace: Path
+) -> tuple[bool, Optional[Path]]:
     count = metadata.get("target_files_count")
     if count is not None and (type(count) is not int or count != 1):
         return False, None
@@ -477,7 +583,9 @@ def _single_target(metadata: Mapping[str, Any], workspace: Path) -> tuple[bool, 
     return True, paths.pop()
 
 
-def _scoped_loc(metadata: Mapping[str, Any], target: Optional[Path]) -> tuple[Optional[int], str]:
+def _scoped_loc(
+    metadata: Mapping[str, Any], target: Optional[Path]
+) -> tuple[Optional[int], str]:
     """Resolve task LOC from declared metadata, warning on malformed fields.
 
     Malformed fields are ignored so a bad estimate never hides a usable range or file.
@@ -512,7 +620,9 @@ def _scoped_loc(metadata: Mapping[str, Any], target: Optional[Path]) -> tuple[Op
     return None, "unknown"
 
 
-def classify_mode(mode: str, metadata: Mapping[str, Any], workspace: Path) -> RoutingDecision:
+def classify_mode(
+    mode: str, metadata: Mapping[str, Any], workspace: Path
+) -> RoutingDecision:
     """Resolve the arm and report which scope source supplied the LOC & AST evidence."""
     explicit_arms = {
         "icm-lite": ICM_LITE,
@@ -525,7 +635,15 @@ def classify_mode(mode: str, metadata: Mapping[str, Any], workspace: Path) -> Ro
     if mode in explicit_arms:
         arm = explicit_arms[mode]
         c_ver, c_hash = resolve_contract_metadata(arm)
-        return RoutingDecision(arm, "unknown", None, False, None, contract_version=c_ver, contract_hash=c_hash)
+        return RoutingDecision(
+            arm,
+            "unknown",
+            None,
+            False,
+            None,
+            contract_version=c_ver,
+            contract_hash=c_hash,
+        )
     if mode not in ("auto", "auto-v3"):
         raise ValueError(f"Unsupported routing mode: {mode!r}")
 
@@ -546,7 +664,10 @@ def classify_mode(mode: str, metadata: Mapping[str, Any], workspace: Path) -> Ro
             arm = ICM_LITE
         else:
             arm = ICM_V3
-        if metadata.get("target_files") is None and metadata.get("target_files_count") is None:
+        if (
+            metadata.get("target_files") is None
+            and metadata.get("target_files_count") is None
+        ):
             single_file = file_count == 1
         ast_symbol_count = count_ast_symbols(target)
         c_ver, c_hash = resolve_contract_metadata(arm)
@@ -597,8 +718,14 @@ def build_staged_exec_prompt(
     static_prefix: Optional[str] = None,
 ) -> str:
     """Build the Phase 2 fresh-context execution prompt from the compact Phase 1 plan."""
-    max_tokens = ICM_STAGED_REPO_MAP_MAX_TOKENS if repo_map_max_tokens is None else repo_map_max_tokens
-    exec_contract = STAGED_EXEC_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+    max_tokens = (
+        ICM_STAGED_REPO_MAP_MAX_TOKENS
+        if repo_map_max_tokens is None
+        else repo_map_max_tokens
+    )
+    exec_contract = (
+        STAGED_EXEC_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+    )
     if static_prefix is None and workspace is not None and workspace.exists():
         static_prefix = build_static_context_prefix(workspace, max_tokens=max_tokens)
     plan_body = (plan_text or "").strip() or "(no plan produced)"
@@ -614,8 +741,14 @@ def build_staged_prompts(
     repo_map_max_tokens: Optional[int] = None,
 ) -> Tuple[str, str]:
     """Build the ``(phase1_plan_prompt, phase2_exec_prompt)`` pair sharing the static workspace prefix."""
-    max_tokens = ICM_STAGED_REPO_MAP_MAX_TOKENS if repo_map_max_tokens is None else repo_map_max_tokens
-    plan_contract = STAGED_PLAN_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+    max_tokens = (
+        ICM_STAGED_REPO_MAP_MAX_TOKENS
+        if repo_map_max_tokens is None
+        else repo_map_max_tokens
+    )
+    plan_contract = (
+        STAGED_PLAN_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+    )
     static_prefix: Optional[str] = None
     if workspace is not None and workspace.exists():
         static_prefix = build_static_context_prefix(workspace, max_tokens=max_tokens)
@@ -640,20 +773,36 @@ def build_mode_prompt(
     if arm == "baseline":
         return instructions
     if arm == ICM_LITE:
-        contract = LITE_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+        contract = (
+            LITE_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+        )
         return f"{contract}\n\n{instructions}"
     if arm == ICM_V2:
-        max_tokens = ICM_V2_REPO_MAP_MAX_TOKENS if repo_map_max_tokens is None else repo_map_max_tokens
-        contract = V2_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+        max_tokens = (
+            ICM_V2_REPO_MAP_MAX_TOKENS
+            if repo_map_max_tokens is None
+            else repo_map_max_tokens
+        )
+        contract = (
+            V2_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+        )
         if workspace is not None and workspace.exists():
             symbol_map = build_compact_repo_map(workspace, max_tokens=max_tokens)
             return f"{contract}\n\n## Pre-Injected AST Symbol Map\n{symbol_map}\n\n{instructions}"
         return f"{contract}\n\n{instructions}"
     if arm == ICM_V3:
-        max_tokens = ICM_V3_REPO_MAP_MAX_TOKENS if repo_map_max_tokens is None else repo_map_max_tokens
-        contract = V3_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+        max_tokens = (
+            ICM_V3_REPO_MAP_MAX_TOKENS
+            if repo_map_max_tokens is None
+            else repo_map_max_tokens
+        )
+        contract = (
+            V3_CONTRACT.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip()
+        )
         if workspace is not None and workspace.exists():
-            static_prefix = build_static_context_prefix(workspace, max_tokens=max_tokens)
+            static_prefix = build_static_context_prefix(
+                workspace, max_tokens=max_tokens
+            )
             return f"{contract}\n\n{static_prefix}\n\n{instructions}"
         return f"{contract}\n\n{instructions}"
     if arm == ICM_STAGED:

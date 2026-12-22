@@ -1,4 +1,5 @@
 import unittest
+
 try:
     from src.slugify import slugify
 except ImportError:

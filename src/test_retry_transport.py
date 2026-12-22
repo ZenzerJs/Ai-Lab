@@ -95,7 +95,7 @@ class TestBackoffAndJitter(unittest.TestCase):
 
         # Full jitter delay must always be in [0, min(max_delay, base * factor^attempt)]
         for attempt in range(6):
-            cap = min(10.0, 0.5 * (2.0 ** attempt))
+            cap = min(10.0, 0.5 * (2.0**attempt))
             for _ in range(50):
                 delay = transport.calculate_delay(attempt)
                 self.assertGreaterEqual(delay, 0.0)
@@ -112,7 +112,7 @@ class TestBackoffAndJitter(unittest.TestCase):
 
         # Equal jitter: half <= delay <= cap
         for attempt in range(4):
-            cap = 1.0 * (2.0 ** attempt)
+            cap = 1.0 * (2.0**attempt)
             half = cap / 2.0
             for _ in range(25):
                 delay = transport.calculate_delay(attempt)
@@ -203,14 +203,18 @@ class TestRetryTransportExecution(unittest.TestCase):
             sleeper=sleeper,
         )
 
-        mock_req = MagicMock(return_value=HTTPResponse(status_code=404, body=b"Not Found"))
+        mock_req = MagicMock(
+            return_value=HTTPResponse(status_code=404, body=b"Not Found")
+        )
         resp, telemetry = transport.execute(mock_req)
 
         self.assertEqual(resp.status_code, 404)
         self.assertEqual(mock_req.call_count, 1)
         self.assertEqual(len(sleeper.slept_intervals), 0)
 
-    def test_retry_exhaustion_returns_last_response_when_raise_on_status_false(self) -> None:
+    def test_retry_exhaustion_returns_last_response_when_raise_on_status_false(
+        self,
+    ) -> None:
         sleeper = MockSleeper()
         config = RetryConfig(
             max_retries=2,
@@ -239,7 +243,9 @@ class TestRetryTransportExecution(unittest.TestCase):
         )
         transport = RetryTransport(config=config, sleeper=sleeper)
 
-        mock_req = MagicMock(return_value=HTTPResponse(status_code=502, body=b"Bad Gateway"))
+        mock_req = MagicMock(
+            return_value=HTTPResponse(status_code=502, body=b"Bad Gateway")
+        )
         with self.assertRaises(MaxRetriesExceededError) as ctx:
             transport.execute(mock_req)
 
@@ -268,7 +274,9 @@ class TestRetryTransportExecution(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(mock_req.call_count, 3)
         self.assertEqual(len(sleeper.slept_intervals), 2)
-        self.assertEqual(telemetry.history[0].error, "URLError: <urlopen error Connection reset>")
+        self.assertEqual(
+            telemetry.history[0].error, "URLError: <urlopen error Connection reset>"
+        )
 
     def test_non_retryable_exception_raises_immediately(self) -> None:
         sleeper = MockSleeper()
@@ -315,7 +323,9 @@ class TestRetryTransportExecution(unittest.TestCase):
             events.append((attempt, getattr(cause, "status_code", str(cause)), delay))
 
         transport = RetryTransport(
-            config=RetryConfig(max_retries=2, base_delay=1.0, jitter=JitterStrategy.NONE),
+            config=RetryConfig(
+                max_retries=2, base_delay=1.0, jitter=JitterStrategy.NONE
+            ),
             sleeper=sleeper,
             on_retry=callback,
         )
@@ -383,7 +393,9 @@ class TestSendUrllibAdapter(unittest.TestCase):
     def test_send_http_error_retry(self, mock_urlopen: MagicMock) -> None:
         sleeper = MockSleeper()
         transport = RetryTransport(
-            config=RetryConfig(max_retries=2, base_delay=0.1, jitter=JitterStrategy.NONE),
+            config=RetryConfig(
+                max_retries=2, base_delay=0.1, jitter=JitterStrategy.NONE
+            ),
             sleeper=sleeper,
         )
 

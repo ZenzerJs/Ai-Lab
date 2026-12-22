@@ -170,7 +170,9 @@ class MaxRetriesExceededError(RetryError):
         self.telemetry = telemetry
 
 
-def parse_retry_after(header_value: Optional[str], current_time: Optional[float] = None) -> Optional[float]:
+def parse_retry_after(
+    header_value: Optional[str], current_time: Optional[float] = None
+) -> Optional[float]:
     """Parse HTTP Retry-After header as integer/float seconds or HTTP date.
 
     Args:
@@ -211,7 +213,9 @@ class RetryTransport:
         config: Optional[RetryConfig] = None,
         sleeper: Optional[Callable[[float], None]] = None,
         random_fn: Optional[Callable[[float, float], float]] = None,
-        on_retry: Optional[Callable[[int, Union[HTTPResponse, Exception], float], None]] = None,
+        on_retry: Optional[
+            Callable[[int, Union[HTTPResponse, Exception], float], None]
+        ] = None,
     ) -> None:
         """Initialize the RetryTransport.
 
@@ -224,7 +228,9 @@ class RetryTransport:
         self.config: RetryConfig = config or RetryConfig()
         self.sleeper: Callable[[float], None] = sleeper or time.sleep
         self.random_fn: Callable[[float, float], float] = random_fn or random.uniform
-        self.on_retry: Optional[Callable[[int, Union[HTTPResponse, Exception], float], None]] = on_retry
+        self.on_retry: Optional[
+            Callable[[int, Union[HTTPResponse, Exception], float], None]
+        ] = on_retry
         self._last_decorrelated_delay: float = self.config.base_delay
 
     def calculate_backoff(self, attempt: int) -> float:
@@ -232,7 +238,7 @@ class RetryTransport:
 
         Formula: min(max_delay, base_delay * (backoff_factor ** attempt))
         """
-        raw_backoff = self.config.base_delay * (self.config.backoff_factor ** attempt)
+        raw_backoff = self.config.base_delay * (self.config.backoff_factor**attempt)
         return min(self.config.max_delay, raw_backoff)
 
     def calculate_delay(
@@ -263,7 +269,9 @@ class RetryTransport:
         elif self.config.jitter == JitterStrategy.DECORRELATED:
             # Decorrelated Jitter: Sleep = min(max_delay, uniform(base_delay, prev_delay * 3))
             high = max(self.config.base_delay, self._last_decorrelated_delay * 3.0)
-            delay = min(self.config.max_delay, self.random_fn(self.config.base_delay, high))
+            delay = min(
+                self.config.max_delay, self.random_fn(self.config.base_delay, high)
+            )
             self._last_decorrelated_delay = delay
         else:
             delay = capped_exp
@@ -328,7 +336,9 @@ class RetryTransport:
                     # Extract Retry-After if available
                     retry_after: Optional[float] = None
                     if self.config.respect_retry_after:
-                        retry_after = parse_retry_after(response.get_header("Retry-After"))
+                        retry_after = parse_retry_after(
+                            response.get_header("Retry-After")
+                        )
 
                     delay = self.calculate_delay(attempt, retry_after=retry_after)
                     telemetry.record_attempt(
@@ -409,13 +419,16 @@ class RetryTransport:
         Returns:
             Tuple of (HTTPResponse, RetryTelemetry).
         """
+
         def _request_adapter() -> HTTPResponse:
             try:
                 req_obj = request
                 if isinstance(req_obj, str):
                     req_obj = urllib.request.Request(req_obj)
 
-                with urllib.request.urlopen(req_obj, timeout=timeout, **urlopen_kwargs) as resp:
+                with urllib.request.urlopen(
+                    req_obj, timeout=timeout, **urlopen_kwargs
+                ) as resp:
                     headers = {k: v for k, v in resp.headers.items()}
                     body = resp.read()
                     return HTTPResponse(
@@ -425,7 +438,11 @@ class RetryTransport:
                         url=resp.geturl(),
                     )
             except urllib.error.HTTPError as http_err:
-                headers = {k: v for k, v in http_err.headers.items()} if http_err.headers else {}
+                headers = (
+                    {k: v for k, v in http_err.headers.items()}
+                    if http_err.headers
+                    else {}
+                )
                 body = http_err.read() if hasattr(http_err, "read") else b""
                 return HTTPResponse(
                     status_code=http_err.code,

@@ -39,7 +39,10 @@ def test_hydrate_round_trip_matches_snapshot(tmp_path):
 
     rebuilt = build_data.build_data_payload(db_path=db_path)
     assert len(rebuilt["runs"]) == expected_runs
-    assert sum(1 for r in rebuilt["runs"] if r.get("cost_usd") is not None) == expected_priced
+    assert (
+        sum(1 for r in rebuilt["runs"] if r.get("cost_usd") is not None)
+        == expected_priced
+    )
     assert rebuilt["iteration_lineage"]["has_data"] is True
     assert rebuilt["headline"]["sentence"] == original["headline"]["sentence"]
 
@@ -50,4 +53,6 @@ def test_hydrate_refuses_overwrite_without_force(tmp_path):
     db_path.write_text("placeholder", encoding="utf-8")
 
     with pytest.raises(FileExistsError):
-        hydrate_db.hydrate_db_from_snapshot(snapshot_path=snapshot_path, db_path=db_path)
+        hydrate_db.hydrate_db_from_snapshot(
+            snapshot_path=snapshot_path, db_path=db_path
+        )

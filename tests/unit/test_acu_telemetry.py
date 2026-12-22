@@ -53,8 +53,12 @@ def test_validate_acus_consumed():
 
 def test_extract_and_fetch_devin_session_acus():
     assert runner.extract_acus_consumed({"acus_consumed": 0.75}) == pytest.approx(0.75)
-    assert runner.extract_acus_consumed({"usage": {"acus_consumed": 1.5}}) == pytest.approx(1.5)
-    assert runner.extract_acus_consumed({"session": {"acus_consumed": 2.0}}) == pytest.approx(2.0)
+    assert runner.extract_acus_consumed(
+        {"usage": {"acus_consumed": 1.5}}
+    ) == pytest.approx(1.5)
+    assert runner.extract_acus_consumed(
+        {"session": {"acus_consumed": 2.0}}
+    ) == pytest.approx(2.0)
     assert runner.extract_acus_consumed({"session_id": "devin-abc"}) is None
     assert runner.extract_acus_consumed({"acus_consumed": 0.0}) is None
 
@@ -77,13 +81,18 @@ def test_extract_and_fetch_devin_session_acus():
         )
 
     assert acus == pytest.approx(0.48)
-    assert captured["url"] == "https://api.devin.ai/v3/organizations/org-123/sessions/devin-xyz"
+    assert (
+        captured["url"]
+        == "https://api.devin.ai/v3/organizations/org-123/sessions/devin-xyz"
+    )
     assert captured["auth"] == "Bearer test-token-value"
     assert captured["method"] == "GET"
 
     with mock.patch(
         "urllib.request.urlopen",
-        return_value=_FakeHTTPResponse({"session_id": "devin-zero", "acus_consumed": 0.0}),
+        return_value=_FakeHTTPResponse(
+            {"session_id": "devin-zero", "acus_consumed": 0.0}
+        ),
     ):
         zero_acus = runner.fetch_devin_session_acus(
             devin_id="devin-zero",
@@ -95,9 +104,29 @@ def test_extract_and_fetch_devin_session_acus():
 
 def test_ndjson_nested_result_usage_and_replay_dedup():
     lines = [
-        json.dumps({"event_id": "e1", "type": "init", "devin_session_id": "devin-999", "acus_consumed": 0.25}),
-        json.dumps({"event_id": "e2", "type": "result", "result": {"usage": {"acus_consumed": 1.4}}}),
-        json.dumps({"event_id": "e1", "type": "init", "devin_session_id": "devin-999", "acus_consumed": 0.25}),
+        json.dumps(
+            {
+                "event_id": "e1",
+                "type": "init",
+                "devin_session_id": "devin-999",
+                "acus_consumed": 0.25,
+            }
+        ),
+        json.dumps(
+            {
+                "event_id": "e2",
+                "type": "result",
+                "result": {"usage": {"acus_consumed": 1.4}},
+            }
+        ),
+        json.dumps(
+            {
+                "event_id": "e1",
+                "type": "init",
+                "devin_session_id": "devin-999",
+                "acus_consumed": 0.25,
+            }
+        ),
     ]
     parsed = ledger.validate_and_parse_telemetry(lines)
     assert parsed["acus_consumed"] == pytest.approx(1.4)
@@ -131,7 +160,9 @@ def test_devin_acu_metadata_never_converts_to_cost_usd(tmp_path):
             verification_status="passed",
             conn=conn,
         )
-        direct_row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (direct_id,)).fetchone())
+        direct_row = dict(
+            conn.execute("SELECT * FROM runs WHERE id = ?", (direct_id,)).fetchone()
+        )
         assert direct_row["cost_status"] == "usage_estimate"
         assert direct_row["cost_usd"] > 0
         assert direct_row["acus_consumed"] is None
@@ -153,7 +184,9 @@ def test_devin_acu_metadata_never_converts_to_cost_usd(tmp_path):
             verification_status="passed",
             conn=conn,
         )
-        devin_row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (devin_id,)).fetchone())
+        devin_row = dict(
+            conn.execute("SELECT * FROM runs WHERE id = ?", (devin_id,)).fetchone()
+        )
         assert devin_row["acus_consumed"] == pytest.approx(0.8)
         assert devin_row["cost_status"] == "unavailable"
         assert devin_row["cost_usd"] is None
@@ -255,7 +288,13 @@ def test_build_declared_benchmarks_excludes_invalidated_evidence(tmp_path):
             "exclusion_reasons": ["evidence_hash_mismatch"],
         }
     ]
-    declared = build_data.build_declared_benchmarks([], runs=runs, benchmarks_dir=bench_dir)
+    declared = build_data.build_declared_benchmarks(
+        [], runs=runs, benchmarks_dir=bench_dir
+    )
     assert declared == [
-        {"task_id": "BENCH-999", "measured_runs": 0, "status": "suite present, unmeasured"}
+        {
+            "task_id": "BENCH-999",
+            "measured_runs": 0,
+            "status": "suite present, unmeasured",
+        }
     ]

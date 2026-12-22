@@ -27,10 +27,15 @@ def test_load_db_verdicts_uses_latest_lite_verification(tmp_path, older_icm):
             db_path=db,
         )
 
-    assert _load_db_verdicts(db) == {("EXP-001", "baseline"): False, ("EXP-001", "governed"): True}
+    assert _load_db_verdicts(db) == {
+        ("EXP-001", "baseline"): False,
+        ("EXP-001", "governed"): True,
+    }
 
 
-def test_evaluate_all_runs_pytest_targets_concurrently_and_preserves_order(tmp_path, monkeypatch):
+def test_evaluate_all_runs_pytest_targets_concurrently_and_preserves_order(
+    tmp_path, monkeypatch
+):
     """Regression test: evaluate_all runs independent pytest targets concurrently and preserves EXP-001..011 order."""
     missing_db = tmp_path / "does_not_exist.db"
     barrier = threading.Barrier(2, timeout=2.0)
@@ -61,7 +66,9 @@ def test_evaluate_all_runs_pytest_targets_concurrently_and_preserves_order(tmp_p
 
     report = evaluate_all(db_path=missing_db, max_workers=4)
 
-    assert max_concurrent >= 2, "Expected concurrent execution of independent pytest targets"
+    assert max_concurrent >= 2, (
+        "Expected concurrent execution of independent pytest targets"
+    )
     assert len(invoked_targets) >= 4
     task_ids = [row["task_id"] for row in report["tasks"]]
     assert task_ids[:4] == ["EXP-001", "EXP-002", "EXP-003", "EXP-004"]

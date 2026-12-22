@@ -54,7 +54,15 @@ import runner  # noqa: E402
 # Constants & Arm Configurations
 # ---------------------------------------------------------------------------
 
-SUPPORTED_ARMS = ("baseline", "icm", "delegation", "icm_lite", "icm_v2", "icm_v3", "icm_staged")
+SUPPORTED_ARMS = (
+    "baseline",
+    "icm",
+    "delegation",
+    "icm_lite",
+    "icm_v2",
+    "icm_v3",
+    "icm_staged",
+)
 
 DEFAULT_ARM_CONFIGS: Dict[str, Dict[str, Any]] = {
     "baseline": {
@@ -131,9 +139,11 @@ ARM_ROUTING_MODES: Dict[str, str] = {
 # Campaign Data Models (REP-01, REP-02)
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class CampaignSlot:
     """Represents a single scheduled evaluation attempt in the campaign matrix."""
+
     slot_id: str
     campaign_id: str
     task_id: str
@@ -145,13 +155,19 @@ class CampaignSlot:
     intended_cache_condition: str = "cold"
     observed_cache_condition: str = "unknown"
     model: str = "gemini-2.5-pro"
-    model_settings: Dict[str, Any] = field(default_factory=lambda: {"temperature": 0.0, "top_p": 1.0})
-    resource_budget: Dict[str, Any] = field(default_factory=lambda: {
-        "timeout_seconds": 600.0,
-        "max_cost_usd": 10.0,
-        "max_turns": 10,
-    })
-    status: str = "scheduled"  # scheduled, completed, failed, timed_out, unexecuted, interrupted
+    model_settings: Dict[str, Any] = field(
+        default_factory=lambda: {"temperature": 0.0, "top_p": 1.0}
+    )
+    resource_budget: Dict[str, Any] = field(
+        default_factory=lambda: {
+            "timeout_seconds": 600.0,
+            "max_cost_usd": 10.0,
+            "max_turns": 10,
+        }
+    )
+    status: str = (
+        "scheduled"  # scheduled, completed, failed, timed_out, unexecuted, interrupted
+    )
     execution_status: Optional[str] = None
     verification_status: Optional[str] = None
     run_id: Optional[int] = None
@@ -175,7 +191,9 @@ class CampaignSlot:
     quality_scores: Optional[Dict[str, Any]] = None
 
     def __post_init__(self):
-        if self.cache_condition and (not self.intended_cache_condition or self.intended_cache_condition == "cold"):
+        if self.cache_condition and (
+            not self.intended_cache_condition or self.intended_cache_condition == "cold"
+        ):
             self.intended_cache_condition = self.cache_condition
         elif self.intended_cache_condition:
             self.cache_condition = self.intended_cache_condition
@@ -218,9 +236,11 @@ class CampaignSlot:
             "num_turns": self.num_turns or 1,
             "duration_seconds": self.duration_seconds or 0.0,
             "source_kind": self.source_kind or "fixture",
-            "evidence_status": self.evidence_status or ("verified" if self.status == "completed" else "unverified"),
+            "evidence_status": self.evidence_status
+            or ("verified" if self.status == "completed" else "unverified"),
             "exclusion_reasons": self.exclusion_reasons,
-            "cost_status": self.cost_status or ("usage_estimate" if self.cost_usd is not None else "unknown"),
+            "cost_status": self.cost_status
+            or ("usage_estimate" if self.cost_usd is not None else "unknown"),
             "cost_usd": self.cost_usd,
             "is_simulation": self.is_simulation,
             "evidence_ref": self.evidence_ref,
@@ -235,6 +255,7 @@ class CampaignSlot:
 @dataclass
 class CampaignManifest:
     """Immutable campaign manifest defining tasks, arms, repetitions, randomized order, and execution slots."""
+
     campaign_id: str
     created_at: str
     tasks: List[Dict[str, Any]]
@@ -340,6 +361,7 @@ class CampaignManifest:
 # Campaign Matrix Planner (REP-01)
 # ---------------------------------------------------------------------------
 
+
 def plan_campaign(
     tasks: List[Union[str, Dict[str, Any]]],
     arms: Optional[List[str]] = None,
@@ -388,16 +410,20 @@ def plan_campaign(
         elif isinstance(t, dict):
             if "task_id" not in t:
                 raise ValueError("Task dict must contain 'task_id'.")
-            normalized_tasks.append({
-                "task_id": t["task_id"],
-                "task_version": t.get("task_version", "1.0.0"),
-                "description": t.get("description", ""),
-            })
+            normalized_tasks.append(
+                {
+                    "task_id": t["task_id"],
+                    "task_version": t.get("task_version", "1.0.0"),
+                    "description": t.get("description", ""),
+                }
+            )
 
     active_cache_conds = list(cache_conditions or ["cold"])
     for c in active_cache_conds:
         if c not in CACHE_CONDITIONS:
-            raise ValueError(f"Unsupported cache condition '{c}'. Supported: {CACHE_CONDITIONS}")
+            raise ValueError(
+                f"Unsupported cache condition '{c}'. Supported: {CACHE_CONDITIONS}"
+            )
 
     final_arm_configs: Dict[str, Dict[str, Any]] = {}
     for a in selected_arms:
@@ -409,13 +435,20 @@ def plan_campaign(
     effective_seed = random_seed if random_seed is not None else 42
     rng = random.Random(effective_seed)
 
-    cid = campaign_id or f"cmp_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{effective_seed}"
+    cid = (
+        campaign_id
+        or f"cmp_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{effective_seed}"
+    )
 
     slots: List[CampaignSlot] = []
     planned_order_seq = 1
 
     default_settings = model_settings or {"temperature": 0.0, "top_p": 1.0}
-    default_budget = resource_budget or {"timeout_seconds": 600.0, "max_cost_usd": 10.0, "max_turns": 10}
+    default_budget = resource_budget or {
+        "timeout_seconds": 600.0,
+        "max_cost_usd": 10.0,
+        "max_turns": 10,
+    }
 
     # Generate matrix: Tasks × Repetitions × Cache Conditions × Randomized Arms
     for task_info in normalized_tasks:
@@ -467,6 +500,7 @@ def plan_campaign(
 # ---------------------------------------------------------------------------
 # Offline & Fixture Campaign Execution (REP-01, REP-02)
 # ---------------------------------------------------------------------------
+
 
 def simulate_slot_execution(
     slot: CampaignSlot,
@@ -524,7 +558,9 @@ def simulate_slot_execution(
         slot.total_tokens = None
 
     slot.cost_usd = cost_usd
-    slot.cost_status = cost_status or ("usage_estimate" if cost_usd is not None else "unknown")
+    slot.cost_status = cost_status or (
+        "usage_estimate" if cost_usd is not None else "unknown"
+    )
 
     return slot
 
@@ -606,6 +642,7 @@ def execute_campaign_mock(
 # Live Campaign Batch Execution (REP-01, REP-02, REP-09)
 # ---------------------------------------------------------------------------
 
+
 def execute_campaign_batch(
     manifest: CampaignManifest,
     db_path: Optional[Path] = None,
@@ -676,7 +713,9 @@ def execute_campaign_batch(
     executed_manifest = copy.deepcopy(manifest)
     slots_by_id = {s.slot_id: s for s in executed_manifest.slots}
 
-    def _invoke_slot(slot: CampaignSlot) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
+    def _invoke_slot(
+        slot: CampaignSlot,
+    ) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
         """Run one slot. The coordinator owns manifest and bookkeeping updates."""
         call_kwargs: Dict[str, Any] = {
             "task_id": slot.task_id,
@@ -722,17 +761,19 @@ def execute_campaign_batch(
 
         if kind == "ok" and res is not None:
             exec_status = str(res.get("execution_status") or "completed")
-            outcome.update({
-                "execution_status": exec_status,
-                "verification_status": res.get("verification_status"),
-                "run_id": res.get("run_id"),
-                "cost_usd": res.get("cost_usd"),
-                "cost_status": res.get("cost_status"),
-                "evidence_ref": res.get("evidence_ref"),
-                "evidence_hash": res.get("evidence_hash"),
-                "error_message": None,
-                "result": res,
-            })
+            outcome.update(
+                {
+                    "execution_status": exec_status,
+                    "verification_status": res.get("verification_status"),
+                    "run_id": res.get("run_id"),
+                    "cost_usd": res.get("cost_usd"),
+                    "cost_status": res.get("cost_status"),
+                    "evidence_ref": res.get("evidence_ref"),
+                    "evidence_hash": res.get("evidence_hash"),
+                    "error_message": None,
+                    "result": res,
+                }
+            )
             target_slot.status = exec_status
             target_slot.execution_status = exec_status
             target_slot.verification_status = res.get("verification_status")
@@ -741,7 +782,9 @@ def execute_campaign_batch(
             target_slot.cost_status = res.get("cost_status")
             target_slot.source_kind = "live"
             if res.get("observed_cache_condition"):
-                target_slot.observed_cache_condition = str(res["observed_cache_condition"])
+                target_slot.observed_cache_condition = str(
+                    res["observed_cache_condition"]
+                )
             target_slot.evidence_ref = res.get("evidence_ref")
             target_slot.evidence_hash = res.get("evidence_hash")
             usage = res.get("usage")
@@ -768,16 +811,18 @@ def execute_campaign_batch(
                                 parsed_notes = loaded_notes
                         except json.JSONDecodeError:
                             pass
-                    parsed_notes.update({
-                        "slot_id": slot.slot_id,
-                        "campaign_id": manifest.campaign_id,
-                        "planned_order": slot.planned_order,
-                        "cache_condition": slot.cache_condition,
-                        "intended_cache_condition": slot.intended_cache_condition,
-                        # Honest observation: only what the runner actually measured.
-                        # Never substitute the planned condition (REP-09).
-                        "observed_cache_condition": target_slot.observed_cache_condition,
-                    })
+                    parsed_notes.update(
+                        {
+                            "slot_id": slot.slot_id,
+                            "campaign_id": manifest.campaign_id,
+                            "planned_order": slot.planned_order,
+                            "cache_condition": slot.cache_condition,
+                            "intended_cache_condition": slot.intended_cache_condition,
+                            # Honest observation: only what the runner actually measured.
+                            # Never substitute the planned condition (REP-09).
+                            "observed_cache_condition": target_slot.observed_cache_condition,
+                        }
+                    )
                     link_conn.execute(
                         "UPDATE runs SET manifest_id = ?, notes = ? WHERE id = ?",
                         (manifest.campaign_id, json.dumps(parsed_notes), run_id),
@@ -790,35 +835,43 @@ def execute_campaign_batch(
                         pass
                     # Bookkeeping failure must never drop an executed attempt.
         elif kind == "timed_out":
-            outcome.update({
-                "execution_status": "timed_out",
-                "verification_status": None,
-                "run_id": None,
-                "cost_usd": None,
-                "cost_status": None,
-                "error_message": err_msg,
-                "result": None,
-            })
+            outcome.update(
+                {
+                    "execution_status": "timed_out",
+                    "verification_status": None,
+                    "run_id": None,
+                    "cost_usd": None,
+                    "cost_status": None,
+                    "error_message": err_msg,
+                    "result": None,
+                }
+            )
             target_slot.status = "timed_out"
             target_slot.execution_status = "timed_out"
             target_slot.error_message = err_msg
         else:
-            outcome.update({
-                "execution_status": "failed",
-                "verification_status": None,
-                "run_id": None,
-                "cost_usd": None,
-                "cost_status": None,
-                "error_message": err_msg,
-                "result": None,
-            })
+            outcome.update(
+                {
+                    "execution_status": "failed",
+                    "verification_status": None,
+                    "run_id": None,
+                    "cost_usd": None,
+                    "cost_status": None,
+                    "error_message": err_msg,
+                    "result": None,
+                }
+            )
             target_slot.status = "failed"
             target_slot.execution_status = "failed"
             target_slot.error_message = err_msg
 
         return outcome
 
-    link_db = db_path if db_path is not None else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
+    link_db = (
+        db_path
+        if db_path is not None
+        else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
+    )
     link_conn: Optional[sqlite3.Connection] = None
     if link_db is not None and ordered_slots:
         try:
@@ -847,7 +900,10 @@ def execute_campaign_batch(
                 pending: Dict[Future, Tuple[Tuple[str, str], CampaignSlot]] = {}
                 for chain_key, chain_queue in chains.items():
                     first_slot = chain_queue.popleft()
-                    pending[executor.submit(_invoke_slot, first_slot)] = (chain_key, first_slot)
+                    pending[executor.submit(_invoke_slot, first_slot)] = (
+                        chain_key,
+                        first_slot,
+                    )
 
                 while pending:
                     done, _ = wait(pending.keys(), return_when=FIRST_COMPLETED)
@@ -855,7 +911,10 @@ def execute_campaign_batch(
                         chain_key, slot = pending.pop(fut)
                         if chains[chain_key]:
                             next_slot = chains[chain_key].popleft()
-                            pending[executor.submit(_invoke_slot, next_slot)] = (chain_key, next_slot)
+                            pending[executor.submit(_invoke_slot, next_slot)] = (
+                                chain_key,
+                                next_slot,
+                            )
                         kind, res, err_msg = fut.result()
                         outcomes_by_id[slot.slot_id] = _record_slot_outcome(
                             slot, kind, res, err_msg, link_conn
@@ -890,6 +949,7 @@ def execute_campaign_batch(
 # Campaign Report Generator (REP-02 to REP-10)
 # ---------------------------------------------------------------------------
 
+
 def _slot_has_valid_cost(slot: CampaignSlot) -> bool:
     """Determine if an executed slot has complete, usable token and cost data (Finding 3)."""
     if slot.status not in ("completed", "failed", "timed_out", "interrupted"):
@@ -900,7 +960,13 @@ def _slot_has_valid_cost(slot: CampaignSlot) -> bool:
         return False
     if slot.cost_usd is None:
         return False
-    disqualifying = {"missing_usage_telemetry", "partial_telemetry", "cost_incomplete", "cost_unavailable", "cost_unknown"}
+    disqualifying = {
+        "missing_usage_telemetry",
+        "partial_telemetry",
+        "cost_incomplete",
+        "cost_unavailable",
+        "cost_unknown",
+    }
     if any(r in disqualifying for r in slot.exclusion_reasons):
         return False
     return True
@@ -948,9 +1014,13 @@ def _precompute_slot_empirical_map(
             raw_run = snapshot.get_run_by_id(slot.run_id)
             if (
                 raw_run is not None
-                and str(raw_run.get("source_kind", "unknown")).lower() == str(slot.source_kind or "fixture").lower()
+                and str(raw_run.get("source_kind", "unknown")).lower()
+                == str(slot.source_kind or "fixture").lower()
                 and str(raw_run.get("evidence_status", "unverified")).lower()
-                == str(slot.evidence_status or ("verified" if slot.status == "completed" else "unverified")).lower()
+                == str(
+                    slot.evidence_status
+                    or ("verified" if slot.status == "completed" else "unverified")
+                ).lower()
                 and bool(raw_run.get("is_simulation", 0)) == bool(slot.is_simulation)
                 and raw_run.get("evidence_ref") == slot.evidence_ref
                 and raw_run.get("evidence_hash") == slot.evidence_hash
@@ -963,7 +1033,9 @@ def _precompute_slot_empirical_map(
             provenance=prov,
             evidence_cache=evidence_cache,
         )
-        result[sid] = bool(elig.get("is_measurement_eligible") and elig.get("category") == "measured")
+        result[sid] = bool(
+            elig.get("is_measurement_eligible") and elig.get("category") == "measured"
+        )
 
     return result
 
@@ -981,7 +1053,9 @@ def _is_slot_empirical_measured(
     if slot.is_simulation or slot.source_kind != "live":
         return False
     elig = _evaluate_slot_eligibility(slot, capture_policy=capture_policy)
-    return bool(elig.get("is_measurement_eligible") and elig.get("category") == "measured")
+    return bool(
+        elig.get("is_measurement_eligible") and elig.get("category") == "measured"
+    )
 
 
 def _is_slot_cost_eligible(slot: CampaignSlot) -> bool:
@@ -1031,31 +1105,49 @@ def _compute_arm_metrics(
             "missing_cost_sample_count": 0,
         }
 
-    executed_slots = [s for s in arm_slots if s.status in ("completed", "failed", "timed_out", "interrupted")]
+    executed_slots = [
+        s
+        for s in arm_slots
+        if s.status in ("completed", "failed", "timed_out", "interrupted")
+    ]
     n_executed = len(executed_slots)
 
     # 1. Correctness evaluation (decoupled from cost telemetry - REP-07, Finding 2)
-    evaluated_slots = [s for s in arm_slots if s.verification_status in ("passed", "failed", "evaluator_error")]
+    evaluated_slots = [
+        s
+        for s in arm_slots
+        if s.verification_status in ("passed", "failed", "evaluator_error")
+    ]
     passed_slots = [s for s in evaluated_slots if s.verification_status == "passed"]
-    failed_slots = [s for s in evaluated_slots if s.verification_status in ("failed", "evaluator_error")]
-    evaluator_error_slots = [s for s in evaluated_slots if s.verification_status == "evaluator_error"]
+    failed_slots = [
+        s
+        for s in evaluated_slots
+        if s.verification_status in ("failed", "evaluator_error")
+    ]
+    evaluator_error_slots = [
+        s for s in evaluated_slots if s.verification_status == "evaluator_error"
+    ]
 
     attempt_success_rate = (len(passed_slots) / n_executed) if n_executed > 0 else None
     # Verified success rate divides by executed attempts per REP-02/Finding 2
     verified_success_rate = attempt_success_rate
-    evaluated_success_rate = (len(passed_slots) / len(evaluated_slots)) if evaluated_slots else None
+    evaluated_success_rate = (
+        (len(passed_slots) / len(evaluated_slots)) if evaluated_slots else None
+    )
     evaluation_coverage = (len(evaluated_slots) / n_executed) if n_executed > 0 else 0.0
 
     # 2. Cost completeness & eligibility (REP-07, Finding 1)
     if empirical_only:
         if empirical_cache is None:
-            empirical_cache = _precompute_slot_empirical_map(arm_slots, capture_policy=capture_policy)
+            empirical_cache = _precompute_slot_empirical_map(
+                arm_slots, capture_policy=capture_policy
+            )
         cost_eligible_slots = [
-            s for s in arm_slots
-            if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
+            s for s in arm_slots if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
         ]
         cost_excluded_slots = [
-            s for s in arm_slots
+            s
+            for s in arm_slots
             if not (_is_slot_cost_eligible(s) and empirical_cache[id(s)])
         ]
     else:
@@ -1080,11 +1172,25 @@ def _compute_arm_metrics(
 
     # Token & cost aggregations on eligible completed runs
     valid_costs = [s.cost_usd for s in cost_eligible_slots if s.cost_usd is not None]
-    valid_inputs = [s.input_tokens for s in cost_eligible_slots if s.input_tokens is not None]
-    valid_outputs = [s.output_tokens for s in cost_eligible_slots if s.output_tokens is not None]
-    valid_caches = [s.cache_read_tokens for s in cost_eligible_slots if s.cache_read_tokens is not None]
-    valid_totals = [s.total_tokens for s in cost_eligible_slots if s.total_tokens is not None]
-    valid_durations = [s.duration_seconds for s in cost_eligible_slots if s.duration_seconds is not None]
+    valid_inputs = [
+        s.input_tokens for s in cost_eligible_slots if s.input_tokens is not None
+    ]
+    valid_outputs = [
+        s.output_tokens for s in cost_eligible_slots if s.output_tokens is not None
+    ]
+    valid_caches = [
+        s.cache_read_tokens
+        for s in cost_eligible_slots
+        if s.cache_read_tokens is not None
+    ]
+    valid_totals = [
+        s.total_tokens for s in cost_eligible_slots if s.total_tokens is not None
+    ]
+    valid_durations = [
+        s.duration_seconds
+        for s in cost_eligible_slots
+        if s.duration_seconds is not None
+    ]
     valid_turns = [s.num_turns for s in cost_eligible_slots if s.num_turns is not None]
 
     mean_cost = (sum(valid_costs) / len(valid_costs)) if valid_costs else None
@@ -1095,25 +1201,32 @@ def _compute_arm_metrics(
     # Include all known failure/timeout spend across executed attempts, and disclose missing spend
     if empirical_only:
         executed_with_cost = [
-            s for s in executed_slots
+            s
+            for s in executed_slots
             if _slot_has_valid_cost(s) and empirical_cache[id(s)]
         ]
         executed_missing_cost = [
-            s for s in executed_slots
+            s
+            for s in executed_slots
             if not (_slot_has_valid_cost(s) and empirical_cache[id(s)])
         ]
         cost_eligible_passed = [
-            s for s in passed_slots
+            s
+            for s in passed_slots
             if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
         ]
     else:
         executed_with_cost = [s for s in executed_slots if _slot_has_valid_cost(s)]
-        executed_missing_cost = [s for s in executed_slots if not _slot_has_valid_cost(s)]
+        executed_missing_cost = [
+            s for s in executed_slots if not _slot_has_valid_cost(s)
+        ]
         cost_eligible_passed = [s for s in passed_slots if _is_slot_cost_eligible(s)]
     has_missing_spend = len(executed_missing_cost) > 0
     missing_cost_sample_count = len(executed_missing_cost)
 
-    total_arm_spend = sum(s.cost_usd for s in executed_with_cost if s.cost_usd is not None)
+    total_arm_spend = sum(
+        s.cost_usd for s in executed_with_cost if s.cost_usd is not None
+    )
 
     if len(passed_slots) == 0:
         cost_per_success = None
@@ -1150,12 +1263,24 @@ def _compute_arm_metrics(
         "mean_cost_usd": mean_cost,
         "min_cost_usd": min_cost,
         "max_cost_usd": max_cost,
-        "mean_input_tokens": (sum(valid_inputs) / len(valid_inputs)) if valid_inputs else None,
-        "mean_output_tokens": (sum(valid_outputs) / len(valid_outputs)) if valid_outputs else None,
-        "mean_cache_read_tokens": (sum(valid_caches) / len(valid_caches)) if valid_caches else None,
-        "mean_total_tokens": (sum(valid_totals) / len(valid_totals)) if valid_totals else None,
-        "mean_duration_seconds": (sum(valid_durations) / len(valid_durations)) if valid_durations else None,
-        "mean_num_turns": (sum(valid_turns) / len(valid_turns)) if valid_turns else None,
+        "mean_input_tokens": (sum(valid_inputs) / len(valid_inputs))
+        if valid_inputs
+        else None,
+        "mean_output_tokens": (sum(valid_outputs) / len(valid_outputs))
+        if valid_outputs
+        else None,
+        "mean_cache_read_tokens": (sum(valid_caches) / len(valid_caches))
+        if valid_caches
+        else None,
+        "mean_total_tokens": (sum(valid_totals) / len(valid_totals))
+        if valid_totals
+        else None,
+        "mean_duration_seconds": (sum(valid_durations) / len(valid_durations))
+        if valid_durations
+        else None,
+        "mean_num_turns": (sum(valid_turns) / len(valid_turns))
+        if valid_turns
+        else None,
         "cost_per_success": cost_per_success,
         "cost_per_success_type": cost_per_success_type,
         "cost_per_success_reason": cost_per_success_reason,
@@ -1179,9 +1304,19 @@ def _compute_savings_and_pairs(
     - Finding 1: When empirical_only is True, fixtures/simulations in mixed populations cannot enter empirical paired differences.
     """
     if empirical_only and empirical_cache is None:
-        empirical_cache = _precompute_slot_empirical_map(slots, capture_policy=capture_policy)
+        empirical_cache = _precompute_slot_empirical_map(
+            slots, capture_policy=capture_policy
+        )
     comparison_arms = [k for k in arms_summary.keys() if k != "baseline"]
-    primary_gov_arm = "icm" if "icm" in comparison_arms else ("delegation" if "delegation" in comparison_arms else (comparison_arms[0] if comparison_arms else None))
+    primary_gov_arm = (
+        "icm"
+        if "icm" in comparison_arms
+        else (
+            "delegation"
+            if "delegation" in comparison_arms
+            else (comparison_arms[0] if comparison_arms else None)
+        )
+    )
 
     savings_by_arm: Dict[str, Any] = {}
     paired_by_arm: Dict[str, Any] = {}
@@ -1211,7 +1346,10 @@ def _compute_savings_and_pairs(
 
                 token_diff = (
                     (b_summary["mean_total_tokens"] - g_summary["mean_total_tokens"])
-                    if (b_summary.get("mean_total_tokens") is not None and g_summary.get("mean_total_tokens") is not None)
+                    if (
+                        b_summary.get("mean_total_tokens") is not None
+                        and g_summary.get("mean_total_tokens") is not None
+                    )
                     else None
                 )
 
@@ -1263,19 +1401,24 @@ def _compute_savings_and_pairs(
                     and g_s.cost_usd is not None
                 ):
                     diff = b_s.cost_usd - g_s.cost_usd
-                    complete_pairs.append({
-                        "task_id": pkey[0],
-                        "repetition_index": pkey[1],
-                        "cache_condition": pkey[2],
-                        "baseline_cost_usd": b_s.cost_usd,
-                        "governed_cost_usd": g_s.cost_usd,
-                        "cost_difference_usd": diff,
-                    })
+                    complete_pairs.append(
+                        {
+                            "task_id": pkey[0],
+                            "repetition_index": pkey[1],
+                            "cache_condition": pkey[2],
+                            "baseline_cost_usd": b_s.cost_usd,
+                            "governed_cost_usd": g_s.cost_usd,
+                            "cost_difference_usd": diff,
+                        }
+                    )
                 else:
                     incomplete_count += 1
 
             mean_paired = (
-                (sum(p["cost_difference_usd"] for p in complete_pairs) / len(complete_pairs))
+                (
+                    sum(p["cost_difference_usd"] for p in complete_pairs)
+                    / len(complete_pairs)
+                )
                 if complete_pairs
                 else None
             )
@@ -1289,17 +1432,25 @@ def _compute_savings_and_pairs(
                 "paired_cost_differences": complete_pairs,
             }
 
-    primary_savings = copy.deepcopy(savings_by_arm.get(primary_gov_arm)) if primary_gov_arm and savings_by_arm.get(primary_gov_arm) else None
+    primary_savings = (
+        copy.deepcopy(savings_by_arm.get(primary_gov_arm))
+        if primary_gov_arm and savings_by_arm.get(primary_gov_arm)
+        else None
+    )
     if primary_savings:
         primary_savings["by_arm"] = savings_by_arm
 
-    primary_paired = copy.deepcopy(paired_by_arm.get(primary_gov_arm)) if primary_gov_arm and paired_by_arm.get(primary_gov_arm) else {
-        "total_planned_pairs": 0,
-        "complete_pairs_count": 0,
-        "missing_or_incomplete_pairs_count": 0,
-        "mean_paired_cost_difference_usd": None,
-        "paired_cost_differences": [],
-    }
+    primary_paired = (
+        copy.deepcopy(paired_by_arm.get(primary_gov_arm))
+        if primary_gov_arm and paired_by_arm.get(primary_gov_arm)
+        else {
+            "total_planned_pairs": 0,
+            "complete_pairs_count": 0,
+            "missing_or_incomplete_pairs_count": 0,
+            "mean_paired_cost_difference_usd": None,
+            "paired_cost_differences": [],
+        }
+    )
     primary_paired["by_arm"] = paired_by_arm
 
     return {"savings": primary_savings, "paired_differences": primary_paired}
@@ -1313,7 +1464,9 @@ def _compute_single_stratum_summary(
 ) -> Dict[str, Any]:
     """Compute metrics for a homogenous stratum of slots."""
     if empirical_cache is None:
-        empirical_cache = _precompute_slot_empirical_map(stratum_slots, capture_policy=capture_policy)
+        empirical_cache = _precompute_slot_empirical_map(
+            stratum_slots, capture_policy=capture_policy
+        )
     total_scheduled = len(stratum_slots)
     completed_slots = [s for s in stratum_slots if s.status == "completed"]
     failed_slots = [s for s in stratum_slots if s.status == "failed"]
@@ -1321,21 +1474,31 @@ def _compute_single_stratum_summary(
     unexecuted_slots = [s for s in stratum_slots if s.status == "unexecuted"]
     interrupted_slots = [s for s in stratum_slots if s.status == "interrupted"]
 
-    total_executed = len(completed_slots) + len(failed_slots) + len(timed_out_slots) + len(interrupted_slots)
+    total_executed = (
+        len(completed_slots)
+        + len(failed_slots)
+        + len(timed_out_slots)
+        + len(interrupted_slots)
+    )
 
     # Finding 1: Empirical measurement eligibility via shared ledger rules
-    empirical_measured_slots = [
-        s for s in stratum_slots
-        if empirical_cache[id(s)]
-    ]
+    empirical_measured_slots = [s for s in stratum_slots if empirical_cache[id(s)]]
     has_measured_data = len(empirical_measured_slots) > 0
-    is_demo_report = (not has_measured_data) and (total_executed > 0 or any(s.cost_usd is not None for s in stratum_slots))
+    is_demo_report = (not has_measured_data) and (
+        total_executed > 0 or any(s.cost_usd is not None for s in stratum_slots)
+    )
 
     measured_totals = None
     if has_measured_data:
         measured_totals = {
-            "total_cost_usd": sum(s.cost_usd for s in empirical_measured_slots if s.cost_usd is not None),
-            "total_tokens": sum(s.total_tokens for s in empirical_measured_slots if s.total_tokens is not None),
+            "total_cost_usd": sum(
+                s.cost_usd for s in empirical_measured_slots if s.cost_usd is not None
+            ),
+            "total_tokens": sum(
+                s.total_tokens
+                for s in empirical_measured_slots
+                if s.total_tokens is not None
+            ),
             "measured_runs_count": len(empirical_measured_slots),
         }
 
@@ -1374,7 +1537,11 @@ def _compute_single_stratum_summary(
         empirical_cache=empirical_cache,
     )
 
-    status = "completed" if has_measured_data else ("demo_report" if is_demo_report else "no_eligible_measured_runs")
+    status = (
+        "completed"
+        if has_measured_data
+        else ("demo_report" if is_demo_report else "no_eligible_measured_runs")
+    )
     if total_scheduled == 0:
         status = "empty"
 
@@ -1386,7 +1553,9 @@ def _compute_single_stratum_summary(
         "measured_totals": measured_totals,
         "total_scheduled": total_scheduled,
         "total_executed": total_executed,
-        "execution_coverage_pct": (total_executed / total_scheduled * 100.0) if total_scheduled > 0 else 0.0,
+        "execution_coverage_pct": (total_executed / total_scheduled * 100.0)
+        if total_scheduled > 0
+        else 0.0,
         "status_counts": {
             "completed": len(completed_slots),
             "failed": len(failed_slots),
@@ -1436,15 +1605,24 @@ def generate_campaign_report(
     if manifest is not None:
         if not manifest.manifest_hash:
             if strict_manifest:
-                raise ValueError("Campaign manifest lacks a manifest_hash. Manifest integrity cannot be verified in strict mode.")
+                raise ValueError(
+                    "Campaign manifest lacks a manifest_hash. Manifest integrity cannot be verified in strict mode."
+                )
         elif not manifest.verify_integrity():
-            raise ValueError(f"Campaign manifest integrity verification failed: manifest_hash {manifest.manifest_hash} does not match computed plan hash.")
+            raise ValueError(
+                f"Campaign manifest integrity verification failed: manifest_hash {manifest.manifest_hash} does not match computed plan hash."
+            )
 
     active_slots: List[CampaignSlot] = []
 
     # 1. Harvest slots
     if slots:
-        active_slots = [CampaignSlot.from_dict(s.to_dict()) if isinstance(s, CampaignSlot) else CampaignSlot.from_dict(s) for s in slots]
+        active_slots = [
+            CampaignSlot.from_dict(s.to_dict())
+            if isinstance(s, CampaignSlot)
+            else CampaignSlot.from_dict(s)
+            for s in slots
+        ]
     elif manifest:
         active_slots = [CampaignSlot.from_dict(s.to_dict()) for s in manifest.slots]
 
@@ -1456,16 +1634,21 @@ def generate_campaign_report(
         all_runs = list(runs)
     elif snapshot is not None:
         if effective_cid:
-            all_runs = [dict(r) for r in snapshot.runs if r.get("manifest_id") == effective_cid]
+            all_runs = [
+                dict(r) for r in snapshot.runs if r.get("manifest_id") == effective_cid
+            ]
         else:
             all_runs = [dict(r) for r in snapshot.runs]
     elif conn is not None or db_path is not None:
         db_conn = conn or ledger.get_connection(db_path)
-        should_close = (conn is None)
+        should_close = conn is None
         try:
             cursor = db_conn.cursor()
             if effective_cid:
-                cursor.execute("SELECT * FROM runs WHERE manifest_id = ? ORDER BY id", (effective_cid,))
+                cursor.execute(
+                    "SELECT * FROM runs WHERE manifest_id = ? ORDER BY id",
+                    (effective_cid,),
+                )
             else:
                 cursor.execute("SELECT * FROM runs ORDER BY id")
             all_runs = [dict(r) for r in cursor.fetchall()]
@@ -1485,7 +1668,11 @@ def generate_campaign_report(
         slot_id = str(parsed_notes.get("slot_id") or "")
         if not slot_id and r.get("id"):
             slot_id = f"run_{r.get('id')}_{r.get('task_id')}_{r.get('arm')}"
-        intended_cond = str(parsed_notes.get("intended_cache_condition") or parsed_notes.get("cache_condition") or "cold")
+        intended_cond = str(
+            parsed_notes.get("intended_cache_condition")
+            or parsed_notes.get("cache_condition")
+            or "cold"
+        )
         observed_cond = str(parsed_notes.get("observed_cache_condition") or "unknown")
         order = int(parsed_notes.get("planned_order") or r.get("id") or 1)
 
@@ -1568,29 +1755,41 @@ def generate_campaign_report(
                     cand_task != target_slot.task_id
                     or cand_arm != target_slot.arm.lower()
                     or cand_rep != target_slot.repetition_index
-                    or (cand_model is not None and target_slot.model and cand_model != target_slot.model.lower())
-                    or (cand_cache and target_slot.cache_condition and cand_cache != target_slot.cache_condition)
+                    or (
+                        cand_model is not None
+                        and target_slot.model
+                        and cand_model != target_slot.model.lower()
+                    )
+                    or (
+                        cand_cache
+                        and target_slot.cache_condition
+                        and cand_cache != target_slot.cache_condition
+                    )
                 )
 
                 if is_mismatch:
-                    reconciliation_issues["mismatched_runs"].append({
-                        "run_id": r.get("id"),
-                        "slot_id": cand_id,
-                        "task_id": r.get("task_id"),
-                        "expected_task_id": target_slot.task_id,
-                        "model": r.get("model"),
-                        "expected_model": target_slot.model,
-                        "reason": "configuration_mismatch",
-                    })
+                    reconciliation_issues["mismatched_runs"].append(
+                        {
+                            "run_id": r.get("id"),
+                            "slot_id": cand_id,
+                            "task_id": r.get("task_id"),
+                            "expected_task_id": target_slot.task_id,
+                            "model": r.get("model"),
+                            "expected_model": target_slot.model,
+                            "reason": "configuration_mismatch",
+                        }
+                    )
                     continue
 
                 if cand_id in reconciled_slot_ids:
                     # Finding 4: Flag duplicate execution of scheduled slot
-                    reconciliation_issues["duplicate_runs"].append({
-                        "run_id": r.get("id"),
-                        "slot_id": cand_id,
-                        "reason": "duplicate_slot_execution",
-                    })
+                    reconciliation_issues["duplicate_runs"].append(
+                        {
+                            "run_id": r.get("id"),
+                            "slot_id": cand_id,
+                            "reason": "duplicate_slot_execution",
+                        }
+                    )
                     continue
 
                 reconciled_slot_ids.add(cand_id)
@@ -1614,16 +1813,20 @@ def generate_campaign_report(
                 target_slot.evidence_ref = s_candidate.evidence_ref
                 target_slot.evidence_hash = s_candidate.evidence_hash
                 target_slot.notes = s_candidate.notes
-                target_slot.observed_cache_condition = s_candidate.observed_cache_condition
+                target_slot.observed_cache_condition = (
+                    s_candidate.observed_cache_condition
+                )
             else:
                 # Finding 4: Unscheduled run; do NOT silently append to scheduled active_slots!
-                reconciliation_issues["unscheduled_runs"].append({
-                    "run_id": r.get("id"),
-                    "slot_id": cand_id,
-                    "task_id": r.get("task_id"),
-                    "arm": r.get("arm"),
-                    "reason": "unscheduled_run",
-                })
+                reconciliation_issues["unscheduled_runs"].append(
+                    {
+                        "run_id": r.get("id"),
+                        "slot_id": cand_id,
+                        "task_id": r.get("task_id"),
+                        "arm": r.get("arm"),
+                        "reason": "unscheduled_run",
+                    }
+                )
 
         reconciliation_issues["has_schedule_violations"] = bool(
             reconciliation_issues["duplicate_runs"]
@@ -1637,7 +1840,11 @@ def generate_campaign_report(
     # REP-04: Honest empty state if no slots exist
     if not active_slots:
         return {
-            "campaign_id": (manifest.campaign_id if manifest else (effective_cid or "empty_campaign")),
+            "campaign_id": (
+                manifest.campaign_id
+                if manifest
+                else (effective_cid or "empty_campaign")
+            ),
             "status": "empty",
             "has_measured_data": False,
             "is_demo_report": False,
@@ -1684,8 +1891,10 @@ def generate_campaign_report(
     tasks = sorted(list(set(s.task_id for s in active_slots)))
 
     # Identify cache conditions (REP-09)
-    cache_conditions_present = sorted(list(set(s.cache_condition for s in active_slots)))
-    has_multiple_strata = (len(cache_conditions_present) > 1)
+    cache_conditions_present = sorted(
+        list(set(s.cache_condition for s in active_slots))
+    )
+    has_multiple_strata = len(cache_conditions_present) > 1
 
     # Precompute empirical eligibility once per slot (reusing snapshot provenance when available)
     empirical_cache = _precompute_slot_empirical_map(
@@ -1729,24 +1938,82 @@ def generate_campaign_report(
     if pooling_method == "macro_average" and len(tasks) > 1:
         macro_arms: Dict[str, Any] = {}
         for arm in arms:
-            arm_task_means = [by_task[t]["arms"][arm]["mean_cost_usd"] for t in tasks if by_task[t]["arms"][arm]["mean_cost_usd"] is not None]
-            arm_task_inputs = [by_task[t]["arms"][arm]["mean_input_tokens"] for t in tasks if by_task[t]["arms"][arm]["mean_input_tokens"] is not None]
-            arm_task_outputs = [by_task[t]["arms"][arm]["mean_output_tokens"] for t in tasks if by_task[t]["arms"][arm]["mean_output_tokens"] is not None]
-            arm_task_totals = [by_task[t]["arms"][arm]["mean_total_tokens"] for t in tasks if by_task[t]["arms"][arm]["mean_total_tokens"] is not None]
-            arm_task_successes = [by_task[t]["arms"][arm]["verified_success_rate"] for t in tasks if by_task[t]["arms"][arm]["verified_success_rate"] is not None]
-            arm_task_attempts = [by_task[t]["arms"][arm]["attempt_success_rate"] for t in tasks if by_task[t]["arms"][arm]["attempt_success_rate"] is not None]
-            arm_task_evals = [by_task[t]["arms"][arm]["evaluated_success_rate"] for t in tasks if by_task[t]["arms"][arm]["evaluated_success_rate"] is not None]
-            arm_task_covs = [by_task[t]["arms"][arm]["evaluation_coverage"] for t in tasks if by_task[t]["arms"][arm]["evaluation_coverage"] is not None]
+            arm_task_means = [
+                by_task[t]["arms"][arm]["mean_cost_usd"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["mean_cost_usd"] is not None
+            ]
+            arm_task_inputs = [
+                by_task[t]["arms"][arm]["mean_input_tokens"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["mean_input_tokens"] is not None
+            ]
+            arm_task_outputs = [
+                by_task[t]["arms"][arm]["mean_output_tokens"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["mean_output_tokens"] is not None
+            ]
+            arm_task_totals = [
+                by_task[t]["arms"][arm]["mean_total_tokens"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["mean_total_tokens"] is not None
+            ]
+            arm_task_successes = [
+                by_task[t]["arms"][arm]["verified_success_rate"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["verified_success_rate"] is not None
+            ]
+            arm_task_attempts = [
+                by_task[t]["arms"][arm]["attempt_success_rate"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["attempt_success_rate"] is not None
+            ]
+            arm_task_evals = [
+                by_task[t]["arms"][arm]["evaluated_success_rate"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["evaluated_success_rate"] is not None
+            ]
+            arm_task_covs = [
+                by_task[t]["arms"][arm]["evaluation_coverage"]
+                for t in tasks
+                if by_task[t]["arms"][arm]["evaluation_coverage"] is not None
+            ]
 
             macro_arms[arm] = dict(overall_summary["arms"][arm])
-            macro_arms[arm]["mean_cost_usd"] = (sum(arm_task_means) / len(arm_task_means)) if arm_task_means else None
-            macro_arms[arm]["mean_input_tokens"] = (sum(arm_task_inputs) / len(arm_task_inputs)) if arm_task_inputs else None
-            macro_arms[arm]["mean_output_tokens"] = (sum(arm_task_outputs) / len(arm_task_outputs)) if arm_task_outputs else None
-            macro_arms[arm]["mean_total_tokens"] = (sum(arm_task_totals) / len(arm_task_totals)) if arm_task_totals else None
-            macro_arms[arm]["verified_success_rate"] = (sum(arm_task_successes) / len(arm_task_successes)) if arm_task_successes else None
-            macro_arms[arm]["attempt_success_rate"] = (sum(arm_task_attempts) / len(arm_task_attempts)) if arm_task_attempts else None
-            macro_arms[arm]["evaluated_success_rate"] = (sum(arm_task_evals) / len(arm_task_evals)) if arm_task_evals else None
-            macro_arms[arm]["evaluation_coverage"] = (sum(arm_task_covs) / len(arm_task_covs)) if arm_task_covs else None
+            macro_arms[arm]["mean_cost_usd"] = (
+                (sum(arm_task_means) / len(arm_task_means)) if arm_task_means else None
+            )
+            macro_arms[arm]["mean_input_tokens"] = (
+                (sum(arm_task_inputs) / len(arm_task_inputs))
+                if arm_task_inputs
+                else None
+            )
+            macro_arms[arm]["mean_output_tokens"] = (
+                (sum(arm_task_outputs) / len(arm_task_outputs))
+                if arm_task_outputs
+                else None
+            )
+            macro_arms[arm]["mean_total_tokens"] = (
+                (sum(arm_task_totals) / len(arm_task_totals))
+                if arm_task_totals
+                else None
+            )
+            macro_arms[arm]["verified_success_rate"] = (
+                (sum(arm_task_successes) / len(arm_task_successes))
+                if arm_task_successes
+                else None
+            )
+            macro_arms[arm]["attempt_success_rate"] = (
+                (sum(arm_task_attempts) / len(arm_task_attempts))
+                if arm_task_attempts
+                else None
+            )
+            macro_arms[arm]["evaluated_success_rate"] = (
+                (sum(arm_task_evals) / len(arm_task_evals)) if arm_task_evals else None
+            )
+            macro_arms[arm]["evaluation_coverage"] = (
+                (sum(arm_task_covs) / len(arm_task_covs)) if arm_task_covs else None
+            )
 
         overall_summary["arms"] = macro_arms
         # Recalculate savings under macro averages
@@ -1763,11 +2030,15 @@ def generate_campaign_report(
         task_paired_diffs = [
             by_task[t]["paired_differences"]["mean_paired_cost_difference_usd"]
             for t in tasks
-            if by_task[t].get("paired_differences") and by_task[t]["paired_differences"].get("mean_paired_cost_difference_usd") is not None
+            if by_task[t].get("paired_differences")
+            and by_task[t]["paired_differences"].get("mean_paired_cost_difference_usd")
+            is not None
         ]
         if task_paired_diffs and overall_summary.get("paired_differences"):
             macro_paired_mean = sum(task_paired_diffs) / len(task_paired_diffs)
-            overall_summary["paired_differences"]["mean_paired_cost_difference_usd"] = macro_paired_mean
+            overall_summary["paired_differences"]["mean_paired_cost_difference_usd"] = (
+                macro_paired_mean
+            )
             overall_summary["paired_differences"]["pooling_method"] = "macro_average"
 
     pooling_desc = (
@@ -1785,7 +2056,9 @@ def generate_campaign_report(
         )
 
     return {
-        "campaign_id": manifest.campaign_id if manifest else (effective_cid or "ad_hoc_campaign"),
+        "campaign_id": manifest.campaign_id
+        if manifest
+        else (effective_cid or "ad_hoc_campaign"),
         "has_measured_data": overall_summary["has_measured_data"],
         "is_demo_report": overall_summary.get("is_demo_report", False),
         "measured_runs_count": overall_summary.get("measured_runs_count", 0),
@@ -1824,6 +2097,7 @@ def generate_campaign_report(
 # ---------------------------------------------------------------------------
 # Multi-Dimensional Benchmark Scoring Rubric (TSK-025)
 # ---------------------------------------------------------------------------
+
 
 def score_workspace(
     workspace_path: Path,
@@ -1872,7 +2146,12 @@ def score_workspace(
             py_files.append(workspace_path)
         elif workspace_path.is_dir():
             for root, dirs, files in os.walk(workspace_path):
-                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__", "venv")]
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if not d.startswith(".")
+                    and d not in ("node_modules", "__pycache__", "venv")
+                ]
                 for f in files:
                     if f.endswith(".py"):
                         py_files.append(Path(root) / f)
@@ -1932,6 +2211,7 @@ def score_workspace(
     if target_files is None:
         process = 5
     else:
+
         def _norm_path(p_str: str) -> str:
             p = Path(p_str)
             if p.is_absolute():
@@ -1984,6 +2264,7 @@ def score_workspace(
 # Blind A/B Judge & Quality CI (TSK-026)
 # ---------------------------------------------------------------------------
 
+
 def prepare_blind_ab_packet(
     campaign_id: str,
     task_id: str,
@@ -1998,13 +2279,17 @@ def prepare_blind_ab_packet(
     - Redacts case-insensitive tokens 'icm', 'baseline', 'governed'
     - Deterministically assigns arms to Arm_Alpha and Arm_Beta based on seed
     """
+
     def _sanitize_diff(raw_diff: str) -> str:
         lines = raw_diff.splitlines(keepends=True)
         chunks: List[List[str]] = []
         current_chunk: List[str] = []
 
         for line in lines:
-            if line.startswith("diff --git ") or (not any(c and c[0].startswith("diff --git ") for c in chunks) and line.startswith("--- a/")):
+            if line.startswith("diff --git ") or (
+                not any(c and c[0].startswith("diff --git ") for c in chunks)
+                and line.startswith("--- a/")
+            ):
                 if current_chunk:
                     chunks.append(current_chunk)
                 current_chunk = [line]
@@ -2016,10 +2301,15 @@ def prepare_blind_ab_packet(
         filtered_chunks: List[str] = []
         for chunk in chunks:
             chunk_head = "".join(chunk[:6])
-            if any(p in chunk_head for p in ("tasks/TSK-", "tasks\\TSK-", ".agents/", ".agents\\")):
+            if any(
+                p in chunk_head
+                for p in ("tasks/TSK-", "tasks\\TSK-", ".agents/", ".agents\\")
+            ):
                 continue
             chunk_text = "".join(chunk)
-            redacted = re.sub(r"(?i)\b(icm|baseline|governed)\b", "[ARM_REDACTED]", chunk_text)
+            redacted = re.sub(
+                r"(?i)\b(icm|baseline|governed)\b", "[ARM_REDACTED]", chunk_text
+            )
             filtered_chunks.append(redacted)
 
         return "".join(filtered_chunks).strip()
@@ -2045,7 +2335,13 @@ def prepare_blind_ab_packet(
         "blind_packet": {
             "Arm_Alpha": arm_alpha_diff,
             "Arm_Beta": arm_beta_diff,
-            "dimensions": ["correctness", "engineering", "maintainability", "process", "design"],
+            "dimensions": [
+                "correctness",
+                "engineering",
+                "maintainability",
+                "process",
+                "design",
+            ],
         },
         "sealed_key": {
             "Arm_Alpha": alpha_arm,
@@ -2063,7 +2359,14 @@ def compute_quality_ci(
     Compute mean paired delta (governed - baseline) and 95% bootstrap confidence interval
     for each numeric rubric dimension across paired task runs (TSK-026).
     """
-    dimensions = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
+    dimensions = [
+        "correctness",
+        "engineering",
+        "maintainability",
+        "process",
+        "design",
+        "normalized_pct",
+    ]
     results: Dict[str, Any] = {}
     if iterations < 1:
         raise ValueError("iterations must be positive")
@@ -2110,47 +2413,137 @@ def compute_quality_ci(
 # CLI Command Interface
 # ---------------------------------------------------------------------------
 
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Campaign Matrix Planner & Report Generator (Phase 4)")
-    subparsers = parser.add_subparsers(dest="command", help="Campaign command to execute")
+    parser = argparse.ArgumentParser(
+        description="Campaign Matrix Planner & Report Generator (Phase 4)"
+    )
+    subparsers = parser.add_subparsers(
+        dest="command", help="Campaign command to execute"
+    )
 
     # Command: plan
-    plan_parser = subparsers.add_parser("plan", help="Generate immutable campaign evaluation matrix (REP-01)")
-    plan_parser.add_argument("--tasks", required=True, help="Comma-separated task IDs (e.g. BENCH-001,BENCH-002)")
-    plan_parser.add_argument("--arms", default="baseline,icm", help="Comma-separated arms (default: baseline,icm)")
-    plan_parser.add_argument("--repetitions", type=int, default=1, help="Repetitions per task-arm slot")
-    plan_parser.add_argument("--start-repetition", type=int, default=1, help="Starting repetition index (default: 1)")
-    plan_parser.add_argument("--seed", type=int, default=42, help="Seed for randomized arm ordering")
-    plan_parser.add_argument("--cache-conditions", default="cold", help="Comma-separated cache conditions (cold,warm)")
-    plan_parser.add_argument("--model", default="gemini-2.5-pro", help="Target model identifier")
-    plan_parser.add_argument("--output", default="campaign_manifest.json", help="Path to write manifest JSON")
+    plan_parser = subparsers.add_parser(
+        "plan", help="Generate immutable campaign evaluation matrix (REP-01)"
+    )
+    plan_parser.add_argument(
+        "--tasks",
+        required=True,
+        help="Comma-separated task IDs (e.g. BENCH-001,BENCH-002)",
+    )
+    plan_parser.add_argument(
+        "--arms",
+        default="baseline,icm",
+        help="Comma-separated arms (default: baseline,icm)",
+    )
+    plan_parser.add_argument(
+        "--repetitions", type=int, default=1, help="Repetitions per task-arm slot"
+    )
+    plan_parser.add_argument(
+        "--start-repetition",
+        type=int,
+        default=1,
+        help="Starting repetition index (default: 1)",
+    )
+    plan_parser.add_argument(
+        "--seed", type=int, default=42, help="Seed for randomized arm ordering"
+    )
+    plan_parser.add_argument(
+        "--cache-conditions",
+        default="cold",
+        help="Comma-separated cache conditions (cold,warm)",
+    )
+    plan_parser.add_argument(
+        "--model", default="gemini-2.5-pro", help="Target model identifier"
+    )
+    plan_parser.add_argument(
+        "--output", default="campaign_manifest.json", help="Path to write manifest JSON"
+    )
 
     # Command: plan-batch (alias/wrapper for plan)
-    plan_batch_parser = subparsers.add_parser("plan-batch", help="Alias for 'plan': generate immutable campaign evaluation matrix (REP-01)")
-    plan_batch_parser.add_argument("--tasks", required=True, help="Comma-separated task IDs (e.g. BENCH-001,BENCH-002)")
-    plan_batch_parser.add_argument("--arms", default="baseline,icm", help="Comma-separated arms (default: baseline,icm)")
-    plan_batch_parser.add_argument("--repetitions", type=int, default=1, help="Repetitions per task-arm slot")
-    plan_batch_parser.add_argument("--start-repetition", type=int, default=1, help="Starting repetition index (default: 1)")
-    plan_batch_parser.add_argument("--seed", type=int, default=42, help="Seed for randomized arm ordering")
-    plan_batch_parser.add_argument("--cache-conditions", default="cold", help="Comma-separated cache conditions (cold,warm)")
-    plan_batch_parser.add_argument("--model", default="gemini-2.5-pro", help="Target model identifier")
-    plan_batch_parser.add_argument("--output", default="campaign_manifest.json", help="Path to write manifest JSON")
+    plan_batch_parser = subparsers.add_parser(
+        "plan-batch",
+        help="Alias for 'plan': generate immutable campaign evaluation matrix (REP-01)",
+    )
+    plan_batch_parser.add_argument(
+        "--tasks",
+        required=True,
+        help="Comma-separated task IDs (e.g. BENCH-001,BENCH-002)",
+    )
+    plan_batch_parser.add_argument(
+        "--arms",
+        default="baseline,icm",
+        help="Comma-separated arms (default: baseline,icm)",
+    )
+    plan_batch_parser.add_argument(
+        "--repetitions", type=int, default=1, help="Repetitions per task-arm slot"
+    )
+    plan_batch_parser.add_argument(
+        "--start-repetition",
+        type=int,
+        default=1,
+        help="Starting repetition index (default: 1)",
+    )
+    plan_batch_parser.add_argument(
+        "--seed", type=int, default=42, help="Seed for randomized arm ordering"
+    )
+    plan_batch_parser.add_argument(
+        "--cache-conditions",
+        default="cold",
+        help="Comma-separated cache conditions (cold,warm)",
+    )
+    plan_batch_parser.add_argument(
+        "--model", default="gemini-2.5-pro", help="Target model identifier"
+    )
+    plan_batch_parser.add_argument(
+        "--output", default="campaign_manifest.json", help="Path to write manifest JSON"
+    )
 
     # Command: execute-batch
-    exec_parser = subparsers.add_parser("execute-batch", help="Execute campaign batch in ascending planned_order via live runner (REP-01/REP-02)")
-    exec_parser.add_argument("--manifest", required=True, help="Path to campaign manifest JSON")
+    exec_parser = subparsers.add_parser(
+        "execute-batch",
+        help="Execute campaign batch in ascending planned_order via live runner (REP-01/REP-02)",
+    )
+    exec_parser.add_argument(
+        "--manifest", required=True, help="Path to campaign manifest JSON"
+    )
     exec_parser.add_argument("--db", default=None, help="Path to SQLite database")
-    exec_parser.add_argument("--dry-run", action="store_true", help="Print ordered execution plan without any provider calls")
-    exec_parser.add_argument("--cli", default="agy", help="CLI executable for live runs (default: agy)")
-    exec_parser.add_argument("--timeout", type=int, default=180, help="Timeout seconds per run (default: 180)")
-    exec_parser.add_argument("--max-workers", type=int, default=1, help="Maximum concurrent disjoint (model, task_id) chains (default: 1)")
+    exec_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print ordered execution plan without any provider calls",
+    )
+    exec_parser.add_argument(
+        "--cli", default="agy", help="CLI executable for live runs (default: agy)"
+    )
+    exec_parser.add_argument(
+        "--timeout",
+        type=int,
+        default=180,
+        help="Timeout seconds per run (default: 180)",
+    )
+    exec_parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=1,
+        help="Maximum concurrent disjoint (model, task_id) chains (default: 1)",
+    )
 
     # Command: report
-    report_parser = subparsers.add_parser("report", help="Generate campaign report from manifest or database")
+    report_parser = subparsers.add_parser(
+        "report", help="Generate campaign report from manifest or database"
+    )
     report_parser.add_argument("--manifest", help="Path to campaign manifest JSON")
     report_parser.add_argument("--db", help="Path to SQLite database")
-    report_parser.add_argument("--campaign-id", help="Filter runs in database to a specific campaign ID")
-    report_parser.add_argument("--pooling", choices=["macro_average", "micro_sum"], default="macro_average", help="Task pooling methodology")
+    report_parser.add_argument(
+        "--campaign-id", help="Filter runs in database to a specific campaign ID"
+    )
+    report_parser.add_argument(
+        "--pooling",
+        choices=["macro_average", "micro_sum"],
+        default="macro_average",
+        help="Task pooling methodology",
+    )
     report_parser.add_argument("--output", help="Optional path to write report JSON")
 
     args = parser.parse_args()
@@ -2171,7 +2564,9 @@ def main() -> None:
         )
         out_p = Path(args.output)
         manifest.save(out_p)
-        print(f"✓ Campaign manifest created with {len(manifest.slots)} scheduled slots: {out_p.resolve()}")
+        print(
+            f"✓ Campaign manifest created with {len(manifest.slots)} scheduled slots: {out_p.resolve()}"
+        )
         print(f"  Manifest SHA-256: {manifest.manifest_hash}")
 
     elif args.command == "execute-batch":
@@ -2201,7 +2596,9 @@ def main() -> None:
                 f"✓ Executed {result['executed_count']}/{result['total_slots']} slots "
                 f"for campaign {result['manifest_id']}: {result['status_counts']}"
             )
-            print(f"  Manifest updated with per-slot outcomes: {manifest_path.resolve()}")
+            print(
+                f"  Manifest updated with per-slot outcomes: {manifest_path.resolve()}"
+            )
 
     elif args.command == "report":
         manifest = None

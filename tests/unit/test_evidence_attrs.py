@@ -2,6 +2,7 @@ import subprocess
 import pytest
 from pathlib import Path
 
+
 def test_evidence_gitattributes_unset():
     """Verify that experiments/evidence/*.ndjson files are treated as binary (-text)."""
     gitattr_file = Path(".gitattributes")
@@ -18,7 +19,11 @@ def test_evidence_gitattributes_unset():
             stdin=subprocess.DEVNULL,
         )
         if res.returncode == 0:
-            assert "unset" in res.stdout or "-text" in res.stdout or "unspecified" not in res.stdout
+            assert (
+                "unset" in res.stdout
+                or "-text" in res.stdout
+                or "unspecified" not in res.stdout
+            )
     except OSError:
         pass  # Subprocess invocation handles vary on Windows test runners
 

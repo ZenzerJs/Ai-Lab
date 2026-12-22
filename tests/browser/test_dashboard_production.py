@@ -31,7 +31,9 @@ DASHBOARD_DIR = REPO_ROOT / "dashboard"
 DATA_JSON = DASHBOARD_DIR / "public" / "data.json"
 
 
-def _server_available(host: str = "localhost", port: int = 4173, timeout: float = 1.0) -> bool:
+def _server_available(
+    host: str = "localhost", port: int = 4173, timeout: float = 1.0
+) -> bool:
     """Check whether a TCP port is accepting connections."""
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -49,6 +51,7 @@ def _load_data_json() -> dict:
 # ---------------------------------------------------------------------------
 # Snapshot integrity tests (no browser needed — pure Python)
 # ---------------------------------------------------------------------------
+
 
 class TestSnapshotIntegrity:
     """Assert data.json structure invariants are correct before any browser."""
@@ -108,6 +111,7 @@ class TestSnapshotIntegrity:
     def test_generated_at_is_iso_timestamp(self):
         data = _load_data_json()
         from datetime import datetime
+
         ts = data.get("generated_at", "")
         assert ts, "generated_at is missing"
         # Should parse without error
@@ -119,7 +123,10 @@ class TestSnapshotIntegrity:
         raw = json.dumps(data)
         # Evidence paths starting with drive letters or home dirs should not appear
         sensitive_patterns = [
-            "C:\\\\Users\\\\", "/home/", "data/usage.db", ".gemini/",
+            "C:\\\\Users\\\\",
+            "/home/",
+            "data/usage.db",
+            ".gemini/",
         ]
         for pat in sensitive_patterns:
             assert pat not in raw, f"Sensitive path pattern found in data.json: {pat!r}"
@@ -145,6 +152,7 @@ class TestSnapshotIntegrity:
 # Pages workflow regression test (no browser)
 # ---------------------------------------------------------------------------
 
+
 class TestPagesWorkflowRegression:
     """
     Prove that running build_data.py without a local database cannot overwrite
@@ -167,7 +175,10 @@ class TestPagesWorkflowRegression:
             _sys.path.insert(0, scripts_dir)
 
         out_file = tmp_path / "data.json"
-        old_env = {k: _os.environ.get(k) for k in ("AI_LAB_DB_PATH", "AI_LAB_OUTPUT_PATH", "GITHUB_SHA")}
+        old_env = {
+            k: _os.environ.get(k)
+            for k in ("AI_LAB_DB_PATH", "AI_LAB_OUTPUT_PATH", "GITHUB_SHA")
+        }
         try:
             _os.environ["AI_LAB_DB_PATH"] = str(tmp_path / "nonexistent.db")
             _os.environ["AI_LAB_OUTPUT_PATH"] = str(out_file)
@@ -206,7 +217,10 @@ class TestPagesWorkflowRegression:
             _sys.path.insert(0, scripts_dir)
 
         out_file = tmp_path / "data.json"
-        old_env = {k: _os.environ.get(k) for k in ("AI_LAB_DB_PATH", "AI_LAB_OUTPUT_PATH", "GITHUB_SHA")}
+        old_env = {
+            k: _os.environ.get(k)
+            for k in ("AI_LAB_DB_PATH", "AI_LAB_OUTPUT_PATH", "GITHUB_SHA")
+        }
         try:
             _os.environ["AI_LAB_DB_PATH"] = str(tmp_path / "nonexistent.db")
             _os.environ["AI_LAB_OUTPUT_PATH"] = str(out_file)
@@ -242,7 +256,7 @@ class TestPagesWorkflowRegression:
 skip_no_server = pytest.mark.skipif(
     not _server_available(),
     reason="Dashboard server not running on localhost:4173 — run: "
-           "cd dashboard && npm run build && npx serve dist -s --listen 4173",
+    "cd dashboard && npm run build && npx serve dist -s --listen 4173",
 )
 
 
@@ -261,7 +275,9 @@ class TestDashboardBrowserLive:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            pytest.skip("playwright not installed — pip install playwright && playwright install chromium")
+            pytest.skip(
+                "playwright not installed — pip install playwright && playwright install chromium"
+            )
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
@@ -269,7 +285,12 @@ class TestDashboardBrowserLive:
             page = ctx.new_page()
             cls._page = page
             cls._errors: list[str] = []
-            page.on("console", lambda msg: cls._errors.append(msg.text) if msg.type == "error" else None)
+            page.on(
+                "console",
+                lambda msg: (
+                    cls._errors.append(msg.text) if msg.type == "error" else None
+                ),
+            )
             page.goto(f"{BASE_URL}/", wait_until="networkidle", timeout=15000)
             yield page
             browser.close()
@@ -285,7 +306,9 @@ class TestDashboardBrowserLive:
         page = self._page_obj()
         header_text = page.locator("header").inner_text()
         assert header_text, "Header is empty"
-        assert page.locator(".snapshot-label").count() > 0, "Snapshot date badge missing"
+        assert page.locator(".snapshot-label").count() > 0, (
+            "Snapshot date badge missing"
+        )
 
     def test_tabs_render(self):
         page = self._page_obj()
@@ -295,16 +318,18 @@ class TestDashboardBrowserLive:
                 nav_link.first.click()
                 page.wait_for_timeout(300)
                 main_el = page.locator("#main-content")
-                assert main_el.inner_text().strip(), f"View '{dest}' rendered empty content"
+                assert main_el.inner_text().strip(), (
+                    f"View '{dest}' rendered empty content"
+                )
 
     def test_demo_banner_visible_for_fixture_data(self):
         page = self._page_obj()
         data = _load_data_json()
         if data.get("is_demo_report"):
             banner_text = page.locator("body").inner_text()
-            assert any(kw in banner_text.upper() for kw in ("DEMO", "FIXTURE", "NO MEASURED")), (
-                "is_demo_report=True but no demo/fixture indicator visible on page"
-            )
+            assert any(
+                kw in banner_text.upper() for kw in ("DEMO", "FIXTURE", "NO MEASURED")
+            ), "is_demo_report=True but no demo/fixture indicator visible on page"
 
     def test_export_button_downloads_json(self):
         page = self._page_obj()
@@ -341,4 +366,6 @@ class TestDashboardBrowserLive:
         scrollbar_width = page.evaluate(
             "() => getComputedStyle(document.documentElement).scrollbarWidth"
         )
-        assert scrollbar_width == "thin", f"Expected thin themed scrollbar, got {scrollbar_width!r}"
+        assert scrollbar_width == "thin", (
+            f"Expected thin themed scrollbar, got {scrollbar_width!r}"
+        )

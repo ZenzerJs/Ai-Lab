@@ -8,7 +8,10 @@ import runner
 
 BENCH_002_DIR = runner.WORKSPACE_ROOT / "benchmarks" / "BENCH-002"
 BASELINE_EXP006_NDJSON = (
-    runner.WORKSPACE_ROOT / "experiments" / "evidence" / "live_EXP-006_baseline_run1_1791066412.ndjson"
+    runner.WORKSPACE_ROOT
+    / "experiments"
+    / "evidence"
+    / "live_EXP-006_baseline_run1_1791066412.ndjson"
 )
 
 
@@ -38,31 +41,37 @@ class _MutatingFailureAdapter(runner.OfflineExecutionAdapter):
             "class ApiClient:\n    def __init__(self, server): pass\n    def fetch_items_page(self, page=1, page_size=10): raise RuntimeError('broken')\n",
             encoding="utf-8",
         )
-        (self.workspace_path / "rogue.py").write_text("# stray file left by failing agent\n", encoding="utf-8")
+        (self.workspace_path / "rogue.py").write_text(
+            "# stray file left by failing agent\n", encoding="utf-8"
+        )
 
         events = [
-            json.dumps({
-                "event": "step_update",
-                "step_update": {
-                    "step_index": 1,
-                    "state": "DONE",
-                    "step_type": "tool",
-                    "tool_name": "write_to_file",
-                    "tool_info": {"parameters": {"TargetFile": "rogue.py"}},
-                },
-            }),
-            json.dumps({
-                "event": "run_complete",
-                "num_turns": 2,
-                "duration_seconds": 3.5,
-                "usage": {
-                    "input_tokens": 1200,
-                    "output_tokens": 250,
-                    "thinking_tokens": 0,
-                    "cache_read_tokens": 0,
-                    "total_tokens": 1450,
-                },
-            }),
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": 1,
+                        "state": "DONE",
+                        "step_type": "tool",
+                        "tool_name": "write_to_file",
+                        "tool_info": {"parameters": {"TargetFile": "rogue.py"}},
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "event": "run_complete",
+                    "num_turns": 2,
+                    "duration_seconds": 3.5,
+                    "usage": {
+                        "input_tokens": 1200,
+                        "output_tokens": 250,
+                        "thinking_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "total_tokens": 1450,
+                    },
+                }
+            ),
         ]
         return runner.ExecutionResult(
             execution_status="completed",
@@ -168,7 +177,9 @@ def test_rollback_and_provenance_on_failed_bench002(tmp_path: Path):
         conn.close()
 
 
-def test_rollback_disabled_preserves_modified_workspace_and_omits_rollback_event(tmp_path: Path):
+def test_rollback_disabled_preserves_modified_workspace_and_omits_rollback_event(
+    tmp_path: Path,
+):
     """Verify rollback_on_failure=False retains broken edits and omits rollback event."""
     db_file = tmp_path / "no_rollback.db"
     conn = ledger.get_connection(db_file)
@@ -224,7 +235,9 @@ def test_rollback_disabled_preserves_modified_workspace_and_omits_rollback_event
         conn.close()
 
 
-def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Path, monkeypatch):
+def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(
+    tmp_path: Path, monkeypatch
+):
     """
     Verify run_benchmark_live invokes agy CLI with expected flags, writes LF NDJSON evidence,
     parses tokens + tool_metrics, rolls back failing workspace, marks unpriced model as
@@ -291,7 +304,9 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
     assert res["tool_metrics"]["loop_detected"] is True
 
     # Evidence file saved with pure LF endings
-    ev_files = list(evidence_dir.glob("live_BENCH-002_unpriced-model-x_icm_run1_*.ndjson"))
+    ev_files = list(
+        evidence_dir.glob("live_BENCH-002_unpriced-model-x_icm_run1_*.ndjson")
+    )
     assert len(ev_files) == 1
     assert b"\r\n" not in ev_files[0].read_bytes()
 
@@ -300,7 +315,9 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
 
     # Verify DB run and run_events
     conn = ledger.get_connection(db_file)
-    row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (res["run_id"],)).fetchone())
+    row = dict(
+        conn.execute("SELECT * FROM runs WHERE id = ?", (res["run_id"],)).fetchone()
+    )
     assert row["tool_calls_count"] == 61
     assert row["tool_errors_count"] == 3
     assert row["max_consecutive_tool_streak"] == 7
@@ -319,7 +336,9 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
     conn.close()
 
 
-def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_reset(tmp_path: Path, monkeypatch):
+def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_reset(
+    tmp_path: Path, monkeypatch
+):
     """
     Verify icm_staged Phase 1 -> Phase 2 execution against BENCH-002 where Phase 2
     leaves broken edits and exits non-zero (or fails evaluator): workspace rolls back
@@ -334,44 +353,67 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
     p1_ndjson = (
         "\n".join(
             [
-                json.dumps({
-                    "event": "step_update",
-                    "step_update": {
-                        "step_index": 1,
-                        "state": "DONE",
-                        "step_type": "agent_response",
-                        "usage": {"input_tokens": 3000, "output_tokens": 60, "cache_read_tokens": 0},
-                    },
-                }),
-                json.dumps({
-                    "event": "step_update",
-                    "step_update": {
-                        "step_index": 2,
-                        "state": "DONE",
-                        "step_type": "tool",
-                        "tool_name": "read_file",
-                        "tool_info": {"parameters": {"TargetFile": "api_server.py"}},
-                    },
-                }),
-                json.dumps({
-                    "event": "step_update",
-                    "step_update": {
-                        "step_index": 3,
-                        "state": "DONE",
-                        "step_type": "agent_response",
-                        "usage": {"input_tokens": 1000, "output_tokens": 80, "cache_read_tokens": 3200},
-                    },
-                }),
-                json.dumps({
-                    "event": "result",
-                    "result": {
-                        "status": "SUCCESS",
-                        "response": "### Target Files\n- api_server.py\n- api_client.py\n### Verify Command\npytest -q --tb=short",
-                        "duration_seconds": 2.0,
-                        "num_turns": 2,
-                        "usage": {"input_tokens": 4000, "output_tokens": 140, "cache_read_tokens": 3200, "total_tokens": 7340},
-                    },
-                }),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 1,
+                            "state": "DONE",
+                            "step_type": "agent_response",
+                            "usage": {
+                                "input_tokens": 3000,
+                                "output_tokens": 60,
+                                "cache_read_tokens": 0,
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 2,
+                            "state": "DONE",
+                            "step_type": "tool",
+                            "tool_name": "read_file",
+                            "tool_info": {
+                                "parameters": {"TargetFile": "api_server.py"}
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 3,
+                            "state": "DONE",
+                            "step_type": "agent_response",
+                            "usage": {
+                                "input_tokens": 1000,
+                                "output_tokens": 80,
+                                "cache_read_tokens": 3200,
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "status": "SUCCESS",
+                            "response": "### Target Files\n- api_server.py\n- api_client.py\n### Verify Command\npytest -q --tb=short",
+                            "duration_seconds": 2.0,
+                            "num_turns": 2,
+                            "usage": {
+                                "input_tokens": 4000,
+                                "output_tokens": 140,
+                                "cache_read_tokens": 3200,
+                                "total_tokens": 7340,
+                            },
+                        },
+                    }
+                ),
             ]
         )
         + "\n"
@@ -380,35 +422,50 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
     p2_ndjson = (
         "\n".join(
             [
-                json.dumps({
-                    "event": "step_update",
-                    "step_update": {
-                        "step_index": 1,
-                        "state": "DONE",
-                        "step_type": "agent_response",
-                        "usage": {"input_tokens": 1800, "output_tokens": 40, "cache_read_tokens": 0},
-                    },
-                }),
-                json.dumps({
-                    "event": "step_update",
-                    "step_update": {
-                        "step_index": 2,
-                        "state": "DONE",
-                        "step_type": "tool",
-                        "tool_name": "write_to_file",
-                        "tool_info": {"parameters": {"TargetFile": "rogue_p2.py"}},
-                    },
-                }),
-                json.dumps({
-                    "event": "result",
-                    "result": {
-                        "status": "ERROR",
-                        "response": "Phase 2 execution failed",
-                        "duration_seconds": 1.5,
-                        "num_turns": 1,
-                        "usage": {"input_tokens": 1800, "output_tokens": 40, "cache_read_tokens": 0, "total_tokens": 1840},
-                    },
-                }),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 1,
+                            "state": "DONE",
+                            "step_type": "agent_response",
+                            "usage": {
+                                "input_tokens": 1800,
+                                "output_tokens": 40,
+                                "cache_read_tokens": 0,
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 2,
+                            "state": "DONE",
+                            "step_type": "tool",
+                            "tool_name": "write_to_file",
+                            "tool_info": {"parameters": {"TargetFile": "rogue_p2.py"}},
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "status": "ERROR",
+                            "response": "Phase 2 execution failed",
+                            "duration_seconds": 1.5,
+                            "num_turns": 1,
+                            "usage": {
+                                "input_tokens": 1800,
+                                "output_tokens": 40,
+                                "cache_read_tokens": 0,
+                                "total_tokens": 1840,
+                            },
+                        },
+                    }
+                ),
             ]
         )
         + "\n"
@@ -421,11 +478,15 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
         if cmd and cmd[0] == "agy":
             captured.append({"cmd": cmd, "cwd": Path(kwargs["cwd"])})
             if len(captured) == 1:
-                return subprocess.CompletedProcess(cmd, returncode=0, stdout=p1_ndjson, stderr=b"")
+                return subprocess.CompletedProcess(
+                    cmd, returncode=0, stdout=p1_ndjson, stderr=b""
+                )
             cwd = Path(kwargs["cwd"])
             (cwd / "rogue_p2.py").write_text("# stray phase 2 file\n", encoding="utf-8")
             (cwd / "api_server.py").write_text("broken = True\n", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, returncode=1, stdout=p2_ndjson, stderr=b"phase2 error")
+            return subprocess.CompletedProcess(
+                cmd, returncode=1, stdout=p2_ndjson, stderr=b"phase2 error"
+            )
         return orig_run(cmd, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_subprocess_run)

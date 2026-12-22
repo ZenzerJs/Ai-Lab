@@ -72,7 +72,9 @@ _RE_GENERIC_SECRET = re.compile(
 _RE_GEMINI_KEY = re.compile(r"AIzaSy[a-zA-Z0-9_-]{30,}")
 _RE_ANTHROPIC_KEY = re.compile(r"sk-ant-[a-zA-Z0-9_-]{20,}")
 _RE_OPENAI_KEY = re.compile(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}")
-_RE_GITHUB_TOKEN = re.compile(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})")
+_RE_GITHUB_TOKEN = re.compile(
+    r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})"
+)
 _RE_PATH_SPLIT = re.compile(r"[\\/]")
 
 
@@ -191,7 +193,13 @@ def to_public_run(
 
 class TelemetryValidationError(ValueError):
     """Raised when telemetry NDJSON syntax or fields are invalid."""
-    def __init__(self, message: str, line_number: Optional[int] = None, event_data: Optional[Dict[str, Any]] = None):
+
+    def __init__(
+        self,
+        message: str,
+        line_number: Optional[int] = None,
+        event_data: Optional[Dict[str, Any]] = None,
+    ):
         super().__init__(message)
         self.line_number = line_number
         self.event_data = event_data
@@ -199,6 +207,7 @@ class TelemetryValidationError(ValueError):
 
 class DuplicateConflictError(ValueError):
     """Raised when an import arrives with an existing import_id but conflicting data."""
+
     pass
 
 
@@ -217,7 +226,7 @@ def reconstruct_total_tokens(
         return None
 
     out = output_tokens or 0
-    has_extra = (cache_read_tokens is not None or thinking_tokens is not None)
+    has_extra = cache_read_tokens is not None or thinking_tokens is not None
 
     # If neither cache nor thinking counters are present, total is simply input + output
     if not has_extra:
@@ -294,7 +303,11 @@ def _extract_target_path(step_update: Dict[str, Any]) -> Optional[str]:
 
 def _is_numeric_nonbool(value: Any) -> bool:
     """Return True if value is a finite int/float and not a bool."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _deduplicate_step_updates(raw_lines: List[Any]) -> List[Dict[str, Any]]:
@@ -350,9 +363,7 @@ def extract_ndjson_tool_metrics(
     """
     raw_lines = _iter_ndjson_lines(stream)
     ordered_steps = _deduplicate_step_updates(raw_lines)
-    tool_steps = [
-        step for step in ordered_steps if step.get("step_type") == "tool"
-    ]
+    tool_steps = [step for step in ordered_steps if step.get("step_type") == "tool"]
 
     tool_calls_count = len(tool_steps)
     tool_errors_count = 0
@@ -362,7 +373,9 @@ def extract_ndjson_tool_metrics(
     events: List[Dict[str, Any]] = []
 
     for seq, step in enumerate(tool_steps, start=1):
-        tool_info = step.get("tool_info") if isinstance(step.get("tool_info"), dict) else {}
+        tool_info = (
+            step.get("tool_info") if isinstance(step.get("tool_info"), dict) else {}
+        )
         tool_name = step.get("tool_name") or tool_info.get("name")
         tool_name_str = str(tool_name) if tool_name else None
         status = str(step.get("state") or step.get("status") or "UNKNOWN")
@@ -382,13 +395,15 @@ def extract_ndjson_tool_metrics(
         if cur_streak > max_streak:
             max_streak = cur_streak
 
-        events.append({
-            "seq": seq,
-            "phase": str(step.get("phase") or "tool"),
-            "tool_name": tool_name_str,
-            "target_path": _extract_target_path(step),
-            "status": status,
-        })
+        events.append(
+            {
+                "seq": seq,
+                "phase": str(step.get("phase") or "tool"),
+                "tool_name": tool_name_str,
+                "target_path": _extract_target_path(step),
+                "status": status,
+            }
+        )
 
     loop_detected = bool(
         max_streak >= streak_threshold or tool_errors_count >= error_threshold
@@ -417,7 +432,8 @@ def extract_ndjson_cache_diagnostics(
     calls: List[Dict[str, Any]] = [
         step["usage"]
         for step in ordered_steps
-        if step.get("step_type") == "agent_response" and isinstance(step.get("usage"), dict)
+        if step.get("step_type") == "agent_response"
+        and isinstance(step.get("usage"), dict)
     ]
 
     llm_calls_count: Optional[int] = len(calls) if calls else None
@@ -502,7 +518,9 @@ def validate_and_parse_telemetry(
     elif isinstance(stream, list):
         lines = stream
     else:
-        raise TelemetryValidationError("Telemetry stream must be a list of strings or a single string")
+        raise TelemetryValidationError(
+            "Telemetry stream must be a list of strings or a single string"
+        )
 
     seen_event_ids: Dict[str, Dict[str, Any]] = {}
     seen_event_lines: set = set()
@@ -547,7 +565,11 @@ def validate_and_parse_telemetry(
             arm = str(event["arm"])
         if "model" in event and event["model"]:
             model = str(event["model"])
-        elif model is None and isinstance(event.get("init"), dict) and event["init"].get("model"):
+        elif (
+            model is None
+            and isinstance(event.get("init"), dict)
+            and event["init"].get("model")
+        ):
             model = str(event["init"]["model"])
         if "timestamp" in event and event["timestamp"]:
             timestamp = str(event["timestamp"])
@@ -560,14 +582,18 @@ def validate_and_parse_telemetry(
         elif isinstance(event.get("usage"), dict):
             if "adapter_name" in event["usage"] and event["usage"]["adapter_name"]:
                 resolved_adapter_name = str(event["usage"]["adapter_name"])
-            elif "cache_accounting" in event["usage"] and event["usage"]["cache_accounting"]:
+            elif (
+                "cache_accounting" in event["usage"]
+                and event["usage"]["cache_accounting"]
+            ):
                 resolved_adapter_name = str(event["usage"]["cache_accounting"])
 
         raw_devin_id = (
             event.get("devin_session_id")
             or event.get("devin_id")
             or (
-                event["devin_session"].get("session_id") or event["devin_session"].get("devin_id")
+                event["devin_session"].get("session_id")
+                or event["devin_session"].get("devin_id")
                 if isinstance(event.get("devin_session"), dict)
                 else None
             )
@@ -580,12 +606,14 @@ def validate_and_parse_telemetry(
                 ridx = int(event["run_index"])
                 if ridx < 0:
                     raise TelemetryValidationError(
-                        f"Line {idx}: 'run_index' cannot be negative ({ridx})", line_number=idx
+                        f"Line {idx}: 'run_index' cannot be negative ({ridx})",
+                        line_number=idx,
                     )
                 run_index = ridx
             except (ValueError, TypeError):
                 raise TelemetryValidationError(
-                    f"Line {idx}: Invalid 'run_index': {event['run_index']}", line_number=idx
+                    f"Line {idx}: Invalid 'run_index': {event['run_index']}",
+                    line_number=idx,
                 )
 
         def _check_int(val: Any, field_name: str) -> Optional[int]:
@@ -711,18 +739,36 @@ def validate_and_parse_telemetry(
             if t and t > num_turns:
                 num_turns = t
 
-            u_obj = event.get("usage") if isinstance(event.get("usage"), dict) else event
+            u_obj = (
+                event.get("usage") if isinstance(event.get("usage"), dict) else event
+            )
             has_turn_usage = any(
                 k in u_obj
-                for k in ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")
+                for k in (
+                    "input_tokens",
+                    "output_tokens",
+                    "thinking_tokens",
+                    "cache_read_tokens",
+                    "total_tokens",
+                )
             )
             if has_turn_usage:
                 turn_u = {
-                    "input_tokens": _check_int(u_obj.get("input_tokens"), "input_tokens"),
-                    "output_tokens": _check_int(u_obj.get("output_tokens"), "output_tokens"),
-                    "thinking_tokens": _check_int(u_obj.get("thinking_tokens"), "thinking_tokens"),
-                    "cache_read_tokens": _check_int(u_obj.get("cache_read_tokens"), "cache_read_tokens"),
-                    "total_tokens": _check_int(u_obj.get("total_tokens"), "total_tokens"),
+                    "input_tokens": _check_int(
+                        u_obj.get("input_tokens"), "input_tokens"
+                    ),
+                    "output_tokens": _check_int(
+                        u_obj.get("output_tokens"), "output_tokens"
+                    ),
+                    "thinking_tokens": _check_int(
+                        u_obj.get("thinking_tokens"), "thinking_tokens"
+                    ),
+                    "cache_read_tokens": _check_int(
+                        u_obj.get("cache_read_tokens"), "cache_read_tokens"
+                    ),
+                    "total_tokens": _check_int(
+                        u_obj.get("total_tokens"), "total_tokens"
+                    ),
                 }
                 if t is not None:
                     if t in seen_turns:
@@ -739,13 +785,21 @@ def validate_and_parse_telemetry(
                     turn_usages.append(turn_u)
 
         # Run complete / summary / agy result event
-        if ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event:
-            res_obj = event.get("result") if isinstance(event.get("result"), dict) else event
+        if (
+            ev_type in ("run_complete", "session_end", "summary", "result")
+            or "result" in event
+        ):
+            res_obj = (
+                event.get("result") if isinstance(event.get("result"), dict) else event
+            )
             if "num_turns" in res_obj and res_obj["num_turns"] is not None:
                 nt = _check_int(res_obj["num_turns"], "num_turns")
                 if nt:
                     num_turns = nt
-            if "duration_seconds" in res_obj and res_obj["duration_seconds"] is not None:
+            if (
+                "duration_seconds" in res_obj
+                and res_obj["duration_seconds"] is not None
+            ):
                 dur = _check_float(res_obj["duration_seconds"], "duration_seconds")
                 if dur is not None:
                     duration_seconds = dur
@@ -753,11 +807,21 @@ def validate_and_parse_telemetry(
             if "usage" in res_obj and isinstance(res_obj["usage"], dict):
                 ev_u = res_obj["usage"]
                 new_cumulative = {
-                    "input_tokens": _check_int(ev_u.get("input_tokens"), "input_tokens"),
-                    "output_tokens": _check_int(ev_u.get("output_tokens"), "output_tokens"),
-                    "thinking_tokens": _check_int(ev_u.get("thinking_tokens"), "thinking_tokens"),
-                    "cache_read_tokens": _check_int(ev_u.get("cache_read_tokens"), "cache_read_tokens"),
-                    "total_tokens": _check_int(ev_u.get("total_tokens"), "total_tokens"),
+                    "input_tokens": _check_int(
+                        ev_u.get("input_tokens"), "input_tokens"
+                    ),
+                    "output_tokens": _check_int(
+                        ev_u.get("output_tokens"), "output_tokens"
+                    ),
+                    "thinking_tokens": _check_int(
+                        ev_u.get("thinking_tokens"), "thinking_tokens"
+                    ),
+                    "cache_read_tokens": _check_int(
+                        ev_u.get("cache_read_tokens"), "cache_read_tokens"
+                    ),
+                    "total_tokens": _check_int(
+                        ev_u.get("total_tokens"), "total_tokens"
+                    ),
                 }
                 if (
                     new_cumulative["total_tokens"] is None
@@ -770,7 +834,11 @@ def validate_and_parse_telemetry(
                         cache_read_tokens=new_cumulative["cache_read_tokens"],
                         adapter_name=resolved_adapter_name,
                     )
-                if has_run_complete and cumulative_usage is not None and cumulative_usage != new_cumulative:
+                if (
+                    has_run_complete
+                    and cumulative_usage is not None
+                    and cumulative_usage != new_cumulative
+                ):
                     raise TelemetryValidationError(
                         f"Line {idx}: Multiple conflicting run_complete/result events in stream",
                         line_number=idx,
@@ -780,7 +848,11 @@ def validate_and_parse_telemetry(
             has_run_complete = True
 
     turns_with_usage = set(seen_turns.keys())
-    is_partial_turn_coverage = bool(num_turns > 1 and len(turns_with_usage) > 0 and len(turns_with_usage) < num_turns)
+    is_partial_turn_coverage = bool(
+        num_turns > 1
+        and len(turns_with_usage) > 0
+        and len(turns_with_usage) < num_turns
+    )
 
     # Resolve usage counters
     if cumulative_usage is not None:
@@ -804,13 +876,47 @@ def validate_and_parse_telemetry(
         any_out_missing = any(u["output_tokens"] is None for u in turn_usages)
         any_think_missing = any(u["thinking_tokens"] is None for u in turn_usages)
         any_cache_missing = any(u["cache_read_tokens"] is None for u in turn_usages)
-        is_partial_telemetry = is_partial_turn_coverage or any_in_missing or any_out_missing
+        is_partial_telemetry = (
+            is_partial_turn_coverage or any_in_missing or any_out_missing
+        )
 
-        sum_in = sum(u["input_tokens"] for u in turn_usages if u["input_tokens"] is not None) if has_in else None
-        sum_out = sum(u["output_tokens"] for u in turn_usages if u["output_tokens"] is not None) if has_out else None
-        sum_think = sum(u["thinking_tokens"] for u in turn_usages if u["thinking_tokens"] is not None) if has_think else None
-        sum_cache = sum(u["cache_read_tokens"] for u in turn_usages if u["cache_read_tokens"] is not None) if has_cache else None
-        sum_total = sum(u["total_tokens"] for u in turn_usages if u["total_tokens"] is not None) if has_total else None
+        sum_in = (
+            sum(u["input_tokens"] for u in turn_usages if u["input_tokens"] is not None)
+            if has_in
+            else None
+        )
+        sum_out = (
+            sum(
+                u["output_tokens"]
+                for u in turn_usages
+                if u["output_tokens"] is not None
+            )
+            if has_out
+            else None
+        )
+        sum_think = (
+            sum(
+                u["thinking_tokens"]
+                for u in turn_usages
+                if u["thinking_tokens"] is not None
+            )
+            if has_think
+            else None
+        )
+        sum_cache = (
+            sum(
+                u["cache_read_tokens"]
+                for u in turn_usages
+                if u["cache_read_tokens"] is not None
+            )
+            if has_cache
+            else None
+        )
+        sum_total = (
+            sum(u["total_tokens"] for u in turn_usages if u["total_tokens"] is not None)
+            if has_total
+            else None
+        )
 
         if sum_total is None and sum_in is not None and not is_partial_telemetry:
             sum_total = reconstruct_total_tokens(
@@ -829,10 +935,18 @@ def validate_and_parse_telemetry(
             "total_tokens": sum_total,
         }
         field_completeness = {
-            "input_tokens": has_in and not any_in_missing and not is_partial_turn_coverage,
-            "output_tokens": has_out and not any_out_missing and not is_partial_turn_coverage,
-            "thinking_tokens": has_think and not any_think_missing and not is_partial_turn_coverage,
-            "cache_read_tokens": has_cache and not any_cache_missing and not is_partial_turn_coverage,
+            "input_tokens": has_in
+            and not any_in_missing
+            and not is_partial_turn_coverage,
+            "output_tokens": has_out
+            and not any_out_missing
+            and not is_partial_turn_coverage,
+            "thinking_tokens": has_think
+            and not any_think_missing
+            and not is_partial_turn_coverage,
+            "cache_read_tokens": has_cache
+            and not any_cache_missing
+            and not is_partial_turn_coverage,
         }
     else:
         # TEL-02: Omit usage counters from a completed run -> unknown (None), NOT zero
@@ -1057,7 +1171,7 @@ def evaluate_run_provenance(
         if category == "measured":
             category = "simulation"
 
-    provenance_valid = (len(provenance_reasons) == 0 and category == "measured")
+    provenance_valid = len(provenance_reasons) == 0 and category == "measured"
 
     # Pre-parse stored exclusion reasons once per run (cost-independent)
     stored_reasons_parsed: List[Any] = []
@@ -1096,7 +1210,9 @@ def evaluate_run_eligibility(
     prov = (
         provenance
         if provenance is not None
-        else evaluate_run_provenance(run, capture_policy=capture_policy, evidence_cache=evidence_cache)
+        else evaluate_run_provenance(
+            run, capture_policy=capture_policy, evidence_cache=evidence_cache
+        )
     )
     provenance_reasons: List[str] = list(prov["provenance_reasons"])
     category: str = str(prov["base_category"])
@@ -1154,7 +1270,9 @@ def evaluate_run_eligibility(
 
     # Measurement exclusion reasons: provenance, cost, and execution issues (NOT correctness failures)
     measurement_exclusion_reasons: List[str] = []
-    for r_item in provenance_reasons + cost_reasons + execution_reasons + stored_reasons_parsed:
+    for r_item in (
+        provenance_reasons + cost_reasons + execution_reasons + stored_reasons_parsed
+    ):
         if r_item not in measurement_exclusion_reasons:
             measurement_exclusion_reasons.append(r_item)
 
@@ -1166,10 +1284,14 @@ def evaluate_run_eligibility(
     # A staged run without its planned handoff measures a different procedure.
     # Keep verified evidence and cost, but exclude it from measured comparisons.
     missing_staged_plan = "phase1_plan_missing" in stored_reasons_parsed
-    if (not provenance_valid or not is_cost_complete or missing_staged_plan) and category == "measured":
+    if (
+        not provenance_valid or not is_cost_complete or missing_staged_plan
+    ) and category == "measured":
         category = "historical"
 
-    is_measurement_eligible = bool(category == "measured" and exec_status in ("completed", "") and is_cost_complete)
+    is_measurement_eligible = bool(
+        category == "measured" and exec_status in ("completed", "") and is_cost_complete
+    )
     # Comparison eligibility requires both measurement eligibility AND task correctness
     is_comparison_eligible = bool(is_measurement_eligible and is_correct is True)
     # is_eligible reflects measurement eligibility, so test failures remain measurable attempts
@@ -1307,9 +1429,13 @@ def init_db(conn: sqlite3.Connection) -> None:
         if "source_kind" in cols:
             with conn:
                 if "execution_status" not in cols:
-                    conn.execute("ALTER TABLE runs ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'completed'")
+                    conn.execute(
+                        "ALTER TABLE runs ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'completed'"
+                    )
                 if "verification_status" not in cols:
-                    conn.execute("ALTER TABLE runs ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_run'")
+                    conn.execute(
+                        "ALTER TABLE runs ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_run'"
+                    )
                 if "manifest_id" not in cols:
                     conn.execute("ALTER TABLE runs ADD COLUMN manifest_id TEXT")
                 if "evaluator_hash" not in cols:
@@ -1317,16 +1443,22 @@ def init_db(conn: sqlite3.Connection) -> None:
                 if "tool_calls_count" not in cols:
                     conn.execute("ALTER TABLE runs ADD COLUMN tool_calls_count INTEGER")
                 if "tool_errors_count" not in cols:
-                    conn.execute("ALTER TABLE runs ADD COLUMN tool_errors_count INTEGER")
+                    conn.execute(
+                        "ALTER TABLE runs ADD COLUMN tool_errors_count INTEGER"
+                    )
                 if "max_consecutive_tool_streak" not in cols:
-                    conn.execute("ALTER TABLE runs ADD COLUMN max_consecutive_tool_streak INTEGER")
+                    conn.execute(
+                        "ALTER TABLE runs ADD COLUMN max_consecutive_tool_streak INTEGER"
+                    )
                 if "loop_detected" not in cols:
                     conn.execute("ALTER TABLE runs ADD COLUMN loop_detected INTEGER")
                 if "acus_consumed" not in cols:
                     conn.execute("ALTER TABLE runs ADD COLUMN acus_consumed REAL")
                 for col_name, col_type in _CACHE_DIAGNOSTIC_COLUMNS:
                     if col_name not in cols:
-                        conn.execute(f"ALTER TABLE runs ADD COLUMN {col_name} {col_type}")
+                        conn.execute(
+                            f"ALTER TABLE runs ADD COLUMN {col_name} {col_type}"
+                        )
 
         with conn:
             conn.execute("""
@@ -1343,7 +1475,9 @@ def init_db(conn: sqlite3.Connection) -> None:
                     timestamp TEXT NOT NULL
                 )
             """)
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq)"
+            )
 
         # Ensure pricing columns exist on existing pricing tables
         cursor.execute("PRAGMA table_info(pricing)")
@@ -1355,11 +1489,17 @@ def init_db(conn: sqlite3.Connection) -> None:
                 if "provider_note" not in p_cols:
                     conn.execute("ALTER TABLE pricing ADD COLUMN provider_note TEXT")
                 if "cache_accounting" not in p_cols:
-                    conn.execute("ALTER TABLE pricing ADD COLUMN cache_accounting TEXT DEFAULT 'separate'")
+                    conn.execute(
+                        "ALTER TABLE pricing ADD COLUMN cache_accounting TEXT DEFAULT 'separate'"
+                    )
                 if "thinking_usd_per_mtok" not in p_cols:
-                    conn.execute("ALTER TABLE pricing ADD COLUMN thinking_usd_per_mtok REAL")
+                    conn.execute(
+                        "ALTER TABLE pricing ADD COLUMN thinking_usd_per_mtok REAL"
+                    )
                 if "thinking_billed_as" not in p_cols:
-                    conn.execute("ALTER TABLE pricing ADD COLUMN thinking_billed_as TEXT")
+                    conn.execute(
+                        "ALTER TABLE pricing ADD COLUMN thinking_billed_as TEXT"
+                    )
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:
@@ -1385,15 +1525,21 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
 
     # MIG-02: Idempotent check & Phase 2+ column / run_events upgrade
     if "source_kind" in cols:
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'")
+        cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'"
+        )
         run_events_exists = bool(cursor.fetchone())
         applied_upgrade = False
         with conn:
             if "execution_status" not in cols:
-                conn.execute("ALTER TABLE runs ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'completed'")
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'completed'"
+                )
                 applied_upgrade = True
             if "verification_status" not in cols:
-                conn.execute("ALTER TABLE runs ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_run'")
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_run'"
+                )
                 applied_upgrade = True
             if "manifest_id" not in cols:
                 conn.execute("ALTER TABLE runs ADD COLUMN manifest_id TEXT")
@@ -1408,7 +1554,9 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
                 conn.execute("ALTER TABLE runs ADD COLUMN tool_errors_count INTEGER")
                 applied_upgrade = True
             if "max_consecutive_tool_streak" not in cols:
-                conn.execute("ALTER TABLE runs ADD COLUMN max_consecutive_tool_streak INTEGER")
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN max_consecutive_tool_streak INTEGER"
+                )
                 applied_upgrade = True
             if "loop_detected" not in cols:
                 conn.execute("ALTER TABLE runs ADD COLUMN loop_detected INTEGER")
@@ -1435,7 +1583,9 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
                         timestamp TEXT NOT NULL
                     )
                 """)
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq)")
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq)"
+                )
                 applied_upgrade = True
         return applied_upgrade
 
@@ -1489,7 +1639,8 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
         """)
 
         legacy_exclusion = json.dumps(["legacy_record_unknown_provenance"])
-        conn.execute("""
+        conn.execute(
+            """
             INSERT INTO runs__migrating (
                 id, task_id, arm, model, run_index, timestamp,
                 input_tokens, output_tokens, thinking_tokens, cache_read_tokens,
@@ -1504,7 +1655,9 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
                 'unknown', 'unverified', ?,
                 'unavailable', 0
             FROM runs
-        """, (legacy_exclusion,))
+        """,
+            (legacy_exclusion,),
+        )
 
         # Verify row counts match before dropping
         cursor.execute("SELECT COUNT(*) FROM runs")
@@ -1512,21 +1665,31 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
         cursor.execute("SELECT COUNT(*) FROM runs__migrating")
         new_count = cursor.fetchone()[0]
         if orig_count != new_count:
-            raise RuntimeError(f"Row count mismatch during migration: {orig_count} vs {new_count}")
+            raise RuntimeError(
+                f"Row count mismatch during migration: {orig_count} vs {new_count}"
+            )
 
         conn.execute("DROP TABLE runs")
         conn.execute("ALTER TABLE runs__migrating RENAME TO runs")
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_import_id ON runs(import_id) WHERE import_id IS NOT NULL")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_task_arm ON runs(task_id, arm)")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_import_id ON runs(import_id) WHERE import_id IS NOT NULL"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_runs_task_arm ON runs(task_id, arm)"
+        )
 
         # Ensure pricing columns exist
-        pricing_columns = {row[1] for row in conn.execute("PRAGMA table_info(pricing)").fetchall()}
+        pricing_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(pricing)").fetchall()
+        }
         if "pricing_mode" not in pricing_columns:
             conn.execute("ALTER TABLE pricing ADD COLUMN pricing_mode TEXT")
         if "provider_note" not in pricing_columns:
             conn.execute("ALTER TABLE pricing ADD COLUMN provider_note TEXT")
         if "cache_accounting" not in pricing_columns:
-            conn.execute("ALTER TABLE pricing ADD COLUMN cache_accounting TEXT DEFAULT 'separate'")
+            conn.execute(
+                "ALTER TABLE pricing ADD COLUMN cache_accounting TEXT DEFAULT 'separate'"
+            )
         if "thinking_usd_per_mtok" not in pricing_columns:
             conn.execute("ALTER TABLE pricing ADD COLUMN thinking_usd_per_mtok REAL")
         if "thinking_billed_as" not in pricing_columns:
@@ -1546,7 +1709,9 @@ def migrate_db(conn: sqlite3.Connection) -> bool:
                 timestamp TEXT NOT NULL
             )
         """)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq)"
+        )
 
         conn.commit()
         return True
@@ -1612,11 +1777,15 @@ def seed_pricing(
                     float(rates["cache_read_usd_per_mtok"]),
                     float(rates["output_usd_per_mtok"]),
                     str(rates["source_url"]),
-                    str(rates.get("fetched_at", datetime.now(timezone.utc).isoformat())),
+                    str(
+                        rates.get("fetched_at", datetime.now(timezone.utc).isoformat())
+                    ),
                     rates.get("pricing_mode"),
                     rates.get("provider_note"),
                     rates.get("cache_accounting", "separate"),
-                    float(rates["thinking_usd_per_mtok"]) if "thinking_usd_per_mtok" in rates else None,
+                    float(rates["thinking_usd_per_mtok"])
+                    if "thinking_usd_per_mtok" in rates
+                    else None,
                     rates.get("thinking_billed_as"),
                 ),
             )
@@ -1658,7 +1827,9 @@ def _load_declared_pricing_rows() -> Dict[str, Dict[str, Any]]:
             "provider_note": rates.get("provider_note"),
             "cache_accounting": rates.get("cache_accounting", "separate"),
             "thinking_usd_per_mtok": (
-                float(rates["thinking_usd_per_mtok"]) if "thinking_usd_per_mtok" in rates else None
+                float(rates["thinking_usd_per_mtok"])
+                if "thinking_usd_per_mtok" in rates
+                else None
             ),
             "thinking_billed_as": rates.get("thinking_billed_as"),
         }
@@ -1669,7 +1840,12 @@ def _run_arm_index_sort_key(row: Mapping[str, Any]) -> Tuple[bool, str, bool, An
     """Match SQLite ORDER BY arm, run_index (NULLs first)."""
     arm = row.get("arm")
     ridx = row.get("run_index")
-    return (arm is not None, str(arm) if arm is not None else "", ridx is not None, ridx if ridx is not None else 0)
+    return (
+        arm is not None,
+        str(arm) if arm is not None else "",
+        ridx is not None,
+        ridx if ridx is not None else 0,
+    )
 
 
 class LedgerSnapshot:
@@ -1704,7 +1880,9 @@ class LedgerSnapshot:
         *,
         runs: Sequence[Mapping[str, Any]],
         pricing_rows: Sequence[Mapping[str, Any]],
-        evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+        evidence_cache: Optional[
+            Dict[Tuple[str, Optional[str]], Dict[str, Any]]
+        ] = None,
         capture_policy: str = "approved",
     ) -> None:
         object.__setattr__(self, "_frozen", False)
@@ -1738,11 +1916,15 @@ class LedgerSnapshot:
         source_kind_counts: Dict[Any, int] = {}
         evidence_status_counts: Dict[Any, int] = {}
         has_source_kind_col = bool(frozen_runs) and ("source_kind" in frozen_runs[0])
-        has_evidence_status_col = bool(frozen_runs) and ("evidence_status" in frozen_runs[0])
+        has_evidence_status_col = bool(frozen_runs) and (
+            "evidence_status" in frozen_runs[0]
+        )
 
         for r in frozen_runs:
             prov = MappingProxyType(
-                evaluate_run_provenance(r, capture_policy=capture_policy, evidence_cache=evidence_cache)
+                evaluate_run_provenance(
+                    r, capture_policy=capture_policy, evidence_cache=evidence_cache
+                )
             )
             prov_by_obj[id(r)] = prov
             rid = r.get("id")
@@ -1751,7 +1933,11 @@ class LedgerSnapshot:
                 run_by_id[rid] = r
 
             raw_ev_ref = r.get("evidence_ref")
-            san_ev = sanitize_export_text(_RE_PATH_SPLIT.split(str(raw_ev_ref))[-1]) if raw_ev_ref else None
+            san_ev = (
+                sanitize_export_text(_RE_PATH_SPLIT.split(str(raw_ev_ref))[-1])
+                if raw_ev_ref
+                else None
+            )
             raw_notes = r.get("notes")
             san_notes = sanitize_export_text(str(raw_notes)) if raw_notes else None
             sanitized_by_obj[id(r)] = (san_ev, san_notes)
@@ -1803,12 +1989,20 @@ class LedgerSnapshot:
         object.__setattr__(self, "_runs_by_task_model", frozen_runs_by_tm)
         object.__setattr__(self, "_runs_by_task", frozen_runs_by_task)
         object.__setattr__(self, "_task_model_keys", sorted_tm_keys)
-        object.__setattr__(self, "_provenance_by_run_obj", MappingProxyType(prov_by_obj))
+        object.__setattr__(
+            self, "_provenance_by_run_obj", MappingProxyType(prov_by_obj)
+        )
         object.__setattr__(self, "_provenance_by_run_id", MappingProxyType(prov_by_id))
         object.__setattr__(self, "_run_by_id", MappingProxyType(run_by_id))
-        object.__setattr__(self, "_sanitized_fields_by_run_obj", MappingProxyType(sanitized_by_obj))
-        object.__setattr__(self, "_source_kind_counts", MappingProxyType(source_kind_counts))
-        object.__setattr__(self, "_evidence_status_counts", MappingProxyType(evidence_status_counts))
+        object.__setattr__(
+            self, "_sanitized_fields_by_run_obj", MappingProxyType(sanitized_by_obj)
+        )
+        object.__setattr__(
+            self, "_source_kind_counts", MappingProxyType(source_kind_counts)
+        )
+        object.__setattr__(
+            self, "_evidence_status_counts", MappingProxyType(evidence_status_counts)
+        )
         object.__setattr__(self, "_frozen", True)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -1849,7 +2043,9 @@ class LedgerSnapshot:
         raw_runs = [dict(r) for r in cursor.fetchall()]
 
         # Match get_pricing auto-seed semantics only when a needed declared model is absent
-        present_models = {str(p["model"]) for p in pricing_rows if p.get("model") is not None}
+        present_models = {
+            str(p["model"]) for p in pricing_rows if p.get("model") is not None
+        }
         needed_models: Set[str] = {str(r["model"]) for r in raw_runs if r.get("model")}
         for em in extra_models:
             if em:
@@ -1859,14 +2055,19 @@ class LedgerSnapshot:
             try:
                 declared = _declared_pricing_models()
                 missing_declared = declared - present_models
-                if any(m in missing_declared or base_model_id(m) in missing_declared for m in unresolved):
+                if any(
+                    m in missing_declared or base_model_id(m) in missing_declared
+                    for m in unresolved
+                ):
                     seed_pricing(conn=conn)
                     cursor.execute("SELECT * FROM pricing")
                     pricing_rows = [dict(r) for r in cursor.fetchall()]
             except Exception:
                 pass
 
-        return cls(runs=raw_runs, pricing_rows=pricing_rows, capture_policy=capture_policy)
+        return cls(
+            runs=raw_runs, pricing_rows=pricing_rows, capture_policy=capture_policy
+        )
 
     @classmethod
     def from_db(
@@ -1913,7 +2114,9 @@ class LedgerSnapshot:
         return self._pricing_by_model
 
     @property
-    def runs_by_task_model(self) -> Mapping[Tuple[Any, Any], Tuple[Mapping[str, Any], ...]]:
+    def runs_by_task_model(
+        self,
+    ) -> Mapping[Tuple[Any, Any], Tuple[Mapping[str, Any], ...]]:
         return self._runs_by_task_model
 
     @property
@@ -1974,7 +2177,9 @@ class LedgerSnapshot:
         """Return the immutable raw run mapping by database run id."""
         return self._run_by_id.get(run_id)
 
-    def get_sanitized_fields(self, run: Mapping[str, Any]) -> Optional[Tuple[Optional[str], Optional[str]]]:
+    def get_sanitized_fields(
+        self, run: Mapping[str, Any]
+    ) -> Optional[Tuple[Optional[str], Optional[str]]]:
         """Return pre-sanitized (evidence_ref, notes) for a snapshot run proxy."""
         return self._sanitized_fields_by_run_obj.get(id(run))
 
@@ -2105,7 +2310,13 @@ def calculate_cost_detailed(
         }
 
     try:
-        rates = snapshot.get_pricing(model) if snapshot is not None else get_pricing(model, conn=conn, db_path=db_path, pricing_cache=pricing_cache)
+        rates = (
+            snapshot.get_pricing(model)
+            if snapshot is not None
+            else get_pricing(
+                model, conn=conn, db_path=db_path, pricing_cache=pricing_cache
+            )
+        )
     except ValueError:
         return {
             "cost_usd": None,
@@ -2231,7 +2442,12 @@ def record_task(
         conn.close()
 
 
-def clear_task_runs(task_id: str, conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None, arm: Optional[str] = None) -> int:
+def clear_task_runs(
+    task_id: str,
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+    arm: Optional[str] = None,
+) -> int:
     """Clear previous experimental runs for a task to allow clean idempotent re-runs."""
     should_close = False
     if conn is None:
@@ -2240,7 +2456,9 @@ def clear_task_runs(task_id: str, conn: Optional[sqlite3.Connection] = None, db_
 
     with conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'")
+        cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'"
+        )
         has_run_events = bool(cursor.fetchone())
         if arm:
             if has_run_events:
@@ -2248,7 +2466,9 @@ def clear_task_runs(task_id: str, conn: Optional[sqlite3.Connection] = None, db_
                     "DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE task_id = ? AND arm = ?)",
                     (task_id, arm),
                 )
-            cursor = conn.execute("DELETE FROM runs WHERE task_id = ? AND arm = ?", (task_id, arm))
+            cursor = conn.execute(
+                "DELETE FROM runs WHERE task_id = ? AND arm = ?", (task_id, arm)
+            )
         else:
             if has_run_events:
                 conn.execute(
@@ -2361,7 +2581,9 @@ def record_run(
 
     # Calculate cost if not provided (Devin ACUs are metadata only; never converted to USD)
     validated_acus = validate_acus_consumed(acus_consumed)
-    is_part = (cost_status == "incomplete") or (exclusion_reasons is not None and "partial_telemetry" in exclusion_reasons)
+    is_part = (cost_status == "incomplete") or (
+        exclusion_reasons is not None and "partial_telemetry" in exclusion_reasons
+    )
     if cost_usd is None and input_tokens is not None:
         cost_calc = calculate_cost_detailed(
             input_tokens=input_tokens,
@@ -2549,7 +2771,9 @@ def get_run_events(
 
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'")
+        cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'"
+        )
         if not cursor.fetchone():
             return []
         cursor.execute(
@@ -2562,7 +2786,9 @@ def get_run_events(
             conn.close()
 
 
-def _resolve_evidence_path(ev_ref: str, workspace_root: Optional[Path] = None) -> Optional[Path]:
+def _resolve_evidence_path(
+    ev_ref: str, workspace_root: Optional[Path] = None
+) -> Optional[Path]:
     """Resolve an evidence_ref path directly or relative to workspace_root."""
     root = Path(workspace_root) if workspace_root is not None else WORKSPACE_ROOT
     p = Path(ev_ref)
@@ -2733,7 +2959,11 @@ def import_orphan_evidence_runs(
     as source_kind='imported', evidence_status='verified', excluded from
     measured cost/savings totals. Returns count of newly imported rows.
     """
-    ev_dir = Path(evidence_dir) if evidence_dir is not None else DEFAULT_ROOT / "experiments" / "evidence"
+    ev_dir = (
+        Path(evidence_dir)
+        if evidence_dir is not None
+        else DEFAULT_ROOT / "experiments" / "evidence"
+    )
     if not ev_dir.is_dir():
         return 0
 
@@ -2750,7 +2980,9 @@ def import_orphan_evidence_runs(
         existing_imports = set()
         for row in cursor.fetchall():
             if row["evidence_ref"]:
-                existing_basenames.add(Path(str(row["evidence_ref"]).replace("\\", "/")).name)
+                existing_basenames.add(
+                    Path(str(row["evidence_ref"]).replace("\\", "/")).name
+                )
             if row["import_id"]:
                 existing_imports.add(str(row["import_id"]))
 
@@ -2790,7 +3022,9 @@ def import_orphan_evidence_runs(
                     ev_obj = json.loads(s)
                 except json.JSONDecodeError:
                     continue
-                if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
+                if ev_obj.get("event") == "init" and isinstance(
+                    ev_obj.get("init"), dict
+                ):
                     if ev_obj["init"].get("model"):
                         model = str(ev_obj["init"]["model"])
                 elif ev_obj.get("event") == "result":
@@ -2898,12 +3132,18 @@ def import_run(
         diffs = []
         for fld in ("task_id", "arm", "model"):
             if run_dict.get(fld) != ex.get(fld):
-                diffs.append(f"{fld} (existing: {ex.get(fld)} vs new: {run_dict.get(fld)})")
+                diffs.append(
+                    f"{fld} (existing: {ex.get(fld)} vs new: {run_dict.get(fld)})"
+                )
         if int(run_dict.get("run_index", 0)) != int(ex.get("run_index", 0)):
-            diffs.append(f"run_index (existing: {ex.get('run_index')} vs new: {run_dict.get('run_index')})")
+            diffs.append(
+                f"run_index (existing: {ex.get('run_index')} vs new: {run_dict.get('run_index')})"
+            )
         for fld in ("input_tokens", "output_tokens"):
             if run_dict.get(fld) != ex.get(fld):
-                diffs.append(f"{fld} (existing: {ex.get(fld)} vs new: {run_dict.get(fld)})")
+                diffs.append(
+                    f"{fld} (existing: {ex.get(fld)} vs new: {run_dict.get(fld)})"
+                )
         for fld in ("cache_read_tokens", "thinking_tokens"):
             v_new = run_dict.get(fld)
             v_ex = ex.get(fld)
@@ -2912,13 +3152,28 @@ def import_run(
         new_acus = validate_acus_consumed(run_dict.get("acus_consumed"))
         ex_acus = validate_acus_consumed(ex.get("acus_consumed"))
         if (new_acus is None) != (ex_acus is None) or (
-            new_acus is not None and ex_acus is not None and abs(new_acus - ex_acus) > 1e-6
+            new_acus is not None
+            and ex_acus is not None
+            and abs(new_acus - ex_acus) > 1e-6
         ):
             diffs.append(f"acus_consumed (existing: {ex_acus} vs new: {new_acus})")
-        if "num_turns" in run_dict and int(run_dict["num_turns"]) != int(ex.get("num_turns", 1)):
-            diffs.append(f"num_turns (existing: {ex.get('num_turns')} vs new: {run_dict['num_turns']})")
-        if "duration_seconds" in run_dict and abs(float(run_dict["duration_seconds"]) - float(ex.get("duration_seconds", 0.0))) > 1e-4:
-            diffs.append(f"duration_seconds (existing: {ex.get('duration_seconds')} vs new: {run_dict['duration_seconds']})")
+        if "num_turns" in run_dict and int(run_dict["num_turns"]) != int(
+            ex.get("num_turns", 1)
+        ):
+            diffs.append(
+                f"num_turns (existing: {ex.get('num_turns')} vs new: {run_dict['num_turns']})"
+            )
+        if (
+            "duration_seconds" in run_dict
+            and abs(
+                float(run_dict["duration_seconds"])
+                - float(ex.get("duration_seconds", 0.0))
+            )
+            > 1e-4
+        ):
+            diffs.append(
+                f"duration_seconds (existing: {ex.get('duration_seconds')} vs new: {run_dict['duration_seconds']})"
+            )
         if diffs:
             raise DuplicateConflictError(
                 f"Conflicting import for import_id '{import_id}': {', '.join(diffs)}"
@@ -2958,7 +3213,11 @@ def import_run(
         is_simulation=bool(run_dict.get("is_simulation", 0)),
         is_partial=bool(run_dict.get("is_partial", False)),
     )
-    cost_usd = run_dict.get("cost_usd") if run_dict.get("cost_usd") is not None else cost_info["cost_usd"]
+    cost_usd = (
+        run_dict.get("cost_usd")
+        if run_dict.get("cost_usd") is not None
+        else cost_info["cost_usd"]
+    )
     cost_status = run_dict.get("cost_status") or cost_info["cost_status"]
     if cost_info["reasons"]:
         for r in cost_info["reasons"]:
@@ -3029,34 +3288,50 @@ def import_run(
 
 def _compute_arm_efficiency_metrics(arm_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Compute pass-rate, cost/tokens per passing patch, and tool/loop/cache metrics over arm rows."""
-    verified_count = len([r for r in arm_rows if r.get("verification_status") == "passed"])
+    verified_count = len(
+        [r for r in arm_rows if r.get("verification_status") == "passed"]
+    )
     pass_rate = (verified_count / len(arm_rows)) if arm_rows else None
     # Compute per-pass metrics over telemetry-bearing rows only, so runs with
     # cost_status="unavailable" / null token counters don't null the aggregate.
     cost_rows = [r for r in arm_rows if r.get("cost_usd") is not None]
-    cost_passes = len([r for r in cost_rows if r.get("verification_status") == "passed"])
+    cost_passes = len(
+        [r for r in cost_rows if r.get("verification_status") == "passed"]
+    )
     cost_per_passing_patch_usd = (
-        sum(r["cost_usd"] for r in cost_rows) / cost_passes
-        if cost_passes > 0
-        else None
+        sum(r["cost_usd"] for r in cost_rows) / cost_passes if cost_passes > 0 else None
     )
     token_rows = [r for r in arm_rows if r.get("total_tokens") is not None]
-    token_passes = len([r for r in token_rows if r.get("verification_status") == "passed"])
+    token_passes = len(
+        [r for r in token_rows if r.get("verification_status") == "passed"]
+    )
     tokens_per_passing_patch = (
         sum(r["total_tokens"] for r in token_rows) / token_passes
         if token_passes > 0
         else None
     )
     total_tool_calls = sum(
-        int(r["tool_calls_count"]) for r in arm_rows if r.get("tool_calls_count") is not None
+        int(r["tool_calls_count"])
+        for r in arm_rows
+        if r.get("tool_calls_count") is not None
     )
     total_tool_errors = sum(
-        int(r["tool_errors_count"]) for r in arm_rows if r.get("tool_errors_count") is not None
+        int(r["tool_errors_count"])
+        for r in arm_rows
+        if r.get("tool_errors_count") is not None
     )
     loop_runs_count = sum(1 for r in arm_rows if bool(r.get("loop_detected")))
 
-    llm_vals = [float(r["llm_calls_count"]) for r in arm_rows if r.get("llm_calls_count") is not None]
-    tpl_vals = [float(r["tools_per_llm_call"]) for r in arm_rows if r.get("tools_per_llm_call") is not None]
+    llm_vals = [
+        float(r["llm_calls_count"])
+        for r in arm_rows
+        if r.get("llm_calls_count") is not None
+    ]
+    tpl_vals = [
+        float(r["tools_per_llm_call"])
+        for r in arm_rows
+        if r.get("tools_per_llm_call") is not None
+    ]
     fresh_vals = [
         float(r["avg_fresh_input_per_call"])
         for r in arm_rows
@@ -3067,7 +3342,11 @@ def _compute_arm_efficiency_metrics(arm_rows: List[Dict[str, Any]]) -> Dict[str,
         for r in arm_rows
         if r.get("peak_context_tokens") is not None
     ]
-    bust_vals = [int(r["cache_bust_count"]) for r in arm_rows if r.get("cache_bust_count") is not None]
+    bust_vals = [
+        int(r["cache_bust_count"])
+        for r in arm_rows
+        if r.get("cache_bust_count") is not None
+    ]
 
     return {
         "passed_count": verified_count,
@@ -3078,8 +3357,12 @@ def _compute_arm_efficiency_metrics(arm_rows: List[Dict[str, Any]]) -> Dict[str,
         "total_tool_errors": total_tool_errors,
         "loop_runs_count": loop_runs_count,
         "mean_llm_calls": (sum(llm_vals) / len(llm_vals)) if llm_vals else None,
-        "mean_tools_per_llm_call": (sum(tpl_vals) / len(tpl_vals)) if tpl_vals else None,
-        "mean_avg_fresh_input_per_call": (sum(fresh_vals) / len(fresh_vals)) if fresh_vals else None,
+        "mean_tools_per_llm_call": (sum(tpl_vals) / len(tpl_vals))
+        if tpl_vals
+        else None,
+        "mean_avg_fresh_input_per_call": (sum(fresh_vals) / len(fresh_vals))
+        if fresh_vals
+        else None,
         "peak_context_tokens": max(peak_vals) if peak_vals else None,
         "total_cache_busts": sum(bust_vals) if bust_vals else None,
     }
@@ -3102,9 +3385,11 @@ def _compute_task_summary_with_rows(
     if snapshot is None and preloaded_rows is not None:
         snapshot = LedgerSnapshot(
             runs=preloaded_rows,
-            pricing_rows=list(pricing_cache.values()) if pricing_cache is not None else [
-                dict(row) for row in conn.execute("SELECT * FROM pricing")
-            ] if conn is not None else [],
+            pricing_rows=list(pricing_cache.values())
+            if pricing_cache is not None
+            else [dict(row) for row in conn.execute("SELECT * FROM pricing")]
+            if conn is not None
+            else [],
             capture_policy=capture_policy,
             evidence_cache=evidence_cache,
         )
@@ -3137,12 +3422,12 @@ def _compute_task_summary_with_rows(
             "savings": None,
         }, []
 
-    is_sim = (model_override is not None)
+    is_sim = model_override is not None
     policy_norm = (capture_policy or "approved").lower()
-    use_snapshot_prov = (snapshot.capture_policy == policy_norm)
-    fallback_evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = (
-        None if use_snapshot_prov else {}
-    )
+    use_snapshot_prov = snapshot.capture_policy == policy_norm
+    fallback_evidence_cache: Optional[
+        Dict[Tuple[str, Optional[str]], Dict[str, Any]]
+    ] = None if use_snapshot_prov else {}
 
     rows: List[Dict[str, Any]] = []
     sanitized_by_row: Dict[int, Optional[Tuple[Optional[str], Optional[str]]]] = {}
@@ -3151,7 +3436,8 @@ def _compute_task_summary_with_rows(
         sanitized_by_row[id(r)] = snapshot.get_sanitized_fields(raw_proxy)
         model_to_use = model_override or r["model"]
         is_row_partial = (r.get("cost_status") == "incomplete") or (
-            isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
+            isinstance(r.get("exclusion_reasons"), str)
+            and "partial_telemetry" in r["exclusion_reasons"]
         )
         cost_info = calculate_cost_detailed(
             r["input_tokens"],
@@ -3193,9 +3479,14 @@ def _compute_task_summary_with_rows(
         rows.append(r)
 
     # Partition runs
-    measured_runs = [r for r in rows if r["reporting_category"] == "measured" and not r.get("is_simulation")]
+    measured_runs = [
+        r
+        for r in rows
+        if r["reporting_category"] == "measured" and not r.get("is_simulation")
+    ]
     sim_measured_runs = [
-        r for r in rows
+        r
+        for r in rows
         if r["reporting_category"] == "measured"
         and r.get("input_tokens") is not None
         and r.get("cost_status") not in ("unavailable", "incomplete")
@@ -3203,12 +3494,24 @@ def _compute_task_summary_with_rows(
     fixture_runs = [r for r in rows if r["reporting_category"] == "fixture"]
     historical_runs = [r for r in rows if r["reporting_category"] == "historical"]
     imported_runs = [r for r in rows if r["reporting_category"] == "imported"]
-    simulated_runs = [r for r in rows if r.get("is_simulation") or r["reporting_category"] == "simulation"]
+    simulated_runs = [
+        r
+        for r in rows
+        if r.get("is_simulation") or r["reporting_category"] == "simulation"
+    ]
 
     if is_sim:
-        active_runs = [r for r in sim_measured_runs if r.get("is_comparison_eligible")] if not include_all else sim_measured_runs
+        active_runs = (
+            [r for r in sim_measured_runs if r.get("is_comparison_eligible")]
+            if not include_all
+            else sim_measured_runs
+        )
     else:
-        active_runs = [r for r in measured_runs if r.get("is_comparison_eligible")] if not include_all else rows
+        active_runs = (
+            [r for r in measured_runs if r.get("is_comparison_eligible")]
+            if not include_all
+            else rows
+        )
 
     has_measured = len(active_runs) > 0
 
@@ -3273,20 +3576,57 @@ def _compute_task_summary_with_rows(
         "is_simulation": is_sim,
         "total_runs": len(rows),
         "scheduled_count": len(rows),
-        "completed_count": len([r for r in rows if r.get("execution_status") == "completed"]),
-        "verified_count": len([r for r in rows if r.get("verification_status") == "passed"]),
-        "failed_count": len([r for r in rows if r.get("verification_status") in ("failed", "evaluator_error") or r.get("execution_status") == "failed"]),
+        "completed_count": len(
+            [r for r in rows if r.get("execution_status") == "completed"]
+        ),
+        "verified_count": len(
+            [r for r in rows if r.get("verification_status") == "passed"]
+        ),
+        "failed_count": len(
+            [
+                r
+                for r in rows
+                if r.get("verification_status") in ("failed", "evaluator_error")
+                or r.get("execution_status") == "failed"
+            ]
+        ),
         "excluded_count": len([r for r in rows if not r.get("is_comparison_eligible")]),
-        "cost_eligible_count": len([r for r in rows if r.get("is_measurement_eligible") and r.get("cost_usd") is not None]),
+        "cost_eligible_count": len(
+            [
+                r
+                for r in rows
+                if r.get("is_measurement_eligible") and r.get("cost_usd") is not None
+            ]
+        ),
         "exclusion_reasons": task_exc_reasons,
-        "source_kinds": sorted(list({str(r.get("source_kind") or "unknown") for r in rows})),
-        "evidence_statuses": sorted(list({str(r.get("evidence_status") or "unverified") for r in rows})),
-        "measured_runs_count": len(measured_runs) if not is_sim else len(sim_measured_runs),
-        "comparison_eligible_runs_count": len([r for r in rows if r.get("is_comparison_eligible")]),
-        "passed_runs_count": len([r for r in rows if r.get("verification_status") == "passed"]),
-        "failed_runs_count": len([r for r in rows if r.get("verification_status") in ("failed", "evaluator_error")]),
-        "unverified_runs_count": len([r for r in rows if r.get("verification_status") == "not_run"]),
-        "cost_incomplete_runs_count": len([r for r in rows if not r.get("is_cost_complete")]),
+        "source_kinds": sorted(
+            list({str(r.get("source_kind") or "unknown") for r in rows})
+        ),
+        "evidence_statuses": sorted(
+            list({str(r.get("evidence_status") or "unverified") for r in rows})
+        ),
+        "measured_runs_count": len(measured_runs)
+        if not is_sim
+        else len(sim_measured_runs),
+        "comparison_eligible_runs_count": len(
+            [r for r in rows if r.get("is_comparison_eligible")]
+        ),
+        "passed_runs_count": len(
+            [r for r in rows if r.get("verification_status") == "passed"]
+        ),
+        "failed_runs_count": len(
+            [
+                r
+                for r in rows
+                if r.get("verification_status") in ("failed", "evaluator_error")
+            ]
+        ),
+        "unverified_runs_count": len(
+            [r for r in rows if r.get("verification_status") == "not_run"]
+        ),
+        "cost_incomplete_runs_count": len(
+            [r for r in rows if not r.get("is_cost_complete")]
+        ),
         "fixture_runs_count": len(fixture_runs),
         "historical_runs_count": len(historical_runs),
         "imported_runs_count": len(imported_runs),
@@ -3295,7 +3635,8 @@ def _compute_task_summary_with_rows(
         "savings": None,
         "excluded_runs": [
             to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r)))
-            for r in rows if not r.get("is_comparison_eligible")
+            for r in rows
+            if not r.get("is_comparison_eligible")
         ],
     }
 
@@ -3315,12 +3656,28 @@ def _compute_task_summary_with_rows(
                 and r.get("execution_status") == "completed"
             ]
         )
-        valid_costs = [r["cost_usd"] for r in qualifying_runs if r["cost_usd"] is not None]
-        inputs = [r["input_tokens"] for r in telemetry_runs if r["input_tokens"] is not None]
-        caches = [r["cache_read_tokens"] for r in telemetry_runs if r["cache_read_tokens"] is not None]
-        outputs = [r["output_tokens"] for r in telemetry_runs if r["output_tokens"] is not None]
-        totals = [r["total_tokens"] for r in telemetry_runs if r["total_tokens"] is not None]
-        thinkings = [r["thinking_tokens"] for r in telemetry_runs if r.get("thinking_tokens") is not None]
+        valid_costs = [
+            r["cost_usd"] for r in qualifying_runs if r["cost_usd"] is not None
+        ]
+        inputs = [
+            r["input_tokens"] for r in telemetry_runs if r["input_tokens"] is not None
+        ]
+        caches = [
+            r["cache_read_tokens"]
+            for r in telemetry_runs
+            if r["cache_read_tokens"] is not None
+        ]
+        outputs = [
+            r["output_tokens"] for r in telemetry_runs if r["output_tokens"] is not None
+        ]
+        totals = [
+            r["total_tokens"] for r in telemetry_runs if r["total_tokens"] is not None
+        ]
+        thinkings = [
+            r["thinking_tokens"]
+            for r in telemetry_runs
+            if r.get("thinking_tokens") is not None
+        ]
         turns = [r["num_turns"] for r in telemetry_runs]
         durations = [r["duration_seconds"] for r in telemetry_runs]
 
@@ -3330,8 +3687,12 @@ def _compute_task_summary_with_rows(
 
         mean_input = (sum(inputs) / len(inputs)) if inputs else None
         mean_cache = (sum(caches) / len(caches)) if caches else None
-        total_prompt = ((mean_input or 0) + (mean_cache or 0))
-        cache_hit_ratio = ((mean_cache / total_prompt) if (total_prompt > 0 and mean_cache is not None) else 0.0)
+        total_prompt = (mean_input or 0) + (mean_cache or 0)
+        cache_hit_ratio = (
+            (mean_cache / total_prompt)
+            if (total_prompt > 0 and mean_cache is not None)
+            else 0.0
+        )
 
         arm_exc_reasons: List[str] = []
         for r in all_arm_rows:
@@ -3345,9 +3706,15 @@ def _compute_task_summary_with_rows(
                 if re_item not in arm_exc_reasons:
                     arm_exc_reasons.append(str(re_item))
 
-        source_kinds = sorted(list({str(r.get("source_kind") or "unknown") for r in all_arm_rows}))
-        evidence_statuses = sorted(list({str(r.get("evidence_status") or "unverified") for r in all_arm_rows}))
-        active_eff_rows = [r for r in all_arm_rows if r.get("source_kind") != "imported"] or all_arm_rows
+        source_kinds = sorted(
+            list({str(r.get("source_kind") or "unknown") for r in all_arm_rows})
+        )
+        evidence_statuses = sorted(
+            list({str(r.get("evidence_status") or "unverified") for r in all_arm_rows})
+        )
+        active_eff_rows = [
+            r for r in all_arm_rows if r.get("source_kind") != "imported"
+        ] or all_arm_rows
         eff = _compute_arm_efficiency_metrics(active_eff_rows)
 
         summary["arms"][arm_name] = {
@@ -3355,7 +3722,9 @@ def _compute_task_summary_with_rows(
             "cost_complete_n": len(valid_costs),
             "scheduled_count": len(all_arm_rows),
             "evaluated_count": len(active_eff_rows),
-            "completed_count": len([r for r in all_arm_rows if r.get("execution_status") == "completed"]),
+            "completed_count": len(
+                [r for r in all_arm_rows if r.get("execution_status") == "completed"]
+            ),
             "verified_count": eff["passed_count"],
             "passed_count": eff["passed_count"],
             "pass_rate": eff["pass_rate"],
@@ -3369,9 +3738,25 @@ def _compute_task_summary_with_rows(
             "mean_avg_fresh_input_per_call": eff["mean_avg_fresh_input_per_call"],
             "peak_context_tokens": eff["peak_context_tokens"],
             "total_cache_busts": eff["total_cache_busts"],
-            "failed_count": len([r for r in all_arm_rows if r.get("verification_status") in ("failed", "evaluator_error") or r.get("execution_status") == "failed"]),
-            "excluded_count": len([r for r in all_arm_rows if not r.get("is_comparison_eligible")]),
-            "cost_eligible_count": len([r for r in all_arm_rows if r.get("is_measurement_eligible") and r.get("cost_usd") is not None]),
+            "failed_count": len(
+                [
+                    r
+                    for r in all_arm_rows
+                    if r.get("verification_status") in ("failed", "evaluator_error")
+                    or r.get("execution_status") == "failed"
+                ]
+            ),
+            "excluded_count": len(
+                [r for r in all_arm_rows if not r.get("is_comparison_eligible")]
+            ),
+            "cost_eligible_count": len(
+                [
+                    r
+                    for r in all_arm_rows
+                    if r.get("is_measurement_eligible")
+                    and r.get("cost_usd") is not None
+                ]
+            ),
             "exclusion_reasons": arm_exc_reasons,
             "source_kinds": source_kinds,
             "evidence_statuses": evidence_statuses,
@@ -3382,12 +3767,19 @@ def _compute_task_summary_with_rows(
             "mean_input_tokens": mean_input,
             "mean_cache_read_tokens": mean_cache,
             "mean_output_tokens": (sum(outputs) / len(outputs)) if outputs else None,
-            "mean_thinking_tokens": (sum(thinkings) / len(thinkings)) if thinkings else None,
+            "mean_thinking_tokens": (sum(thinkings) / len(thinkings))
+            if thinkings
+            else None,
             "mean_total_tokens": (sum(totals) / len(totals)) if totals else None,
             "mean_num_turns": (sum(turns) / len(turns)) if turns else 0,
-            "mean_duration_seconds": (sum(durations) / len(durations)) if durations else 0.0,
+            "mean_duration_seconds": (sum(durations) / len(durations))
+            if durations
+            else 0.0,
             "cache_hit_ratio": cache_hit_ratio,
-            "runs": [to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r))) for r in qualifying_runs],
+            "runs": [
+                to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r)))
+                for r in qualifying_runs
+            ],
         }
 
     is_task_demo = bool(not has_measured and len(rows) > 0)
@@ -3415,17 +3807,42 @@ def _compute_task_summary_with_rows(
 
         if b["mean_cost_usd"] is not None and i["mean_cost_usd"] is not None:
             cost_diff = b["mean_cost_usd"] - i["mean_cost_usd"]
-            cost_pct = (cost_diff / b["mean_cost_usd"] * 100.0) if b["mean_cost_usd"] > 0 else None
-            tokens_diff = (b["mean_total_tokens"] - i["mean_total_tokens"]) if (b["mean_total_tokens"] is not None and i["mean_total_tokens"] is not None) else None
-            thinking_diff = ((b["mean_thinking_tokens"] or 0) - (i["mean_thinking_tokens"] or 0))
+            cost_pct = (
+                (cost_diff / b["mean_cost_usd"] * 100.0)
+                if b["mean_cost_usd"] > 0
+                else None
+            )
+            tokens_diff = (
+                (b["mean_total_tokens"] - i["mean_total_tokens"])
+                if (
+                    b["mean_total_tokens"] is not None
+                    and i["mean_total_tokens"] is not None
+                )
+                else None
+            )
+            thinking_diff = (b["mean_thinking_tokens"] or 0) - (
+                i["mean_thinking_tokens"] or 0
+            )
             turns_diff = b["mean_num_turns"] - i["mean_num_turns"]
             duration_diff = b["mean_duration_seconds"] - i["mean_duration_seconds"]
 
             base_tokens = b["mean_total_tokens"] or 0
             icm_tokens = i["mean_total_tokens"] or 0
-            cost_per_mtok_base = (b["mean_cost_usd"] / base_tokens * 1_000_000) if base_tokens > 0 else None
-            cost_per_mtok_icm = (i["mean_cost_usd"] / icm_tokens * 1_000_000) if icm_tokens > 0 else None
-            savings_per_mtok = (cost_per_mtok_base - cost_per_mtok_icm) if (cost_per_mtok_base is not None and cost_per_mtok_icm is not None) else None
+            cost_per_mtok_base = (
+                (b["mean_cost_usd"] / base_tokens * 1_000_000)
+                if base_tokens > 0
+                else None
+            )
+            cost_per_mtok_icm = (
+                (i["mean_cost_usd"] / icm_tokens * 1_000_000)
+                if icm_tokens > 0
+                else None
+            )
+            savings_per_mtok = (
+                (cost_per_mtok_base - cost_per_mtok_icm)
+                if (cost_per_mtok_base is not None and cost_per_mtok_icm is not None)
+                else None
+            )
 
             summary["governed_arm"] = gov_arm
             summary["savings"] = {
@@ -3440,8 +3857,12 @@ def _compute_task_summary_with_rows(
                 "cost_per_mtok_baseline": cost_per_mtok_base,
                 "cost_per_mtok_icm": cost_per_mtok_icm,
                 "savings_usd_per_mtok": savings_per_mtok,
-                "projected_savings_10m": (savings_per_mtok * 10) if savings_per_mtok is not None else None,
-                "projected_savings_100m": (savings_per_mtok * 100) if savings_per_mtok is not None else None,
+                "projected_savings_10m": (savings_per_mtok * 10)
+                if savings_per_mtok is not None
+                else None,
+                "projected_savings_100m": (savings_per_mtok * 100)
+                if savings_per_mtok is not None
+                else None,
             }
 
     return summary, rows
@@ -3496,9 +3917,11 @@ def cumulative_savings(
     if snapshot is None and preloaded_runs is not None:
         snapshot = LedgerSnapshot(
             runs=preloaded_runs,
-            pricing_rows=list(pricing_cache.values()) if pricing_cache is not None else [
-                dict(row) for row in conn.execute("SELECT * FROM pricing")
-            ] if conn is not None else [],
+            pricing_rows=list(pricing_cache.values())
+            if pricing_cache is not None
+            else [dict(row) for row in conn.execute("SELECT * FROM pricing")]
+            if conn is not None
+            else [],
             capture_policy=capture_policy,
             evidence_cache=evidence_cache,
         )
@@ -3519,7 +3942,7 @@ def cumulative_savings(
 
     all_task_models = snapshot.task_model_keys
 
-    is_sim = (model_override is not None)
+    is_sim = model_override is not None
 
     total_baseline_cost = 0.0
     total_icm_cost = 0.0
@@ -3564,10 +3987,17 @@ def cumulative_savings(
             total_passed_count += s.get("passed_runs_count", 0)
             total_failed_count += s.get("failed_runs_count", 0)
             total_cost_incomplete_count += s.get("cost_incomplete_runs_count", 0)
-            total_comparison_eligible_count += s.get("comparison_eligible_runs_count", 0)
+            total_comparison_eligible_count += s.get(
+                "comparison_eligible_runs_count", 0
+            )
 
         gov_arm = s.get("governed_arm")
-        if s.get("has_measured_data") and "baseline" in s.get("arms", {}) and gov_arm and gov_arm in s.get("arms", {}):
+        if (
+            s.get("has_measured_data")
+            and "baseline" in s.get("arms", {})
+            and gov_arm
+            and gov_arm in s.get("arms", {})
+        ):
             b_n = s["arms"]["baseline"]["n"]
             g_n = s["arms"][gov_arm]["n"]
             total_measured_runs += b_n + g_n
@@ -3581,12 +4011,12 @@ def cumulative_savings(
                 if b_r.get("cost_usd") is not None and g_r.get("cost_usd") is not None:
                     total_baseline_cost += b_r["cost_usd"]
                     total_icm_cost += g_r["cost_usd"]
-                    total_baseline_tokens += (b_r.get("total_tokens") or 0)
-                    total_icm_tokens += (g_r.get("total_tokens") or 0)
-                    total_baseline_cache_read += (b_r.get("cache_read_tokens") or 0)
-                    total_baseline_input += (b_r.get("input_tokens") or 0)
-                    total_icm_cache_read += (g_r.get("cache_read_tokens") or 0)
-                    total_icm_input += (g_r.get("input_tokens") or 0)
+                    total_baseline_tokens += b_r.get("total_tokens") or 0
+                    total_icm_tokens += g_r.get("total_tokens") or 0
+                    total_baseline_cache_read += b_r.get("cache_read_tokens") or 0
+                    total_baseline_input += b_r.get("input_tokens") or 0
+                    total_icm_cache_read += g_r.get("cache_read_tokens") or 0
+                    total_icm_input += g_r.get("input_tokens") or 0
                     has_measured_pairs = True
 
     if has_measured_pairs:
@@ -3596,13 +4026,33 @@ def cumulative_savings(
             if total_baseline_cost > 0
             else None
         )
-        cost_per_mtok_base = (total_baseline_cost / total_baseline_tokens * 1_000_000) if total_baseline_tokens > 0 else None
-        cost_per_mtok_icm = (total_icm_cost / total_icm_tokens * 1_000_000) if total_icm_tokens > 0 else None
-        savings_usd_per_mtok = (cost_per_mtok_base - cost_per_mtok_icm) if (cost_per_mtok_base is not None and cost_per_mtok_icm is not None) else None
+        cost_per_mtok_base = (
+            (total_baseline_cost / total_baseline_tokens * 1_000_000)
+            if total_baseline_tokens > 0
+            else None
+        )
+        cost_per_mtok_icm = (
+            (total_icm_cost / total_icm_tokens * 1_000_000)
+            if total_icm_tokens > 0
+            else None
+        )
+        savings_usd_per_mtok = (
+            (cost_per_mtok_base - cost_per_mtok_icm)
+            if (cost_per_mtok_base is not None and cost_per_mtok_icm is not None)
+            else None
+        )
         total_icm_all_in = total_icm_input + total_icm_cache_read
         total_base_all_in = total_baseline_input + total_baseline_cache_read
-        icm_cache_hit_pct = round(total_icm_cache_read / total_icm_all_in * 100.0, 1) if total_icm_all_in > 0 else None
-        baseline_cache_hit_pct = round(total_baseline_cache_read / total_base_all_in * 100.0, 1) if total_base_all_in > 0 else None
+        icm_cache_hit_pct = (
+            round(total_icm_cache_read / total_icm_all_in * 100.0, 1)
+            if total_icm_all_in > 0
+            else None
+        )
+        baseline_cache_hit_pct = (
+            round(total_baseline_cache_read / total_base_all_in * 100.0, 1)
+            if total_base_all_in > 0
+            else None
+        )
     else:
         measured_savings_usd = None
         savings_pct = None
@@ -3620,12 +4070,17 @@ def cumulative_savings(
             "is_simulation": is_sim,
             "counter_semantics_qualification": (
                 "Token counts represent source model tokenizer outputs; cross-model repricing is an indicative rate-card simulation that does not adjust for target model tokenization ratios, cache threshold semantics, or thinking token billing differences."
-                if is_sim else None
+                if is_sim
+                else None
             ),
             "total_runs": total_measured_runs,
-            "total_baseline_cost_usd": total_baseline_cost if has_measured_pairs else None,
+            "total_baseline_cost_usd": total_baseline_cost
+            if has_measured_pairs
+            else None,
             "total_icm_cost_usd": total_icm_cost if has_measured_pairs else None,
-            "total_baseline_tokens": total_baseline_tokens if has_measured_pairs else None,
+            "total_baseline_tokens": total_baseline_tokens
+            if has_measured_pairs
+            else None,
             "total_icm_tokens": total_icm_tokens if has_measured_pairs else None,
             "cumulative_savings_usd": measured_savings_usd,
             "cumulative_savings_percent": savings_pct,
@@ -3635,8 +4090,12 @@ def cumulative_savings(
             "cost_per_mtok_baseline": cost_per_mtok_base,
             "cost_per_mtok_icm": cost_per_mtok_icm,
             "savings_usd_per_mtok": savings_usd_per_mtok,
-            "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
-            "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+            "projected_savings_10m": (savings_usd_per_mtok * 10)
+            if savings_usd_per_mtok is not None
+            else None,
+            "projected_savings_100m": (savings_usd_per_mtok * 100)
+            if savings_usd_per_mtok is not None
+            else None,
         }
 
     # Compute per-arm counts across all task summaries
@@ -3658,15 +4117,21 @@ def cumulative_savings(
             per_arm_counts[arm_name]["verified"] += arm_stat.get("verified_count", 0)
             per_arm_counts[arm_name]["failed"] += arm_stat.get("failed_count", 0)
             per_arm_counts[arm_name]["excluded"] += arm_stat.get("excluded_count", 0)
-            per_arm_counts[arm_name]["cost_eligible"] += arm_stat.get("cost_eligible_count", 0)
+            per_arm_counts[arm_name]["cost_eligible"] += arm_stat.get(
+                "cost_eligible_count", 0
+            )
             for re_item in arm_stat.get("exclusion_reasons", []):
                 per_arm_counts[arm_name]["exclusion_reasons"].add(re_item)
 
     cumulative_arms: Dict[str, Dict[str, Any]] = {}
     for arm_name in per_arm_counts:
-        per_arm_counts[arm_name]["exclusion_reasons"] = sorted(list(per_arm_counts[arm_name]["exclusion_reasons"]))
+        per_arm_counts[arm_name]["exclusion_reasons"] = sorted(
+            list(per_arm_counts[arm_name]["exclusion_reasons"])
+        )
         arm_rows = [r for r in all_enriched_rows if r["arm"].lower() == arm_name]
-        active_arm_rows = [r for r in arm_rows if r.get("source_kind") != "imported"] or arm_rows
+        active_arm_rows = [
+            r for r in arm_rows if r.get("source_kind") != "imported"
+        ] or arm_rows
         eff = _compute_arm_efficiency_metrics(active_arm_rows)
         per_arm_counts[arm_name].update(eff)
         cumulative_arms[arm_name] = dict(eff)
@@ -3676,16 +4141,28 @@ def cumulative_savings(
             cumulative_arms[required_arm] = _compute_arm_efficiency_metrics([])
 
     failed_rows = [
-        r for r in all_enriched_rows
-        if r.get("verification_status") in ("failed", "evaluator_error") or r.get("execution_status") == "failed"
+        r
+        for r in all_enriched_rows
+        if r.get("verification_status") in ("failed", "evaluator_error")
+        or r.get("execution_status") == "failed"
     ]
-    failed_inputs = [r["input_tokens"] for r in failed_rows if r.get("input_tokens") is not None]
-    failed_outputs = [r["output_tokens"] for r in failed_rows if r.get("output_tokens") is not None]
+    failed_inputs = [
+        r["input_tokens"] for r in failed_rows if r.get("input_tokens") is not None
+    ]
+    failed_outputs = [
+        r["output_tokens"] for r in failed_rows if r.get("output_tokens") is not None
+    ]
     failed_costs = [r["cost_usd"] for r in failed_rows if r.get("cost_usd") is not None]
 
-    failed_avg_input_tokens = (sum(failed_inputs) / len(failed_inputs)) if failed_inputs else None
-    failed_avg_output_tokens = (sum(failed_outputs) / len(failed_outputs)) if failed_outputs else None
-    failed_avg_cost_usd = (sum(failed_costs) / len(failed_costs)) if failed_costs else None
+    failed_avg_input_tokens = (
+        (sum(failed_inputs) / len(failed_inputs)) if failed_inputs else None
+    )
+    failed_avg_output_tokens = (
+        (sum(failed_outputs) / len(failed_outputs)) if failed_outputs else None
+    )
+    failed_avg_cost_usd = (
+        (sum(failed_costs) / len(failed_costs)) if failed_costs else None
+    )
 
     total_scheduled = sum(a["scheduled"] for a in per_arm_counts.values())
     total_completed = sum(a["completed"] for a in per_arm_counts.values())
@@ -3693,7 +4170,16 @@ def cumulative_savings(
     total_failed = sum(a["failed"] for a in per_arm_counts.values())
     total_excluded = sum(a["excluded"] for a in per_arm_counts.values())
 
-    is_demo = bool(not has_measured_pairs and (total_fixture_count > 0 or total_historical_count > 0 or total_imported_count > 0 or total_simulated_count > 0 or total_scheduled > 0))
+    is_demo = bool(
+        not has_measured_pairs
+        and (
+            total_fixture_count > 0
+            or total_historical_count > 0
+            or total_imported_count > 0
+            or total_simulated_count > 0
+            or total_scheduled > 0
+        )
+    )
 
     source_kind_counts = dict(snapshot.source_kind_counts)
     evidence_status_counts = dict(snapshot.evidence_status_counts)
@@ -3703,10 +4189,13 @@ def cumulative_savings(
         "is_simulation": is_sim,
         "counter_semantics_qualification": (
             "Token counts represent source model tokenizer outputs; cross-model repricing is an indicative rate-card simulation that does not adjust for target model tokenization ratios, cache threshold semantics, or thinking token billing differences."
-            if is_sim else None
+            if is_sim
+            else None
         ),
         "is_demo_report": is_demo,
-        "tasks_evaluated": len([t for t in task_summaries if t.get("has_measured_data")]),
+        "tasks_evaluated": len(
+            [t for t in task_summaries if t.get("has_measured_data")]
+        ),
         "total_tasks": len(task_summaries),
         "total_runs": total_measured_runs,
         "scheduled_count": total_scheduled,
@@ -3741,8 +4230,12 @@ def cumulative_savings(
         "cost_per_mtok_baseline": cost_per_mtok_base,
         "cost_per_mtok_icm": cost_per_mtok_icm,
         "savings_usd_per_mtok": savings_usd_per_mtok,
-        "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
-        "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+        "projected_savings_10m": (savings_usd_per_mtok * 10)
+        if savings_usd_per_mtok is not None
+        else None,
+        "projected_savings_100m": (savings_usd_per_mtok * 100)
+        if savings_usd_per_mtok is not None
+        else None,
         "tasks": task_summaries,
     }
 
@@ -3819,9 +4312,9 @@ def _aggregate_cascade_token_profile(
     """
     policy_norm = (capture_policy or "approved").lower()
     use_snapshot_prov = snapshot.capture_policy == policy_norm
-    fallback_evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = (
-        None if use_snapshot_prov else {}
-    )
+    fallback_evidence_cache: Optional[
+        Dict[Tuple[str, Optional[str]], Dict[str, Any]]
+    ] = None if use_snapshot_prov else {}
 
     b_input = 0
     b_subset_uncached = 0
@@ -3861,7 +4354,11 @@ def _aggregate_cascade_token_profile(
                 provenance=prov,
                 evidence_cache=fallback_evidence_cache,
             )
-            if not (has_tokens and elig["category"] == "measured" and elig["is_comparison_eligible"]):
+            if not (
+                has_tokens
+                and elig["category"] == "measured"
+                and elig["is_comparison_eligible"]
+            ):
                 continue
 
             if (raw_proxy.get("thinking_tokens") or 0) > 0:
@@ -3992,8 +4489,12 @@ def _price_cascade_profile(
 
         b = profile.baseline
         g = profile.governed
-        b_inp = b.subset_uncached_input_tokens if cache_mode == "subset" else b.input_tokens
-        g_inp = g.subset_uncached_input_tokens if cache_mode == "subset" else g.input_tokens
+        b_inp = (
+            b.subset_uncached_input_tokens if cache_mode == "subset" else b.input_tokens
+        )
+        g_inp = (
+            g.subset_uncached_input_tokens if cache_mode == "subset" else g.input_tokens
+        )
 
         b_micro_usd = (
             b_inp * input_rate
@@ -4061,8 +4562,12 @@ def _price_cascade_profile(
         "cost_per_mtok_baseline": cost_per_mtok_base,
         "cost_per_mtok_icm": cost_per_mtok_icm,
         "savings_usd_per_mtok": savings_usd_per_mtok,
-        "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
-        "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+        "projected_savings_10m": (savings_usd_per_mtok * 10)
+        if savings_usd_per_mtok is not None
+        else None,
+        "projected_savings_100m": (savings_usd_per_mtok * 100)
+        if savings_usd_per_mtok is not None
+        else None,
     }
 
 
@@ -4110,7 +4615,9 @@ def batch_cascade_savings(
     return results
 
 
-def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> None:
+def print_cascade(
+    conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None
+) -> None:
     """Print multi-model spend cascade demonstrating how savings scale across model price tiers."""
     should_close = False
     if conn is None:
@@ -4173,13 +4680,29 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
         for p in pricing_rows:
             m = p["model"]
             cum = cascade_by_model[m]
-            saved_1b = (cum["savings_usd_per_mtok"] * 1000.0) if cum["savings_usd_per_mtok"] is not None else None
-            base_1b = (cum["cost_per_mtok_baseline"] * 1000.0) if cum["cost_per_mtok_baseline"] is not None else None
-            icm_1b = (cum["cost_per_mtok_icm"] * 1000.0) if cum["cost_per_mtok_icm"] is not None else None
+            saved_1b = (
+                (cum["savings_usd_per_mtok"] * 1000.0)
+                if cum["savings_usd_per_mtok"] is not None
+                else None
+            )
+            base_1b = (
+                (cum["cost_per_mtok_baseline"] * 1000.0)
+                if cum["cost_per_mtok_baseline"] is not None
+                else None
+            )
+            icm_1b = (
+                (cum["cost_per_mtok_icm"] * 1000.0)
+                if cum["cost_per_mtok_icm"] is not None
+                else None
+            )
             if saved_1b is not None and base_1b is not None and icm_1b is not None:
-                print(f"  • {m:<20}: Base ${base_1b:>10,.2f}  ->  ICM ${icm_1b:>10,.2f}  |  Net Savings: +${saved_1b:>10,.2f}")
+                print(
+                    f"  • {m:<20}: Base ${base_1b:>10,.2f}  ->  ICM ${icm_1b:>10,.2f}  |  Net Savings: +${saved_1b:>10,.2f}"
+                )
             else:
-                print(f"  • {m:<20}: Pricing simulation unavailable (no qualifying tokens)")
+                print(
+                    f"  • {m:<20}: Pricing simulation unavailable (no qualifying tokens)"
+                )
         print("=" * 86)
     finally:
         if should_close:
@@ -4199,10 +4722,14 @@ def print_summary(
                 rates = get_pricing(model_override, conn=conn)
                 print("~" * 72)
                 print(f"  [SIMULATED MODEL PRICING: {model_override.upper()}]")
-                print(f"  Rates: Input ${rates['input_usd_per_mtok']:.3f}/M, Cache ${rates['cache_read_usd_per_mtok']:.4f}/M, Output ${rates['output_usd_per_mtok']:.2f}/M")
+                print(
+                    f"  Rates: Input ${rates['input_usd_per_mtok']:.3f}/M, Cache ${rates['cache_read_usd_per_mtok']:.4f}/M, Output ${rates['output_usd_per_mtok']:.2f}/M"
+                )
                 print("~" * 72)
             except Exception as e:
-                print(f"~ Warning: could not load simulated rates for {model_override}: {e} ~")
+                print(
+                    f"~ Warning: could not load simulated rates for {model_override}: {e} ~"
+                )
 
         if task_id:
             s = task_summary(task_id, conn=conn, model_override=model_override)
@@ -4212,20 +4739,46 @@ def print_summary(
 
             print("=" * 72)
             print(f"  USAGE LEDGER SUMMARY: Task {task_id}")
-            print(f"  Total Runs: {s['total_runs']} (Measured: {s['measured_runs_count']}, Fixtures: {s['fixture_runs_count']}, Historical: {s['historical_runs_count']}, Imported: {s['imported_runs_count']})")
+            print(
+                f"  Total Runs: {s['total_runs']} (Measured: {s['measured_runs_count']}, Fixtures: {s['fixture_runs_count']}, Historical: {s['historical_runs_count']}, Imported: {s['imported_runs_count']})"
+            )
             if not s["has_measured_data"] and not s["is_simulation"]:
-                print("  [STATUS: NO ELIGIBLE MEASURED DATA — Excluded from empirical totals]")
+                print(
+                    "  [STATUS: NO ELIGIBLE MEASURED DATA — Excluded from empirical totals]"
+                )
             print("=" * 72)
-            arm_names = sorted(s.get("arms", {}).keys(), key=lambda x: (0 if x == "baseline" else 1, x))
+            arm_names = sorted(
+                s.get("arms", {}).keys(), key=lambda x: (0 if x == "baseline" else 1, x)
+            )
             for arm_name in arm_names:
                 a = s["arms"][arm_name]
                 print(f"\n[{arm_name.upper()} ARM] (n={a['n']}, Model: {a['model']})")
-                cost_str = f"${a['mean_cost_usd']:.5f}" if a["mean_cost_usd"] is not None else "unavailable"
+                cost_str = (
+                    f"${a['mean_cost_usd']:.5f}"
+                    if a["mean_cost_usd"] is not None
+                    else "unavailable"
+                )
                 print(f"  Mean Cost:           {cost_str}")
-                in_str = f"{a['mean_input_tokens']:,.0f}" if a['mean_input_tokens'] is not None else "unknown"
-                cache_str = f"{a['mean_cache_read_tokens']:,.0f}" if a['mean_cache_read_tokens'] is not None else "unknown"
-                out_str = f"{a['mean_output_tokens']:,.0f}" if a['mean_output_tokens'] is not None else "unknown"
-                tot_str = f"{a['mean_total_tokens']:,.0f}" if a['mean_total_tokens'] is not None else "unknown"
+                in_str = (
+                    f"{a['mean_input_tokens']:,.0f}"
+                    if a["mean_input_tokens"] is not None
+                    else "unknown"
+                )
+                cache_str = (
+                    f"{a['mean_cache_read_tokens']:,.0f}"
+                    if a["mean_cache_read_tokens"] is not None
+                    else "unknown"
+                )
+                out_str = (
+                    f"{a['mean_output_tokens']:,.0f}"
+                    if a["mean_output_tokens"] is not None
+                    else "unknown"
+                )
+                tot_str = (
+                    f"{a['mean_total_tokens']:,.0f}"
+                    if a["mean_total_tokens"] is not None
+                    else "unknown"
+                )
                 print(f"  Mean Input Tokens:   {in_str}")
                 print(f"  Mean Cache Read:     {cache_str}")
                 print(f"  Mean Output Tokens:  {out_str}")
@@ -4239,12 +4792,20 @@ def print_summary(
                 gov_label = s.get("governed_arm", "ICM").upper()
                 print("-" * 72)
                 print(f"[MEASURED SAVINGS: BASELINE vs. {gov_label}]")
-                print(f"  Cost Reduction:      ${sv['mean_savings_usd']:.5f} ({sv['mean_savings_percent']:.2f}%)")
-                if sv['mean_total_tokens_saved'] is not None:
-                    print(f"  Total Tokens Saved:  {sv['mean_total_tokens_saved']:,.0f}")
+                print(
+                    f"  Cost Reduction:      ${sv['mean_savings_usd']:.5f} ({sv['mean_savings_percent']:.2f}%)"
+                )
+                if sv["mean_total_tokens_saved"] is not None:
+                    print(
+                        f"  Total Tokens Saved:  {sv['mean_total_tokens_saved']:,.0f}"
+                    )
                 print(f"  Turns Saved:         {sv['mean_turns_saved']:.1f}")
-                print(f"  Duration Saved:      {sv['mean_duration_seconds_saved']:.2f}s")
-                print(f"  Cache Hit Ratio:     Baseline {sv['cache_hit_ratio_baseline']*100:.1f}% -> {gov_label} {sv['cache_hit_ratio_icm']*100:.1f}%")
+                print(
+                    f"  Duration Saved:      {sv['mean_duration_seconds_saved']:.2f}s"
+                )
+                print(
+                    f"  Cache Hit Ratio:     Baseline {sv['cache_hit_ratio_baseline'] * 100:.1f}% -> {gov_label} {sv['cache_hit_ratio_icm'] * 100:.1f}%"
+                )
             print("=" * 72)
 
         else:
@@ -4252,13 +4813,21 @@ def print_summary(
             print("=" * 72)
             print("  USAGE LEDGER CUMULATIVE SUMMARY (ALL TASKS)")
             print("=" * 72)
-            print(f"Tasks Evaluated (Measured): {cum['tasks_evaluated']} of {cum['total_tasks']}")
+            print(
+                f"Tasks Evaluated (Measured): {cum['tasks_evaluated']} of {cum['total_tasks']}"
+            )
             print(f"Measured Runs Recorded:     {cum['total_runs']}")
-            print(f"Excluded / Historical Runs: Fixture: {cum['fixture_runs_count']} | Historical: {cum['historical_runs_count']} | Imported: {cum['imported_runs_count']}")
+            print(
+                f"Excluded / Historical Runs: Fixture: {cum['fixture_runs_count']} | Historical: {cum['historical_runs_count']} | Imported: {cum['imported_runs_count']}"
+            )
             if cum["has_measured_data"]:
-                print(f"Total Baseline Cost:        ${cum['total_baseline_cost_usd']:.5f}")
+                print(
+                    f"Total Baseline Cost:        ${cum['total_baseline_cost_usd']:.5f}"
+                )
                 print(f"Total ICM Cost:             ${cum['total_icm_cost_usd']:.5f}")
-                print(f"Cumulative Savings:         ${cum['cumulative_savings_usd']:.5f} ({cum['cumulative_savings_percent']:.2f}%)")
+                print(
+                    f"Cumulative Savings:         ${cum['cumulative_savings_usd']:.5f} ({cum['cumulative_savings_percent']:.2f}%)"
+                )
             else:
                 print("Status:                     No qualifying measured runs exist.")
             print("=" * 72)
@@ -4367,7 +4936,9 @@ def compute_cache_diagnostics_report(
             arms[arm_name] = {
                 "n": len(arm_rows),
                 "mean_llm_calls": (sum(llm_vals) / len(llm_vals)) if llm_vals else None,
-                "mean_tools_per_llm_call": (sum(tpl_vals) / len(tpl_vals)) if tpl_vals else None,
+                "mean_tools_per_llm_call": (sum(tpl_vals) / len(tpl_vals))
+                if tpl_vals
+                else None,
                 "cache_hit_ratio": cache_hit_ratio,
                 "total_cache_bust_count": sum(bust_vals) if bust_vals else None,
                 "mean_avg_fresh_input_per_call": (
@@ -4395,7 +4966,9 @@ def print_diagnose(
     conn: Optional[sqlite3.Connection] = None,
 ) -> None:
     """Pretty-print per-arm cache and turn diagnostics to terminal."""
-    report = compute_cache_diagnostics_report(conn=conn, db_path=db_path, task_id=task_id)
+    report = compute_cache_diagnostics_report(
+        conn=conn, db_path=db_path, task_id=task_id
+    )
     scope = f"Task {task_id}" if task_id else "ALL TASKS"
     if not report["arms"]:
         print(f"No qualifying runs found for diagnostics ({scope}).")
@@ -4405,7 +4978,9 @@ def print_diagnose(
     print(f"  CACHE & EFFICIENCY DIAGNOSTICS ({scope})")
     print("=" * 72)
     for arm_name, a in report["arms"].items():
-        llm_str = f"{a['mean_llm_calls']:.2f}" if a["mean_llm_calls"] is not None else "N/A"
+        llm_str = (
+            f"{a['mean_llm_calls']:.2f}" if a["mean_llm_calls"] is not None else "N/A"
+        )
         tpl_str = (
             f"{a['mean_tools_per_llm_call']:.2f}"
             if a["mean_tools_per_llm_call"] is not None
@@ -4505,7 +5080,10 @@ def reprice_runs(
                 is_simulation=False,
                 is_partial=False,
             )
-            if cost_info["cost_status"] != "usage_estimate" or cost_info["cost_usd"] is None:
+            if (
+                cost_info["cost_status"] != "usage_estimate"
+                or cost_info["cost_usd"] is None
+            ):
                 skipped_unpriced += 1
                 continue
 
@@ -4561,7 +5139,9 @@ def print_reprice(
     """Execute reprice dry-run or apply and print summary to terminal."""
     res = reprice_runs(conn=conn, db_path=db_path, apply=apply)
     mode = "APPLY" if apply else "DRY-RUN"
-    print(f"[{mode}] Eligible live complete runs to reprice: {res['candidates_count']} (unpriced skipped: {res['skipped_unpriced_count']})")
+    print(
+        f"[{mode}] Eligible live complete runs to reprice: {res['candidates_count']} (unpriced skipped: {res['skipped_unpriced_count']})"
+    )
     for u in res["updates"]:
         print(
             f"  run_id={u['id']} task={u['task_id']} arm={u['arm']} model={u['model']} "
@@ -4584,41 +5164,76 @@ def main():
     init_p.add_argument("--db", default=None, help="Custom path to SQLite database")
 
     # migrate
-    mig_p = subparsers.add_parser("migrate", help="Migrate database to Phase 1 provenance schema")
+    mig_p = subparsers.add_parser(
+        "migrate", help="Migrate database to Phase 1 provenance schema"
+    )
     mig_p.add_argument("--db", default=None, help="Custom path to SQLite database")
 
     # seed-pricing
-    seed_p = subparsers.add_parser("seed-pricing", help="Seed pricing table from config/PRICING.json")
+    seed_p = subparsers.add_parser(
+        "seed-pricing", help="Seed pricing table from config/PRICING.json"
+    )
     seed_p.add_argument("--config", help="Custom path to PRICING.json")
     seed_p.add_argument("--db", default=None, help="Custom path to SQLite database")
-    seed_p.add_argument("--prune", action="store_true", help="Remove stale pricing rows absent from config")
+    seed_p.add_argument(
+        "--prune",
+        action="store_true",
+        help="Remove stale pricing rows absent from config",
+    )
 
     # summary
     sum_p = subparsers.add_parser("summary", help="Print summary of tasks and savings")
     sum_p.add_argument("task_id", nargs="?", default=None, help="Task ID to summarize")
-    sum_p.add_argument("--model", "-m", default=None, help="Simulate spend under a specific model pricing rate card")
+    sum_p.add_argument(
+        "--model",
+        "-m",
+        default=None,
+        help="Simulate spend under a specific model pricing rate card",
+    )
     sum_p.add_argument("--db", default=None, help="Custom path to SQLite database")
 
     # cumulative
-    cum_p = subparsers.add_parser("cumulative", help="Print cumulative measured savings across all tasks")
-    cum_p.add_argument("--model", "-m", default=None, help="Simulate spend under a specific model pricing rate card")
+    cum_p = subparsers.add_parser(
+        "cumulative", help="Print cumulative measured savings across all tasks"
+    )
+    cum_p.add_argument(
+        "--model",
+        "-m",
+        default=None,
+        help="Simulate spend under a specific model pricing rate card",
+    )
     cum_p.add_argument("--db", default=None, help="Custom path to SQLite database")
 
     # cascade
-    casc_p = subparsers.add_parser("cascade", help="Print multi-model spend cascade demonstrating how savings scale")
+    casc_p = subparsers.add_parser(
+        "cascade",
+        help="Print multi-model spend cascade demonstrating how savings scale",
+    )
     casc_p.add_argument("--db", default=None, help="Custom path to SQLite database")
 
     # diagnose
-    diag_p = subparsers.add_parser("diagnose", help="Print per-arm LLM turn and cache-health diagnostics")
+    diag_p = subparsers.add_parser(
+        "diagnose", help="Print per-arm LLM turn and cache-health diagnostics"
+    )
     diag_p.add_argument("--db", default=None, help="Custom path to SQLite database")
     diag_p.add_argument("--task", default=None, help="Optional task ID filter")
 
     # reprice
-    rep_p = subparsers.add_parser("reprice", help="Backfill cost_usd and cost_status for complete live runs")
+    rep_p = subparsers.add_parser(
+        "reprice", help="Backfill cost_usd and cost_status for complete live runs"
+    )
     rep_p.add_argument("--db", default=None, help="Custom path to SQLite database")
     rep_mode = rep_p.add_mutually_exclusive_group()
-    rep_mode.add_argument("--dry-run", action="store_true", help="Preview repricing without modifying DB (default)")
-    rep_mode.add_argument("--apply", action="store_true", help="Persist repriced cost_usd and cost_status to DB")
+    rep_mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview repricing without modifying DB (default)",
+    )
+    rep_mode.add_argument(
+        "--apply",
+        action="store_true",
+        help="Persist repriced cost_usd and cost_status to DB",
+    )
 
     args = parser.parse_args()
     custom_db = Path(args.db) if hasattr(args, "db") and args.db else None

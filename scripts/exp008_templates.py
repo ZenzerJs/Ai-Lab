@@ -3,6 +3,7 @@
 HTML Templates for EXP-008: ResumeForge Interview Intelligence System
 """
 
+
 def get_exp008_vanilla_html() -> str:
     return """<!DOCTYPE html>
 <html lang="en">
@@ -112,6 +113,7 @@ def get_exp008_vanilla_html() -> str:
 </body>
 </html>
 """
+
 
 def get_exp008_governed_html() -> str:
     return """<!DOCTYPE html>

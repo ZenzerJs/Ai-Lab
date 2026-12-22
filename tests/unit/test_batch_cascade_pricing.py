@@ -46,12 +46,28 @@ def _write_evidence(tmp_path: Path, name: str, content: str) -> tuple[str, str]:
 
 def _insert_runs(conn: Any, rows: List[Dict[str, Any]]) -> None:
     cols = [
-        "task_id", "arm", "model", "run_index", "timestamp",
-        "input_tokens", "cache_read_tokens", "output_tokens", "thinking_tokens",
-        "total_tokens", "num_turns", "duration_seconds",
-        "source_kind", "evidence_status", "evidence_ref", "evidence_hash",
-        "execution_status", "verification_status",
-        "cost_status", "cost_usd", "is_simulation", "exclusion_reasons",
+        "task_id",
+        "arm",
+        "model",
+        "run_index",
+        "timestamp",
+        "input_tokens",
+        "cache_read_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "total_tokens",
+        "num_turns",
+        "duration_seconds",
+        "source_kind",
+        "evidence_status",
+        "evidence_ref",
+        "evidence_hash",
+        "execution_status",
+        "verification_status",
+        "cost_status",
+        "cost_usd",
+        "is_simulation",
+        "exclusion_reasons",
     ]
     placeholders = ",".join("?" for _ in cols)
     for idx, r in enumerate(rows, start=1):
@@ -87,59 +103,116 @@ def _seed_multi_mode_db(tmp_path: Path, *, include_thinking: bool = True) -> Pat
         rows = [
             # Pair 1: standard pair with optional thinking tokens
             dict(
-                task_id="BC-001", arm="baseline", model="claude-sonnet-5-5", run_index=1,
-                input_tokens=12345, cache_read_tokens=2345, output_tokens=1777,
-                thinking_tokens=t1_think_b, total_tokens=14122 + t1_think_b,
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                task_id="BC-001",
+                arm="baseline",
+                model="claude-sonnet-5-5",
+                run_index=1,
+                input_tokens=12345,
+                cache_read_tokens=2345,
+                output_tokens=1777,
+                thinking_tokens=t1_think_b,
+                total_tokens=14122 + t1_think_b,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
             dict(
-                task_id="BC-001", arm="icm", model="claude-sonnet-5-5", run_index=1,
-                input_tokens=5432, cache_read_tokens=4321, output_tokens=999,
-                thinking_tokens=t1_think_g, total_tokens=6431 + t1_think_g,
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                task_id="BC-001",
+                arm="icm",
+                model="claude-sonnet-5-5",
+                run_index=1,
+                input_tokens=5432,
+                cache_read_tokens=4321,
+                output_tokens=999,
+                thinking_tokens=t1_think_g,
+                total_tokens=6431 + t1_think_g,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
             # Pair 2: cache_read_tokens > input_tokens on governed arm to test per-run subset clamping
             dict(
-                task_id="BC-002", arm="baseline", model="gemini-4-argon", run_index=1,
-                input_tokens=9001, cache_read_tokens=1000, output_tokens=1333,
-                thinking_tokens=0, total_tokens=11334,
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                task_id="BC-002",
+                arm="baseline",
+                model="gemini-4-argon",
+                run_index=1,
+                input_tokens=9001,
+                cache_read_tokens=1000,
+                output_tokens=1333,
+                thinking_tokens=0,
+                total_tokens=11334,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
             dict(
-                task_id="BC-002", arm="icm-subagents", model="gemini-4-argon", run_index=1,
-                input_tokens=1500, cache_read_tokens=4500, output_tokens=777,
-                thinking_tokens=0, total_tokens=6777,
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                task_id="BC-002",
+                arm="icm-subagents",
+                model="gemini-4-argon",
+                run_index=1,
+                input_tokens=1500,
+                cache_read_tokens=4500,
+                output_tokens=777,
+                thinking_tokens=0,
+                total_tokens=6777,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
             # Pair 3: unpriced source model (cost_status="unavailable") that becomes valid under simulation
             dict(
-                task_id="BC-003", arm="baseline", model="unpriced-source-model", run_index=1,
-                input_tokens=7777, cache_read_tokens=1111, output_tokens=888,
-                thinking_tokens=0, total_tokens=8665,
+                task_id="BC-003",
+                arm="baseline",
+                model="unpriced-source-model",
+                run_index=1,
+                input_tokens=7777,
+                cache_read_tokens=1111,
+                output_tokens=888,
+                thinking_tokens=0,
+                total_tokens=8665,
                 cost_status="unavailable",
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
             dict(
-                task_id="BC-003", arm="icm", model="unpriced-source-model", run_index=1,
-                input_tokens=3333, cache_read_tokens=2222, output_tokens=444,
-                thinking_tokens=0, total_tokens=3777,
+                task_id="BC-003",
+                arm="icm",
+                model="unpriced-source-model",
+                run_index=1,
+                input_tokens=3333,
+                cache_read_tokens=2222,
+                output_tokens=444,
+                thinking_tokens=0,
+                total_tokens=3777,
                 cost_status="unavailable",
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
             # Excluded fixture + failed verification runs (must be ignored)
             dict(
-                task_id="BC-004", arm="baseline", model="claude-sonnet-5-5", run_index=1,
-                input_tokens=5000, cache_read_tokens=0, output_tokens=500,
-                thinking_tokens=0, total_tokens=5500,
-                source_kind="fixture", evidence_status="unverified",
-                evidence_ref=None, evidence_hash=None,
+                task_id="BC-004",
+                arm="baseline",
+                model="claude-sonnet-5-5",
+                run_index=1,
+                input_tokens=5000,
+                cache_read_tokens=0,
+                output_tokens=500,
+                thinking_tokens=0,
+                total_tokens=5500,
+                source_kind="fixture",
+                evidence_status="unverified",
+                evidence_ref=None,
+                evidence_hash=None,
             ),
             dict(
-                task_id="BC-001", arm="icm", model="claude-sonnet-5-5", run_index=2,
-                input_tokens=4000, cache_read_tokens=0, output_tokens=400,
-                thinking_tokens=0, total_tokens=4400,
+                task_id="BC-001",
+                arm="icm",
+                model="claude-sonnet-5-5",
+                run_index=2,
+                input_tokens=4000,
+                cache_read_tokens=0,
+                output_tokens=400,
+                thinking_tokens=0,
+                total_tokens=4400,
                 verification_status="failed",
-                evidence_ref=ev_path, evidence_hash=ev_hash,
+                evidence_ref=ev_path,
+                evidence_hash=ev_hash,
             ),
         ]
         _insert_runs(conn, rows)
@@ -178,9 +251,16 @@ def test_batch_cascade_parity_all_pricing_models_and_rounding_bound(tmp_path: Pa
                 assert abs(got[cost_key] - ref[cost_key]) <= rounding_bound + 1e-12, (
                     f"{model_id}.{cost_key} diff exceeded rounding bound {rounding_bound}"
                 )
-            assert abs(got["cumulative_savings_usd"] - ref["cumulative_savings_usd"]) <= 2 * rounding_bound + 1e-12
-            assert got["projected_savings_10m"] == pytest.approx(ref["projected_savings_10m"], abs=1e-2)
-            assert got["projected_savings_100m"] == pytest.approx(ref["projected_savings_100m"], abs=1e-1)
+            assert (
+                abs(got["cumulative_savings_usd"] - ref["cumulative_savings_usd"])
+                <= 2 * rounding_bound + 1e-12
+            )
+            assert got["projected_savings_10m"] == pytest.approx(
+                ref["projected_savings_10m"], abs=1e-2
+            )
+            assert got["projected_savings_100m"] == pytest.approx(
+                ref["projected_savings_100m"], abs=1e-1
+            )
     finally:
         conn.close()
 
@@ -251,8 +331,12 @@ def test_batch_cascade_thinking_modes_and_fallbacks(tmp_path: Path):
         for key in EXACT_CASCADE_KEYS:
             assert got[key] == ref[key], f"Mismatch on {model_id}.{key}"
         if ref["has_measured_data"]:
-            assert got["total_baseline_cost_usd"] == pytest.approx(ref["total_baseline_cost_usd"], abs=2e-6)
-            assert got["total_icm_cost_usd"] == pytest.approx(ref["total_icm_cost_usd"], abs=2e-6)
+            assert got["total_baseline_cost_usd"] == pytest.approx(
+                ref["total_baseline_cost_usd"], abs=2e-6
+            )
+            assert got["total_icm_cost_usd"] == pytest.approx(
+                ref["total_icm_cost_usd"], abs=2e-6
+            )
         else:
             for key in COST_CASCADE_KEYS:
                 assert got[key] is None
@@ -289,8 +373,12 @@ def test_unspecified_thinking_uses_fast_path_when_zero_thinking_runs(tmp_path: P
     ]
     snap = ledger.LedgerSnapshot(runs=base_snap.runs, pricing_rows=custom_pricing)
 
-    with patch.object(ledger, "cumulative_savings", wraps=ledger.cumulative_savings) as spy_cum:
-        batch = ledger.batch_cascade_savings(snapshot=snap, model_ids=["unspecified-thinking-zero"])
+    with patch.object(
+        ledger, "cumulative_savings", wraps=ledger.cumulative_savings
+    ) as spy_cum:
+        batch = ledger.batch_cascade_savings(
+            snapshot=snap, model_ids=["unspecified-thinking-zero"]
+        )
         assert spy_cum.call_count == 0
 
     ref = ledger.cumulative_savings(
@@ -299,12 +387,14 @@ def test_unspecified_thinking_uses_fast_path_when_zero_thinking_runs(tmp_path: P
         include_task_details=False,
     )
     assert batch["unspecified-thinking-zero"]["total_runs"] == ref["total_runs"]
-    assert batch["unspecified-thinking-zero"]["total_baseline_cost_usd"] == pytest.approx(
-        ref["total_baseline_cost_usd"], abs=2e-6
-    )
+    assert batch["unspecified-thinking-zero"][
+        "total_baseline_cost_usd"
+    ] == pytest.approx(ref["total_baseline_cost_usd"], abs=2e-6)
 
 
-def test_eligibility_runs_at_most_once_per_run_regardless_of_model_count(tmp_path: Path):
+def test_eligibility_runs_at_most_once_per_run_regardless_of_model_count(
+    tmp_path: Path,
+):
     """evaluate_run_eligibility must run at most len(snapshot.runs) times across 17 or 68 models."""
     db_path = _seed_multi_mode_db(tmp_path, include_thinking=True)
     conn = ledger.get_connection(db_path)
@@ -323,7 +413,9 @@ def test_eligibility_runs_at_most_once_per_run_regardless_of_model_count(tmp_pat
         models_68.append(row["model"])
     snap_68 = ledger.LedgerSnapshot(runs=base_snap.runs, pricing_rows=extra_pricing)
 
-    with patch.object(ledger, "evaluate_run_eligibility", wraps=ledger.evaluate_run_eligibility) as spy_elig:
+    with patch.object(
+        ledger, "evaluate_run_eligibility", wraps=ledger.evaluate_run_eligibility
+    ) as spy_elig:
         res_empty = ledger.batch_cascade_savings(snapshot=snap_68, model_ids=[])
         assert res_empty == {}
         assert spy_elig.call_count == 0
@@ -352,15 +444,23 @@ def test_batch_cascade_immutability_and_build_data_single_batch_call(tmp_path: P
 
         traced: List[str] = []
         conn.set_trace_callback(traced.append)
-        ledger.batch_cascade_savings(snapshot=snap, model_ids=[p["model"] for p in snap.pricing_rows])
+        ledger.batch_cascade_savings(
+            snapshot=snap, model_ids=[p["model"] for p in snap.pricing_rows]
+        )
         assert traced == []
         assert [r.get("cost_usd") for r in snap.runs] == before_costs
         assert [r.get("cost_status") for r in snap.runs] == before_statuses
     finally:
         conn.close()
 
-    with patch.object(ledger, "batch_cascade_savings", wraps=ledger.batch_cascade_savings) as spy_batch, \
-         patch.object(ledger, "cumulative_savings", wraps=ledger.cumulative_savings) as spy_cum:
+    with (
+        patch.object(
+            ledger, "batch_cascade_savings", wraps=ledger.batch_cascade_savings
+        ) as spy_batch,
+        patch.object(
+            ledger, "cumulative_savings", wraps=ledger.cumulative_savings
+        ) as spy_cum,
+    ):
         payload = build_data.build_data_payload(db_path=db_path)
 
     assert spy_batch.call_count == 1
@@ -369,13 +469,21 @@ def test_batch_cascade_immutability_and_build_data_single_batch_call(tmp_path: P
     assert len(payload["cascade"]) >= 17
 
 
-def test_print_cascade_uses_single_batch_call(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+def test_print_cascade_uses_single_batch_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
     """print_cascade must invoke batch_cascade_savings once and avoid per-model cumulative_savings loops."""
     db_path = _seed_multi_mode_db(tmp_path, include_thinking=True)
     conn = ledger.get_connection(db_path)
     try:
-        with patch.object(ledger, "batch_cascade_savings", wraps=ledger.batch_cascade_savings) as spy_batch, \
-             patch.object(ledger, "cumulative_savings", wraps=ledger.cumulative_savings) as spy_cum:
+        with (
+            patch.object(
+                ledger, "batch_cascade_savings", wraps=ledger.batch_cascade_savings
+            ) as spy_batch,
+            patch.object(
+                ledger, "cumulative_savings", wraps=ledger.cumulative_savings
+            ) as spy_cum,
+        ):
             ledger.print_cascade(conn=conn)
     finally:
         conn.close()

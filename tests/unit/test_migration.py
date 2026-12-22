@@ -56,9 +56,48 @@ def test_mig_01_legacy_migration_preserves_values_and_sets_unknown(tmp_path: Pat
     conn = create_legacy_db(db_file)
 
     sample_runs = [
-        ("TASK-101", "baseline", "gemini-2.5-pro", 1, "2026-09-01T12:00:00Z", 5000, 300, 100, 1000, 6400, 3, 12.5),
-        ("TASK-101", "icm", "gemini-2.5-pro", 1, "2026-09-01T12:01:00Z", 2000, 250, 80, 4000, 6330, 2, 8.2),
-        ("EXP-001", "baseline", "gemini-3.8-flash", 1, "2026-09-01T12:05:00Z", 8000, 400, 0, 0, 8400, 4, 15.0),
+        (
+            "TASK-101",
+            "baseline",
+            "gemini-2.5-pro",
+            1,
+            "2026-09-01T12:00:00Z",
+            5000,
+            300,
+            100,
+            1000,
+            6400,
+            3,
+            12.5,
+        ),
+        (
+            "TASK-101",
+            "icm",
+            "gemini-2.5-pro",
+            1,
+            "2026-09-01T12:01:00Z",
+            2000,
+            250,
+            80,
+            4000,
+            6330,
+            2,
+            8.2,
+        ),
+        (
+            "EXP-001",
+            "baseline",
+            "gemini-3.8-flash",
+            1,
+            "2026-09-01T12:05:00Z",
+            8000,
+            400,
+            0,
+            0,
+            8400,
+            4,
+            15.0,
+        ),
     ]
 
     with conn:
@@ -107,7 +146,9 @@ def test_mig_01_legacy_migration_preserves_values_and_sets_unknown(tmp_path: Pat
         # Provenance classification: unestablished source kind must be unknown
         assert row["source_kind"] == "unknown"
         assert row["evidence_status"] == "unverified"
-        assert "legacy_record_unknown_provenance" in json.loads(row["exclusion_reasons"])
+        assert "legacy_record_unknown_provenance" in json.loads(
+            row["exclusion_reasons"]
+        )
         assert row["cost_status"] == "unavailable"
 
     conn.close()
@@ -296,9 +337,10 @@ def test_mig_cache_diagnostics_columns_from_legacy_and_phase2_db(tmp_path: Path)
 
     p2_cols = {r[1] for r in p2_conn.execute("PRAGMA table_info(runs)").fetchall()}
     assert _NEW_CACHE_DIAG_COLS.issubset(p2_cols)
-    p2_row = dict(p2_conn.execute("SELECT * FROM runs WHERE task_id = 'P2-1'").fetchone())
+    p2_row = dict(
+        p2_conn.execute("SELECT * FROM runs WHERE task_id = 'P2-1'").fetchone()
+    )
     assert p2_row["tool_calls_count"] == 4
     for col in _NEW_CACHE_DIAG_COLS:
         assert p2_row[col] is None
     p2_conn.close()
-

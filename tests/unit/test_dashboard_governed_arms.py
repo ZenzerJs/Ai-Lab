@@ -15,7 +15,11 @@ def test_payload_uses_lite_as_governed_arm(tmp_path, monkeypatch):
     evidence.write_text('{"event":"start"}\n', encoding="utf-8")
     evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
-    monkeypatch.setattr(evaluate_all_quality, "evaluate_all", lambda **_: {"tasks": [], "quality_ci": {}})
+    monkeypatch.setattr(
+        evaluate_all_quality,
+        "evaluate_all",
+        lambda **_: {"tasks": [], "quality_ci": {}},
+    )
 
     for task in ("EXP-009", "EXP-010", "EXP-011"):
         for arm, tokens, errors in (("baseline", 1000, 4), ("icm_lite", 500, 1)):
@@ -41,9 +45,19 @@ def test_payload_uses_lite_as_governed_arm(tmp_path, monkeypatch):
     assert [point["governed_arm"] for point in payload["timeline"]] == ["icm_lite"] * 3
 
     quality = payload["quality_rubric"]
-    assert quality["tool_errors"] == {"baseline": 12, "icm": 3, "reduction_percent": 75.0}
-    assert [row["task_id"] for row in quality["multi_file_outlines"]] == ["EXP-009", "EXP-010", "EXP-011"]
-    assert all(row["raw_savings_percent"] == 50.0 for row in quality["multi_file_outlines"])
+    assert quality["tool_errors"] == {
+        "baseline": 12,
+        "icm": 3,
+        "reduction_percent": 75.0,
+    }
+    assert [row["task_id"] for row in quality["multi_file_outlines"]] == [
+        "EXP-009",
+        "EXP-010",
+        "EXP-011",
+    ]
+    assert all(
+        row["raw_savings_percent"] == 50.0 for row in quality["multi_file_outlines"]
+    )
 
     stats = {stat["id"]: stat for stat in payload["headline"]["stats"]}
     assert stats["cost_reduction"]["ci95"] == [50.0, 50.0]
@@ -65,9 +79,16 @@ def test_operational_summary_counts_lite_runs_and_defects(tmp_path):
 
     operational = build_data.build_operational_block(ops_db_path=db)
     assert operational["runs"][1]["arm"] == "icm_lite"
-    assert operational["tasks"][0]["icm"] == {"n": 1, "mean_turns": 1.0, "mean_duration_seconds": 5.0}
+    assert operational["tasks"][0]["icm"] == {
+        "n": 1,
+        "mean_turns": 1.0,
+        "mean_duration_seconds": 5.0,
+    }
     assert operational["summary"]["icm"] == {
-        "runs": 1, "total_turns": 1, "total_duration_seconds": 5.0, "defect_runs": 1,
+        "runs": 1,
+        "total_turns": 1,
+        "total_duration_seconds": 5.0,
+        "defect_runs": 1,
     }
 
 
@@ -78,7 +99,11 @@ def test_v3_and_staged_governed_arm_parity(tmp_path, monkeypatch, gov_arm):
     evidence.write_text('{"event":"start"}\n', encoding="utf-8")
     evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
-    monkeypatch.setattr(evaluate_all_quality, "evaluate_all", lambda **_: {"tasks": [], "quality_ci": {}})
+    monkeypatch.setattr(
+        evaluate_all_quality,
+        "evaluate_all",
+        lambda **_: {"tasks": [], "quality_ci": {}},
+    )
 
     for task in ("EXP-009", "EXP-010"):
         for arm, tokens, errors in (("baseline", 1000, 4), (gov_arm, 400, 1)):
@@ -110,8 +135,14 @@ def test_v3_and_staged_governed_arm_parity(tmp_path, monkeypatch, gov_arm):
 
     payload = build_data.build_data_payload(db_path=db)
     assert [point["governed_arm"] for point in payload["timeline"]] == [gov_arm] * 2
-    assert payload["quality_rubric"]["tool_errors"] == {"baseline": 8, "icm": 2, "reduction_percent": 75.0}
-    assert [row["task_id"] for row in payload["quality_rubric"]["multi_file_outlines"]] == ["EXP-009", "EXP-010"]
+    assert payload["quality_rubric"]["tool_errors"] == {
+        "baseline": 8,
+        "icm": 2,
+        "reduction_percent": 75.0,
+    }
+    assert [
+        row["task_id"] for row in payload["quality_rubric"]["multi_file_outlines"]
+    ] == ["EXP-009", "EXP-010"]
 
     verdicts = evaluate_all_quality._load_db_verdicts(db_path=db)
     assert verdicts[("EXP-009", "governed")] is True
@@ -128,20 +159,34 @@ def test_orphan_evidence_supports_v3_and_staged_and_skips_phase_intermediates(tm
         '{"event":"init","init":{"model":"gemini-2.5-pro"}}\n',
         encoding="utf-8",
     )
-    (ev_dir / "live_TEST-002_gemini-2.5-pro_icm_staged_run1_1795500002.ndjson").write_text(
+    (
+        ev_dir / "live_TEST-002_gemini-2.5-pro_icm_staged_run1_1795500002.ndjson"
+    ).write_text(
         '{"event":"staged_summary","phase1_ref":"p1","phase2_ref":"p2"}\n',
         encoding="utf-8",
     )
     # Phase1 and Phase2 intermediates MUST match regex for phase group but NEVER be imported standalone
     p1_name = "live_TEST-002_gemini-2.5-pro_icm_staged_phase1_run1_1795500002.ndjson"
     p2_name = "live_TEST-002_gemini-2.5-pro_icm_staged_phase2_run1_1795500002.ndjson"
-    (ev_dir / p1_name).write_text('{"event":"init","init":{"model":"gemini-2.5-pro"}}\n', encoding="utf-8")
-    (ev_dir / p2_name).write_text('{"event":"init","init":{"model":"gemini-2.5-pro"}}\n', encoding="utf-8")
+    (ev_dir / p1_name).write_text(
+        '{"event":"init","init":{"model":"gemini-2.5-pro"}}\n', encoding="utf-8"
+    )
+    (ev_dir / p2_name).write_text(
+        '{"event":"init","init":{"model":"gemini-2.5-pro"}}\n', encoding="utf-8"
+    )
 
     m1 = ledger._ORPHAN_EVIDENCE_RE.match(p1_name)
     m2 = ledger._ORPHAN_EVIDENCE_RE.match(p2_name)
-    assert m1 is not None and m1.group("arm") == ICM_STAGED and m1.group("phase") == "phase1"
-    assert m2 is not None and m2.group("arm") == ICM_STAGED and m2.group("phase") == "phase2"
+    assert (
+        m1 is not None
+        and m1.group("arm") == ICM_STAGED
+        and m1.group("phase") == "phase1"
+    )
+    assert (
+        m2 is not None
+        and m2.group("arm") == ICM_STAGED
+        and m2.group("phase") == "phase2"
+    )
 
     imported = ledger.import_orphan_evidence_runs(evidence_dir=ev_dir, db_path=db)
     assert imported == 2
@@ -153,9 +198,14 @@ def test_orphan_evidence_supports_v3_and_staged_and_skips_phase_intermediates(tm
 
 
 def test_governed_arms_priority_keeps_legacy_and_v3_staged_consistent():
-    assert build_data._governed_key({"baseline": {}, ICM_V2: {}, ICM_LITE: {}}) == ICM_V2
+    assert (
+        build_data._governed_key({"baseline": {}, ICM_V2: {}, ICM_LITE: {}}) == ICM_V2
+    )
     assert build_data._governed_key({"baseline": {}, ICM_V3: {}, ICM_V2: {}}) == ICM_V3
-    assert build_data._governed_key({"baseline": {}, ICM_STAGED: {}, ICM_V2: {}}) == ICM_STAGED
+    assert (
+        build_data._governed_key({"baseline": {}, ICM_STAGED: {}, ICM_V2: {}})
+        == ICM_STAGED
+    )
 
 
 def test_compute_bootstrap_ci_determinism_and_edge_cases():
@@ -169,15 +219,27 @@ def test_compute_bootstrap_ci_determinism_and_edge_cases():
     assert first[0] <= first[1]
 
     # Constant 50% reduction yields collapsed [50.0, 50.0] interval
-    assert build_data.compute_bootstrap_ci([10.0, 20.0, 30.0], [5.0, 10.0, 15.0], num_resamples=200) == [50.0, 50.0]
+    assert build_data.compute_bootstrap_ci(
+        [10.0, 20.0, 30.0], [5.0, 10.0, 15.0], num_resamples=200
+    ) == [50.0, 50.0]
 
     # Edge cases returning None
     assert build_data.compute_bootstrap_ci([1.0, 2.0], [0.5, 1.0]) is None
     assert build_data.compute_bootstrap_ci([1.0, 2.0, 3.0], [0.5, 1.0]) is None
     assert build_data.compute_bootstrap_ci(baseline, icm, num_resamples=0) is None
     assert build_data.compute_bootstrap_ci(baseline, icm, num_resamples=-10) is None
-    assert build_data.compute_bootstrap_ci([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], num_resamples=100) is None
-    assert build_data.compute_bootstrap_ci([-1.0, -2.0, -3.0], [0.5, 0.5, 0.5], num_resamples=100) is None
+    assert (
+        build_data.compute_bootstrap_ci(
+            [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], num_resamples=100
+        )
+        is None
+    )
+    assert (
+        build_data.compute_bootstrap_ci(
+            [-1.0, -2.0, -3.0], [0.5, 0.5, 0.5], num_resamples=100
+        )
+        is None
+    )
 
 
 def test_compute_bootstrap_ci_matches_reference_distribution():
@@ -230,13 +292,17 @@ def test_compute_bootstrap_ci_uses_batch_choices_not_per_element_sampling(monkey
 
     def spy_choices(self, population, weights=None, *, cum_weights=None, k=1):
         counts["choices"] += 1
-        return orig_choices(self, population, weights=weights, cum_weights=cum_weights, k=k)
+        return orig_choices(
+            self, population, weights=weights, cum_weights=cum_weights, k=k
+        )
 
     monkeypatch.setattr(random.Random, "randint", spy_randint)
     monkeypatch.setattr(random.Random, "choice", spy_choice)
     monkeypatch.setattr(random.Random, "choices", spy_choices)
 
-    ci = build_data.compute_bootstrap_ci([1.0, 2.0, 3.0, 4.0], [0.5, 1.0, 1.5, 2.0], num_resamples=50)
+    ci = build_data.compute_bootstrap_ci(
+        [1.0, 2.0, 3.0, 4.0], [0.5, 1.0, 1.5, 2.0], num_resamples=50
+    )
     assert ci == [50.0, 50.0]
     assert counts["randint"] == 0
     assert counts["choice"] == 0

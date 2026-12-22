@@ -42,10 +42,21 @@ if hasattr(sys.stderr, "reconfigure"):
 
 OUTPUT_PATH = DASHBOARD_DIR / "public" / "data.json"
 OPS_DB_PATH = WORKSPACE_ROOT / "data" / "ops_exp005.db"
-GOVERNED_ARMS = ("icm-subagents", "icm", "delegation", "governed", ICM_V3, ICM_STAGED, ICM_V2, ICM_LITE)
+GOVERNED_ARMS = (
+    "icm-subagents",
+    "icm",
+    "delegation",
+    "governed",
+    ICM_V3,
+    ICM_STAGED,
+    ICM_V2,
+    ICM_LITE,
+)
 
 
-def _governed_key(arms: Dict[str, Any], preferred: Optional[str] = None) -> Optional[str]:
+def _governed_key(
+    arms: Dict[str, Any], preferred: Optional[str] = None
+) -> Optional[str]:
     if preferred and preferred in arms:
         return preferred
     return next((arm for arm in GOVERNED_ARMS if arm in arms), None)
@@ -67,6 +78,7 @@ def get_build_identity() -> str:
         return env_sha[:8]
     try:
         import subprocess
+
         res = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             cwd=str(WORKSPACE_ROOT),
@@ -137,7 +149,9 @@ def sanitize_export_payload(obj: Any) -> Any:
 
 def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any]:
     """Build the EXP-005 operational benchmark block from the isolated ops DB.
-    Returns has_data=False (valid empty structure) when the DB is absent —
+
+
+    Returns has_data=False (valid empty structure) when the DB is absent —
     operational runs carry turns/duration/outcome only; no token telemetry exists
     for the FreeBuff provider, and none is invented.
     """
@@ -151,7 +165,17 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
         cursor.execute("PRAGMA table_info(runs)")
         cols = {row[1] for row in cursor.fetchall()}
         defect_col = next(
-            (c for c in ("is_defect", "defect", "has_defect", "defect_runs", "verification_status") if c in cols),
+            (
+                c
+                for c in (
+                    "is_defect",
+                    "defect",
+                    "has_defect",
+                    "defect_runs",
+                    "verification_status",
+                )
+                if c in cols
+            ),
             None,
         )
         extra_select = f", {defect_col}" if defect_col else ""
@@ -191,7 +215,10 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
         a["duration"] += r["duration_seconds"]
 
     tasks_out: List[Dict[str, Any]] = []
-    tot = {"baseline": {"n": 0, "turns": 0, "duration": 0.0}, "icm": {"n": 0, "turns": 0, "duration": 0.0}}
+    tot = {
+        "baseline": {"n": 0, "turns": 0, "duration": 0.0},
+        "icm": {"n": 0, "turns": 0, "duration": 0.0},
+    }
     for tid in sorted(agg):
         entry: Dict[str, Any] = {"task_id": tid}
         for arm in ("baseline", "icm"):
@@ -218,7 +245,8 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
             verdicts = [
                 r.get("verification_status")
                 for r in arm_rows
-                if r.get("verification_status") in ("passed", "failed", "evaluator_error")
+                if r.get("verification_status")
+                in ("passed", "failed", "evaluator_error")
             ]
             if not verdicts:
                 return None
@@ -230,7 +258,11 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
             return sum(int(v) for v in vals)
         return sum(1 for v in vals if bool(v))
 
-    bn, bturns, bdur = tot["baseline"]["n"], tot["baseline"]["turns"], tot["baseline"]["duration"]
+    bn, bturns, bdur = (
+        tot["baseline"]["n"],
+        tot["baseline"]["turns"],
+        tot["baseline"]["duration"],
+    )
     icm_n, iturns, idur = tot["icm"]["n"], tot["icm"]["turns"], tot["icm"]["duration"]
     summary = {
         "total_runs": len(runs),
@@ -261,11 +293,18 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
     }
 
 
-def compute_bootstrap_ci(baseline_vals: List[float], icm_vals: List[float], num_resamples: int = 10000) -> Optional[List[float]]:
+def compute_bootstrap_ci(
+    baseline_vals: List[float], icm_vals: List[float], num_resamples: int = 10000
+) -> Optional[List[float]]:
     """Compute 95% bootstrap confidence interval for percentage change."""
-    if len(baseline_vals) < 3 or len(baseline_vals) != len(icm_vals) or num_resamples <= 0:
+    if (
+        len(baseline_vals) < 3
+        or len(baseline_vals) != len(icm_vals)
+        or num_resamples <= 0
+    ):
         return None
     import random
+
     rng = random.Random(9)
     choices = rng.choices
     pairs = list(zip(baseline_vals, icm_vals))
@@ -293,7 +332,11 @@ def build_declared_benchmarks(
     benchmarks_dir: Optional[Path] = None,
 ) -> List[Dict[str, Any]]:
     """Cross-check declared benchmarks/BENCH-* directories against measured runs."""
-    root = benchmarks_dir if benchmarks_dir is not None else (WORKSPACE_ROOT / "benchmarks")
+    root = (
+        benchmarks_dir
+        if benchmarks_dir is not None
+        else (WORKSPACE_ROOT / "benchmarks")
+    )
     if not root.exists() or not root.is_dir():
         return []
     declared = sorted(
@@ -337,7 +380,9 @@ def build_declared_benchmarks(
         {
             "task_id": tid,
             "measured_runs": counts.get(tid, 0),
-            "status": "measured" if counts.get(tid, 0) > 0 else "suite present, unmeasured",
+            "status": "measured"
+            if counts.get(tid, 0) > 0
+            else "suite present, unmeasured",
         }
         for tid in declared
     ]
@@ -363,12 +408,18 @@ def build_headline_block(
     valid_tasks = [t for t in tasks if t.get("has_measured_data") and t.get("savings")]
     counts = cum.get("per_arm_counts", {})
     b_pac = counts.get("baseline", {})
-    task_arms = [(t, _governed_key(t["arms"], t.get("governed_arm"))) for t in valid_tasks]
+    task_arms = [
+        (t, _governed_key(t["arms"], t.get("governed_arm"))) for t in valid_tasks
+    ]
     governed_keys = {key for _, key in task_arms if key}
     governed_counts = [counts.get(key, {}) for key in sorted(governed_keys)]
-    n_governed = sum(row.get("cost_eligible") or row.get("completed", 0) for row in governed_counts)
+    n_governed = sum(
+        row.get("cost_eligible") or row.get("completed", 0) for row in governed_counts
+    )
     unique_task_count = len({t.get("task_id") for t in tasks if t.get("task_id")})
-    total_run_count = int(total_runs) if total_runs is not None else int(cum.get("total_runs") or 0)
+    total_run_count = (
+        int(total_runs) if total_runs is not None else int(cum.get("total_runs") or 0)
+    )
     priced_run_count = (
         int(priced_runs)
         if priced_runs is not None
@@ -382,8 +433,14 @@ def build_headline_block(
         for t, gov_key in task_arms:
             # Only tasks whose arms share run_index pairs feed the paired cost
             # totals in cumulative_savings; count and CI must match that set.
-            b_runs = {r.get("run_index"): r for r in t["arms"].get("baseline", {}).get("runs", [])}
-            g_runs = {r.get("run_index"): r for r in t["arms"].get(gov_key, {}).get("runs", [])}
+            b_runs = {
+                r.get("run_index"): r
+                for r in t["arms"].get("baseline", {}).get("runs", [])
+            }
+            g_runs = {
+                r.get("run_index"): r
+                for r in t["arms"].get(gov_key, {}).get("runs", [])
+            }
             paired = [
                 (b_runs[i].get("cost_usd"), g_runs[i].get("cost_usd"))
                 for i in sorted(set(b_runs) & set(g_runs))
@@ -405,6 +462,7 @@ def build_headline_block(
         tot_b = cum.get("total_baseline_cost_usd")
         tot_i = cum.get("total_icm_cost_usd")
         if tot_b is not None and tot_i is not None and tot_b > 0:
+
             def _signed_cost(savings_pct: float) -> str:
                 if savings_pct < 0:
                     return f"+{abs(savings_pct):.1f}% cost"
@@ -438,25 +496,28 @@ def build_headline_block(
                 "cost_delta_pct": cost_delta_pct,
                 "savings_pct": pct,
             }
-            stats.append({
-                "id": "cost_reduction",
-                "label": "Cost Reduction per Task",
-                "value": pct,
-                "unit": "%",
-                "baseline": f"${tot_b:.4f}",
-                "icm": f"${tot_i:.4f}",
-                "n_baseline": b_pac.get("cost_eligible") or b_pac.get("completed", 0),
-                "n_icm": n_governed,
-                "n_tasks": n_paired_tasks,
-                "source": "live CLI",
-                "ci95": ci,
-                "cost_delta_pct": cost_delta_pct,
-                "signed_cost_label": signed_cost_label,
-                "pooling_method": "pooled_sum",
-                "macro_average_savings_pct": macro_avg_pct,
-                "priced_run_count": priced_run_count,
-                "total_run_count": total_run_count,
-            })
+            stats.append(
+                {
+                    "id": "cost_reduction",
+                    "label": "Cost Reduction per Task",
+                    "value": pct,
+                    "unit": "%",
+                    "baseline": f"${tot_b:.4f}",
+                    "icm": f"${tot_i:.4f}",
+                    "n_baseline": b_pac.get("cost_eligible")
+                    or b_pac.get("completed", 0),
+                    "n_icm": n_governed,
+                    "n_tasks": n_paired_tasks,
+                    "source": "live CLI",
+                    "ci95": ci,
+                    "cost_delta_pct": cost_delta_pct,
+                    "signed_cost_label": signed_cost_label,
+                    "pooling_method": "pooled_sum",
+                    "macro_average_savings_pct": macro_avg_pct,
+                    "priced_run_count": priced_run_count,
+                    "total_run_count": total_run_count,
+                }
+            )
 
     # H2: Pass / Defect rate (only emit when defect_runs is genuinely tracked)
     if operational and operational.get("has_data") and operational.get("summary"):
@@ -465,45 +526,63 @@ def build_headline_block(
         b_runs = summ.get("baseline", {}).get("runs", 0)
         i_defects = summ.get("icm", {}).get("defect_runs")
         i_runs = summ.get("icm", {}).get("runs", 0)
-        if b_defects is not None and i_defects is not None and b_runs > 0 and i_runs > 0:
-            stats.append({
-                "id": "defect_rate",
-                "label": "Defect Rate (Quality)",
-                "value": f"{round(i_defects / i_runs * 100, 1)}%",
-                "unit": "defects",
-                "baseline": f"{b_defects}/{b_runs} defects",
-                "icm": f"{i_defects}/{i_runs} defects",
-                "n_baseline": b_runs,
-                "n_icm": i_runs,
-                "n_tasks": len(operational.get("tasks", [])),
-                "source": "operational benchmark",
-            })
+        if (
+            b_defects is not None
+            and i_defects is not None
+            and b_runs > 0
+            and i_runs > 0
+        ):
+            stats.append(
+                {
+                    "id": "defect_rate",
+                    "label": "Defect Rate (Quality)",
+                    "value": f"{round(i_defects / i_runs * 100, 1)}%",
+                    "unit": "defects",
+                    "baseline": f"{b_defects}/{b_runs} defects",
+                    "icm": f"{i_defects}/{i_runs} defects",
+                    "n_baseline": b_runs,
+                    "n_icm": i_runs,
+                    "n_tasks": len(operational.get("tasks", [])),
+                    "source": "operational benchmark",
+                }
+            )
 
     # H3: Cache Hit Ratio
     if valid_tasks and cum.get("has_measured_data"):
         b_cache = cum.get("baseline_cache_hit_pct")
         i_cache = cum.get("icm_cache_hit_pct")
         if b_cache is not None and i_cache is not None:
-            stats.append({
-                "id": "cache_efficiency",
-                "label": "Prompt Cache Hit Ratio",
-                "value": round(i_cache, 1),
-                "unit": "%",
-                "baseline": f"{round(b_cache, 1)}%",
-                "icm": f"{round(i_cache, 1)}%",
-                "n_baseline": b_pac.get("cost_eligible") or b_pac.get("completed", 0),
-                "n_icm": n_governed,
-                "n_tasks": len(valid_tasks),
-                "source": "live CLI",
-            })
+            stats.append(
+                {
+                    "id": "cache_efficiency",
+                    "label": "Prompt Cache Hit Ratio",
+                    "value": round(i_cache, 1),
+                    "unit": "%",
+                    "baseline": f"{round(b_cache, 1)}%",
+                    "icm": f"{round(i_cache, 1)}%",
+                    "n_baseline": b_pac.get("cost_eligible")
+                    or b_pac.get("completed", 0),
+                    "n_icm": n_governed,
+                    "n_tasks": len(valid_tasks),
+                    "source": "live CLI",
+                }
+            )
 
     # H4: Cross-model Tokens per Passing Patch
     if valid_tasks and cum.get("has_measured_data"):
         b_tpp = b_pac.get("tokens_per_passing_patch")
         i_passes = sum(row.get("passed_count", 0) for row in governed_counts)
         i_tpp = None
-        if i_passes and all(row.get("tokens_per_passing_patch") is not None for row in governed_counts):
-            i_tpp = sum(row["tokens_per_passing_patch"] * row["passed_count"] for row in governed_counts) / i_passes
+        if i_passes and all(
+            row.get("tokens_per_passing_patch") is not None for row in governed_counts
+        ):
+            i_tpp = (
+                sum(
+                    row["tokens_per_passing_patch"] * row["passed_count"]
+                    for row in governed_counts
+                )
+                / i_passes
+            )
         if (
             isinstance(b_tpp, (int, float))
             and isinstance(i_tpp, (int, float))
@@ -513,18 +592,20 @@ def build_headline_block(
         ):
             pct = round((b_tpp - i_tpp) / b_tpp * 100.0, 1)
             n_models = len({t.get("model") for t in tasks if t.get("model")})
-            stats.append({
-                "id": "tokens_per_pass",
-                "label": "Tokens per Passing Patch",
-                "value": pct,
-                "unit": "%",
-                "baseline": f"{int(round(b_tpp)):,}",
-                "icm": f"{int(round(i_tpp)):,}",
-                "n_baseline": b_pac.get("passed_count", 0),
-                "n_icm": i_passes,
-                "n_tasks": len(tasks),
-                "source": f"{n_models} models" if n_models else "live CLI",
-            })
+            stats.append(
+                {
+                    "id": "tokens_per_pass",
+                    "label": "Tokens per Passing Patch",
+                    "value": pct,
+                    "unit": "%",
+                    "baseline": f"{int(round(b_tpp)):,}",
+                    "icm": f"{int(round(i_tpp)):,}",
+                    "n_baseline": b_pac.get("passed_count", 0),
+                    "n_icm": i_passes,
+                    "n_tasks": len(tasks),
+                    "source": f"{n_models} models" if n_models else "live CLI",
+                }
+            )
 
     if not stats:
         return None
@@ -672,18 +753,20 @@ def _build_multi_file_outlines(cum_tasks: List[Dict[str, Any]]) -> List[Dict[str
             continue
         title, n_files = outline_meta[tid]
         raw_pct = round((b_cost - g_cost) / b_cost * 100.0, 1) if b_cost > 0 else 0.0
-        items.append({
-            "task_id": tid,
-            "title": title,
-            "files": n_files,
-            "baseline_turns": b_arm.get("mean_num_turns", 0),
-            "icm_turns": g_arm.get("mean_num_turns", 0),
-            "baseline_cost_usd": b_cost,
-            "icm_cost_raw_usd": g_cost,
-            "icm_cost_normalized_usd": g_cost,
-            "raw_savings_percent": raw_pct,
-            "normalized_savings_percent": raw_pct,
-        })
+        items.append(
+            {
+                "task_id": tid,
+                "title": title,
+                "files": n_files,
+                "baseline_turns": b_arm.get("mean_num_turns", 0),
+                "icm_turns": g_arm.get("mean_num_turns", 0),
+                "baseline_cost_usd": b_cost,
+                "icm_cost_raw_usd": g_cost,
+                "icm_cost_normalized_usd": g_cost,
+                "raw_savings_percent": raw_pct,
+                "normalized_savings_percent": raw_pct,
+            }
+        )
     return items
 
 
@@ -701,11 +784,13 @@ def _load_pricing_display_config() -> Tuple[List[str], Set[str], Set[str]]:
         return [], set(), set()
     ordered = list(models.keys())
     hidden = {
-        k for k, v in models.items()
+        k
+        for k, v in models.items()
         if isinstance(v, dict) and v.get("simulator_hidden")
     }
     show_if_rec = {
-        k for k, v in models.items()
+        k
+        for k, v in models.items()
         if isinstance(v, dict) and v.get("show_if_recorded")
     }
     return ordered, hidden, show_if_rec
@@ -742,7 +827,8 @@ def _is_priced_run(run: Dict[str, Any]) -> bool:
     return (
         run.get("cost_usd") is not None
         and run.get("_is_cost_complete", True)
-        and str(run.get("cost_status") or "").lower() not in ("unavailable", "incomplete", "unknown")
+        and str(run.get("cost_status") or "").lower()
+        not in ("unavailable", "incomplete", "unknown")
     )
 
 
@@ -771,7 +857,9 @@ def _matched_cohort_cost_delta(
     r_matched_mean = sum(r_means[tid] for tid in common_tasks) / len(common_tasks)
     if r_matched_mean <= 0.0:
         return None, None
-    cost_delta_pct = round((g_matched_mean - r_matched_mean) / r_matched_mean * 100.0, 2)
+    cost_delta_pct = round(
+        (g_matched_mean - r_matched_mean) / r_matched_mean * 100.0, 2
+    )
     savings_pct = round((r_matched_mean - g_matched_mean) / r_matched_mean * 100.0, 2)
     return cost_delta_pct, savings_pct
 
@@ -794,7 +882,11 @@ def _compute_group_cache_hit_ratio(
         model = str(r.get("model") or "")
         mode = cache_mode_by_model.get(model)
         if mode is None:
-            mode = "subset" if any(k in model.lower() for k in ("claude", "anthropic")) else "separate"
+            mode = (
+                "subset"
+                if any(k in model.lower() for k in ("claude", "anthropic"))
+                else "separate"
+            )
         if mode == "subset":
             fresh_in = max(0, inp_i - cache_i)
             prompt_tokens = fresh_in + cache_i
@@ -868,12 +960,16 @@ def build_iteration_lineage(
         task_ids = sorted({str(r["task_id"]) for r in g_runs if r.get("task_id")})
         base_tasks = baseline_tasks_by_model.get(model, set())
         matched_baseline_task_ids = (
-            list(task_ids) if version == "baseline" else sorted(set(task_ids) & base_tasks)
+            list(task_ids)
+            if version == "baseline"
+            else sorted(set(task_ids) & base_tasks)
         )
 
         n_runs = len(g_runs)
         passed_count = sum(
-            1 for r in g_runs if str(r.get("verification_status") or "").lower() == "passed"
+            1
+            for r in g_runs
+            if str(r.get("verification_status") or "").lower() == "passed"
         )
         pass_rate = (passed_count / n_runs) if n_runs > 0 else None
 
@@ -885,7 +981,9 @@ def build_iteration_lineage(
             else None
         )
         priced_passed_count = sum(
-            1 for r in priced_runs if str(r.get("verification_status") or "").lower() == "passed"
+            1
+            for r in priced_runs
+            if str(r.get("verification_status") or "").lower() == "passed"
         )
         cost_per_passing_patch_usd = (
             sum(float(r["cost_usd"]) for r in priced_runs) / priced_passed_count
@@ -893,16 +991,28 @@ def build_iteration_lineage(
             else None
         )
 
-        llm_vals = [float(r["llm_calls_count"]) for r in g_runs if r.get("llm_calls_count") is not None]
-        tpl_vals = [float(r["tools_per_llm_call"]) for r in g_runs if r.get("tools_per_llm_call") is not None]
-        bust_vals = [int(r["cache_bust_count"]) for r in g_runs if r.get("cache_bust_count") is not None]
+        llm_vals = [
+            float(r["llm_calls_count"])
+            for r in g_runs
+            if r.get("llm_calls_count") is not None
+        ]
+        tpl_vals = [
+            float(r["tools_per_llm_call"])
+            for r in g_runs
+            if r.get("tools_per_llm_call") is not None
+        ]
+        bust_vals = [
+            int(r["cache_bust_count"])
+            for r in g_runs
+            if r.get("cache_bust_count") is not None
+        ]
 
         if version == "baseline":
             cost_delta_vs_baseline_pct, savings_vs_baseline_pct = None, None
         else:
             baseline_runs = groups.get((model, "baseline"), [])
-            cost_delta_vs_baseline_pct, savings_vs_baseline_pct = _matched_cohort_cost_delta(
-                g_runs, baseline_runs
+            cost_delta_vs_baseline_pct, savings_vs_baseline_pct = (
+                _matched_cohort_cost_delta(g_runs, baseline_runs)
             )
 
         if parent_version and (model, parent_version) in groups:
@@ -915,30 +1025,36 @@ def build_iteration_lineage(
         arm_names = [str(r.get("arm") or "").lower() for r in g_runs if r.get("arm")]
         arm_name = arm_names[0] if arm_names else version
 
-        entries.append({
-            "version": version,
-            "arm": arm_name,
-            "model": model,
-            "hypothesis": meta.get("hypothesis"),
-            "changes_from_prev": list(meta.get("changes_from_prev") or []),
-            "parent_version": parent_version,
-            "execution_strategy": meta.get("execution_strategy"),
-            "task_ids": task_ids,
-            "matched_baseline_task_ids": matched_baseline_task_ids,
-            "n_runs": n_runs,
-            "passed_count": passed_count,
-            "pass_rate": pass_rate,
-            "priced_n_runs": priced_n_runs,
-            "mean_cost_usd": mean_cost_usd,
-            "cost_per_passing_patch_usd": cost_per_passing_patch_usd,
-            "mean_llm_calls": (sum(llm_vals) / len(llm_vals)) if llm_vals else None,
-            "mean_cache_hit_ratio": _compute_group_cache_hit_ratio(g_runs, cache_mode_by_model),
-            "mean_tools_per_call": (sum(tpl_vals) / len(tpl_vals)) if tpl_vals else None,
-            "total_cache_busts": sum(bust_vals) if bust_vals else None,
-            "cost_delta_vs_baseline_pct": cost_delta_vs_baseline_pct,
-            "savings_vs_baseline_pct": savings_vs_baseline_pct,
-            "cost_delta_vs_prev_version_pct": cost_delta_vs_prev_version_pct,
-        })
+        entries.append(
+            {
+                "version": version,
+                "arm": arm_name,
+                "model": model,
+                "hypothesis": meta.get("hypothesis"),
+                "changes_from_prev": list(meta.get("changes_from_prev") or []),
+                "parent_version": parent_version,
+                "execution_strategy": meta.get("execution_strategy"),
+                "task_ids": task_ids,
+                "matched_baseline_task_ids": matched_baseline_task_ids,
+                "n_runs": n_runs,
+                "passed_count": passed_count,
+                "pass_rate": pass_rate,
+                "priced_n_runs": priced_n_runs,
+                "mean_cost_usd": mean_cost_usd,
+                "cost_per_passing_patch_usd": cost_per_passing_patch_usd,
+                "mean_llm_calls": (sum(llm_vals) / len(llm_vals)) if llm_vals else None,
+                "mean_cache_hit_ratio": _compute_group_cache_hit_ratio(
+                    g_runs, cache_mode_by_model
+                ),
+                "mean_tools_per_call": (sum(tpl_vals) / len(tpl_vals))
+                if tpl_vals
+                else None,
+                "total_cache_busts": sum(bust_vals) if bust_vals else None,
+                "cost_delta_vs_baseline_pct": cost_delta_vs_baseline_pct,
+                "savings_vs_baseline_pct": savings_vs_baseline_pct,
+                "cost_delta_vs_prev_version_pct": cost_delta_vs_prev_version_pct,
+            }
+        )
 
     return {
         "has_data": bool(entries),
@@ -955,11 +1071,15 @@ def build_data_payload(
     conn = ledger.get_connection(db_path)
     try:
         # Load pricing and runs once into an immutable snapshot with pre-validated provenance
-        snapshot = ledger.LedgerSnapshot.from_connection(conn, capture_policy=capture_policy)
+        snapshot = ledger.LedgerSnapshot.from_connection(
+            conn, capture_policy=capture_policy
+        )
         pricing_rows = [dict(r) for r in snapshot.pricing_rows]
 
         # Fetch cumulative metrics via shared helper backed by the snapshot
-        cum = ledger.cumulative_savings(snapshot=snapshot, capture_policy=capture_policy)
+        cum = ledger.cumulative_savings(
+            snapshot=snapshot, capture_policy=capture_policy
+        )
 
         # Working copies of all runs in id ASC order without task-prefix bias
         raw_runs = [dict(r) for r in snapshot.runs]
@@ -968,9 +1088,12 @@ def build_data_payload(
         order_index = {m: idx for idx, m in enumerate(ordered_models)}
         recorded_models = {r["model"] for r in raw_runs if r.get("model")}
         simulator_pricing_rows = [
-            p for p in pricing_rows
+            p
+            for p in pricing_rows
             if p.get("model") not in hidden_models
-            or (p.get("model") in show_if_recorded and p.get("model") in recorded_models)
+            or (
+                p.get("model") in show_if_recorded and p.get("model") in recorded_models
+            )
         ]
         simulator_pricing_rows.sort(
             key=lambda p: (
@@ -987,7 +1110,8 @@ def build_data_payload(
         for idx, r in enumerate(raw_runs):
             raw_proxy = snapshot.runs[idx]
             is_row_partial = (r.get("cost_status") == "incomplete") or (
-                isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
+                isinstance(r.get("exclusion_reasons"), str)
+                and "partial_telemetry" in r["exclusion_reasons"]
             )
             cost_info = ledger.calculate_cost_detailed(
                 r["input_tokens"],
@@ -1042,7 +1166,11 @@ def build_data_payload(
             processed_runs.append(public_r)
 
             # Only pair eligible measured runs for timeline (requires comparison eligibility)
-            if r.get("is_comparison_eligible") and not r.get("is_simulation") and r["cost_usd"] is not None:
+            if (
+                r.get("is_comparison_eligible")
+                and not r.get("is_simulation")
+                and r["cost_usd"] is not None
+            ):
                 tid = r["task_id"]
                 mdl = r["model"]
                 ridx = r["run_index"]
@@ -1073,19 +1201,23 @@ def build_data_payload(
                     g_cost = arms[gov_arm]["cost_usd"]
                     delta = b_cost - g_cost
                     cumulative_saved += delta
-                    timeline.append({
-                        "step": step,
-                        "label": f"{tid} ({mdl}) Run {ridx}" if multi_mdl else f"{tid} Run {ridx}",
-                        "task_id": tid,
-                        "model": mdl,
-                        "run_index": ridx,
-                        "governed_arm": gov_arm,
-                        "timestamp": arms[gov_arm]["timestamp"],
-                        "baseline_cost_usd": b_cost,
-                        "icm_cost_usd": g_cost,
-                        "delta_saved_usd": delta,
-                        "cumulative_savings_usd": cumulative_saved,
-                    })
+                    timeline.append(
+                        {
+                            "step": step,
+                            "label": f"{tid} ({mdl}) Run {ridx}"
+                            if multi_mdl
+                            else f"{tid} Run {ridx}",
+                            "task_id": tid,
+                            "model": mdl,
+                            "run_index": ridx,
+                            "governed_arm": gov_arm,
+                            "timestamp": arms[gov_arm]["timestamp"],
+                            "baseline_cost_usd": b_cost,
+                            "icm_cost_usd": g_cost,
+                            "delta_saved_usd": delta,
+                            "cumulative_savings_usd": cumulative_saved,
+                        }
+                    )
                     step += 1
 
         # Multi-model cascade
@@ -1098,27 +1230,33 @@ def build_data_payload(
         for p in simulator_pricing_rows:
             m = p["model"]
             m_cum = cascade_by_model[m]
-            cascade.append({
-                "model": m,
-                "is_simulation": True,
-                "counter_semantics_qualification": m_cum.get("counter_semantics_qualification"),
-                "input_usd_per_mtok": p["input_usd_per_mtok"],
-                "cache_read_usd_per_mtok": p["cache_read_usd_per_mtok"],
-                "output_usd_per_mtok": p["output_usd_per_mtok"],
-                "pricing_mode": p.get("pricing_mode"),
-                "provider_note": p.get("provider_note"),
-                "total_baseline_cost_usd": m_cum["total_baseline_cost_usd"],
-                "total_icm_cost_usd": m_cum["total_icm_cost_usd"],
-                "cumulative_savings_usd": m_cum["cumulative_savings_usd"],
-                "cumulative_savings_percent": m_cum["cumulative_savings_percent"],
-                "cost_per_mtok_baseline": m_cum["cost_per_mtok_baseline"],
-                "cost_per_mtok_icm": m_cum["cost_per_mtok_icm"],
-                "savings_usd_per_mtok": m_cum["savings_usd_per_mtok"],
-                "projected_savings_10m": m_cum["projected_savings_10m"],
-                "projected_savings_100m": m_cum["projected_savings_100m"],
-                "projected_savings_1b": (m_cum["savings_usd_per_mtok"] * 1000.0) if m_cum["savings_usd_per_mtok"] is not None else None,
-                "source_url": p.get("source_url", ""),
-            })
+            cascade.append(
+                {
+                    "model": m,
+                    "is_simulation": True,
+                    "counter_semantics_qualification": m_cum.get(
+                        "counter_semantics_qualification"
+                    ),
+                    "input_usd_per_mtok": p["input_usd_per_mtok"],
+                    "cache_read_usd_per_mtok": p["cache_read_usd_per_mtok"],
+                    "output_usd_per_mtok": p["output_usd_per_mtok"],
+                    "pricing_mode": p.get("pricing_mode"),
+                    "provider_note": p.get("provider_note"),
+                    "total_baseline_cost_usd": m_cum["total_baseline_cost_usd"],
+                    "total_icm_cost_usd": m_cum["total_icm_cost_usd"],
+                    "cumulative_savings_usd": m_cum["cumulative_savings_usd"],
+                    "cumulative_savings_percent": m_cum["cumulative_savings_percent"],
+                    "cost_per_mtok_baseline": m_cum["cost_per_mtok_baseline"],
+                    "cost_per_mtok_icm": m_cum["cost_per_mtok_icm"],
+                    "savings_usd_per_mtok": m_cum["savings_usd_per_mtok"],
+                    "projected_savings_10m": m_cum["projected_savings_10m"],
+                    "projected_savings_100m": m_cum["projected_savings_100m"],
+                    "projected_savings_1b": (m_cum["savings_usd_per_mtok"] * 1000.0)
+                    if m_cum["savings_usd_per_mtok"] is not None
+                    else None,
+                    "source_url": p.get("source_url", ""),
+                }
+            )
 
         has_data = bool(cum.get("has_measured_data", False))
         is_demo_report = bool(cum.get("is_demo_report", False))
@@ -1139,7 +1277,9 @@ def build_data_payload(
             campaign_rep = None
 
         ops_block = build_operational_block()
-        priced_runs_total = sum(1 for r in processed_runs if r.get("cost_usd") is not None)
+        priced_runs_total = sum(
+            1 for r in processed_runs if r.get("cost_usd") is not None
+        )
         headline_block = build_headline_block(
             cum.get("tasks", []),
             cum,
@@ -1147,13 +1287,20 @@ def build_data_payload(
             total_runs=len(processed_runs),
             priced_runs=priced_runs_total,
         )
-        declared_benchmarks = build_declared_benchmarks(cum.get("tasks", []), processed_runs)
+        declared_benchmarks = build_declared_benchmarks(
+            cum.get("tasks", []), processed_runs
+        )
 
         quality_block = None
         try:
             from evaluate_all_quality import evaluate_all
+
             try:
-                q_rep = evaluate_all(db_path=db_path) if db_path is not None else evaluate_all()
+                q_rep = (
+                    evaluate_all(db_path=db_path)
+                    if db_path is not None
+                    else evaluate_all()
+                )
             except TypeError:
                 q_rep = evaluate_all()
             outlines = _build_multi_file_outlines(cum.get("tasks", []))
@@ -1214,7 +1361,9 @@ def export_data(
     raw_json = json.dumps(data, separators=(",", ":"))
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(raw_json)
-    print(f"✓ Dashboard data exported to: {output_file} ({len(data['runs'])} runs, {len(data['tasks'])} tasks)")
+    print(
+        f"✓ Dashboard data exported to: {output_file} ({len(data['runs'])} runs, {len(data['tasks'])} tasks)"
+    )
     return output_file
 
 
@@ -1223,7 +1372,11 @@ def main():
     env_out = os.environ.get("AI_LAB_OUTPUT_PATH")
     env_db = os.environ.get("AI_LAB_DB_PATH")
 
-    out_path = Path(env_out) if env_out else (Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT_PATH)
+    out_path = (
+        Path(env_out)
+        if env_out
+        else (Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT_PATH)
+    )
     db_path = Path(env_db) if env_db else (WORKSPACE_ROOT / "data" / "usage.db")
 
     # In CI, data/usage.db may not exist (it's gitignored).
@@ -1255,7 +1408,11 @@ def main():
                 "pricing": [],
                 "cascade": [],
                 "operational": {"has_data": False, "runs": [], "tasks": []},
-                "iteration_lineage": {"has_data": False, "versions": [], "contracts": []},
+                "iteration_lineage": {
+                    "has_data": False,
+                    "versions": [],
+                    "contracts": [],
+                },
             }
             with open(out_path, "w", encoding="utf-8") as f:
                 json.dump(placeholder, f, indent=2)
@@ -1263,7 +1420,6 @@ def main():
         return
 
     export_data(out_path, db_path=db_path)
-
 
 
 if __name__ == "__main__":

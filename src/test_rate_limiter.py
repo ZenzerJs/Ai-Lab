@@ -23,7 +23,9 @@ class TestSlidingWindowRateLimiter(unittest.TestCase):
         with self.assertRaises(ValueError):
             SlidingWindowRateLimiter(limit=10, window_seconds=1.0, burst_allowance=-1)
 
-        limiter = SlidingWindowRateLimiter(limit=5, window_seconds=2.0, burst_allowance=3)
+        limiter = SlidingWindowRateLimiter(
+            limit=5, window_seconds=2.0, burst_allowance=3
+        )
         self.assertEqual(limiter.limit, 5)
         self.assertEqual(limiter.window_seconds, 2.0)
         self.assertEqual(limiter.burst_allowance, 3)
@@ -31,7 +33,9 @@ class TestSlidingWindowRateLimiter(unittest.TestCase):
 
     def test_basic_rate_limiting(self) -> None:
         """Verify requests up to limit are allowed and subsequent requests are rejected."""
-        limiter = SlidingWindowRateLimiter(limit=3, window_seconds=10.0, burst_allowance=0)
+        limiter = SlidingWindowRateLimiter(
+            limit=3, window_seconds=10.0, burst_allowance=0
+        )
         self.assertTrue(limiter.allow_request(timestamp=100.0))
         self.assertTrue(limiter.allow_request(timestamp=101.0))
         self.assertTrue(limiter.allow_request(timestamp=102.0))
@@ -39,7 +43,9 @@ class TestSlidingWindowRateLimiter(unittest.TestCase):
 
     def test_burst_allowance(self) -> None:
         """Verify burst allowance enables requests beyond limit up to limit + burst_allowance."""
-        limiter = SlidingWindowRateLimiter(limit=2, window_seconds=10.0, burst_allowance=2)
+        limiter = SlidingWindowRateLimiter(
+            limit=2, window_seconds=10.0, burst_allowance=2
+        )
         # Limit is 2, burst allowance is 2 => max capacity is 4
         self.assertTrue(limiter.allow_request(timestamp=100.0))
         self.assertTrue(limiter.allow_request(timestamp=100.0))
@@ -114,7 +120,9 @@ class TestSlidingWindowRateLimiter(unittest.TestCase):
         limit = 50
         burst = 25
         total_capacity = limit + burst  # 75
-        limiter = SlidingWindowRateLimiter(limit=limit, window_seconds=60.0, burst_allowance=burst)
+        limiter = SlidingWindowRateLimiter(
+            limit=limit, window_seconds=60.0, burst_allowance=burst
+        )
 
         num_threads = 20
         requests_per_thread = 10  # 200 total attempts

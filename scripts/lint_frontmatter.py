@@ -82,7 +82,9 @@ def check_bundle_links(file_path: Path, body: str, docs_dir: Path, errors: list)
         raw_target = match.group(2)
         # Strip anchor fragment
         link_target = raw_target.split("#")[0]
-        if not link_target or link_target.startswith(("#", "http://", "https://", "mailto:")):
+        if not link_target or link_target.startswith(
+            ("#", "http://", "https://", "mailto:")
+        ):
             continue
 
         if not link_target.startswith("/"):
@@ -200,12 +202,16 @@ def main():
     errors = lint_docs(docs_dir)
 
     if errors:
-        sys.stderr.write(f"✗ OKF Frontmatter Lint Failed with {len(errors)} error(s):\n")
+        sys.stderr.write(
+            f"✗ OKF Frontmatter Lint Failed with {len(errors)} error(s):\n"
+        )
         for err in errors:
             sys.stderr.write(f"  - {err}\n")
         sys.exit(1)
     else:
-        print("✓ OKF v0.2 Frontmatter Lint Passed: All docs comply with schema rules, casing, and link integrity.")
+        print(
+            "✓ OKF v0.2 Frontmatter Lint Passed: All docs comply with schema rules, casing, and link integrity."
+        )
         sys.exit(0)
 
 
