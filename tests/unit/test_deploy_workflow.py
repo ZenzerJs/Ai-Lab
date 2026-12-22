@@ -18,6 +18,10 @@ def _get_triggers(workflow: dict) -> dict:
     return workflow.get("on") or workflow.get(True) or {}
 
 
+def _action_steps(steps: list[dict], action: str) -> list[dict]:
+    return [step for step in steps if step.get("uses", "").partition("@")[0] == action]
+
+
 def test_deploy_workflow_triggers_on_ci_workflow_run_not_push():
     ci_workflow = _load_yaml(CI_WORKFLOW_PATH)
     deploy_workflow = _load_yaml(DEPLOY_WORKFLOW_PATH)
@@ -53,17 +57,23 @@ def test_deploy_workflow_gates_build_checks_out_verified_sha_and_verifies_tip():
     build_job = deploy_workflow["jobs"]["build"]
     deploy_job = deploy_workflow["jobs"]["deploy"]
 
-    build_if = build_job["if"]
-    assert "github.event_name == 'workflow_dispatch'" in build_if
-    assert "github.event.workflow_run.event == 'push'" in build_if
-    assert "github.event.workflow_run.conclusion == 'success'" in build_if
+    assert " ".join(build_job["if"].split()) == (
+        "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
+        "(github.event_name == 'workflow_run' && "
+        "github.event.workflow_run.event == 'push' && "
+        "github.event.workflow_run.conclusion == 'success' && "
+        "github.event.workflow_run.head_branch == 'main' && "
+        "github.event.workflow_run.head_repository.full_name == github.repository && "
+        "github.event.workflow_run.head_sha != '')"
+    )
 
     steps = build_job["steps"]
     checkout_step = steps[0]
-    assert checkout_step["uses"] == "actions/checkout@v4"
-    checkout_ref = checkout_step["with"]["ref"]
-    assert "github.event.workflow_run.head_sha" in checkout_ref
-    assert "github.sha" in checkout_ref
+    assert _action_steps(steps, "actions/checkout") == [checkout_step]
+    assert checkout_step["with"]["ref"] == (
+        "${{ github.event_name == 'workflow_run' && "
+        "github.event.workflow_run.head_sha || github.sha }}"
+    )
 
     tip_steps = [s for s in steps if s.get("id") == "tip_check"]
     assert len(tip_steps) == 1
@@ -74,7 +84,10 @@ def test_deploy_workflow_gates_build_checks_out_verified_sha_and_verifies_tip():
     assert "is_current=false" in tip_step["run"]
     assert "is_current=true" in tip_step["run"]
 
-    assert "should_deploy" in build_job["outputs"]
+    assert build_job["outputs"]["should_deploy"] == (
+        "${{ github.event_name == 'workflow_dispatch' || "
+        "steps.tip_check.outputs.is_current == 'true' }}"
+    )
     assert deploy_job["needs"] == "build"
     assert deploy_job["if"] == "needs.build.outputs.should_deploy == 'true'"
 
@@ -93,9 +106,29 @@ def test_deploy_workflow_preserves_dashboard_build_and_pages_steps():
     assert vite_steps[0]["working-directory"] == "dashboard"
     assert vite_steps[0]["env"]["VITE_BASE_PATH"] == "/Ai-Lab/"
 
-    upload_steps = [s for s in build_steps if s.get("uses") == "actions/upload-pages-artifact@v3"]
+    upload_steps = _action_steps(build_steps, "actions/upload-pages-artifact")
     assert len(upload_steps) == 1
     assert upload_steps[0]["with"]["path"] == "dashboard/dist"
     assert "steps.tip_check.outputs.is_current == 'true'" in upload_steps[0]["if"]
 
-    assert any(s.get("uses") == "actions/deploy-pages@v4" for s in deploy_steps)
+    assert len(_action_steps(deploy_steps, "actions/deploy-pages")) == 1
+
+
+def test_deploy_workflow_matches_ci_toolchain():
+    ci = _load_yaml(CI_WORKFLOW_PATH)["jobs"]["verify-stack"]["steps"]
+    deploy = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]["build"]["steps"]
+    for action, version_key in (
+        ("actions/checkout", None),
+        ("actions/setup-python", "python-version"),
+        ("actions/setup-node", "node-version"),
+    ):
+        ci_steps = _action_steps(ci, action)
+        deploy_steps = _action_steps(deploy, action)
+        assert ci_steps and len(deploy_steps) == 1
+        deploy_step = deploy_steps[0]
+        assert "@" in deploy_step["uses"]
+        assert {step["uses"] for step in ci_steps} == {deploy_step["uses"]}
+        if version_key:
+            assert {step["with"][version_key] for step in ci_steps} == {
+                deploy_step["with"][version_key],
+            }
