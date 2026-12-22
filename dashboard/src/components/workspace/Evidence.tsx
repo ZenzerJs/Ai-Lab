@@ -20,6 +20,7 @@ import {
 import { isPricedRun, pricingSplit } from "../../lib/analytics";
 import { formatArm, formatCurrency, formatPercent, formatTokens } from "../../lib/formatters";
 import { ProviderIcon } from "./ProviderIcon";
+import { AccessibleLabel } from "./SrOnly";
 
 const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
   const runs = useMemo(() => data.runs || [], [data.runs]);
@@ -374,8 +375,11 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                   </td>
                   <td>
                     <details className="run-details">
-                      <summary aria-label={`Inspect run ${run.id}`}>
-                        Inspect
+                      <summary>
+                        <AccessibleLabel
+                          visible="Inspect"
+                          srSuffix={`run ${run.id}`}
+                        />
                       </summary>
                       <dl>
                         <dt>Evidence reference</dt>

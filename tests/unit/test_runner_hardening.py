@@ -1,8 +1,9 @@
-import tempfile
 import os
+import sys
+import tempfile
 from pathlib import Path
 import pytest
-from scripts.run_experiment import execute_verification, get_next_run_index
+from scripts.run_experiment import _parse_verify_cmd, execute_verification, get_next_run_index
 import scripts.ledger as ledger
 import runner
 
@@ -24,6 +25,59 @@ def test_execute_verification_not_run():
     assert res == "not_run"
     res2 = execute_verification("", Path("."))
     assert res2 == "not_run"
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["&&", "||", ";", "|", ">", "<", "`", "$"],
+)
+def test_execute_verification_rejects_shell_control_operators(tmp_path: Path, operator: str):
+    """Shell metacharacters in verify_cmd fail closed and do not execute chained commands."""
+    canary = tmp_path / "canary_shell_marker.txt"
+    cmd = f"true {operator} touch canary_shell_marker.txt"
+    res = execute_verification(cmd, tmp_path)
+    assert res == "failed"
+    assert not canary.exists()
+
+
+def test_execute_verification_rejects_malformed_quoting(tmp_path: Path):
+    """Malformed quoting in verify_cmd fails closed instead of raising."""
+    res = execute_verification('python -c "unterminated', tmp_path)
+    assert res == "failed"
+
+
+def test_execute_verification_strips_sensitive_env_vars(tmp_path: Path, monkeypatch):
+    """Sensitive host environment variables are stripped from verification subprocesses."""
+    monkeypatch.setenv("DUMMY_TEST_API_KEY", "inert_canary_marker_value")
+    monkeypatch.setenv("DUMMY_ACCESS_TOKEN", "inert_token_value")
+    monkeypatch.setenv("DUMMY_APP_SECRET", "inert_secret_value")
+    monkeypatch.setenv("AI_LAB_SAFE_MARKER", "visible_value")
+
+    cmd = (
+        f'{sys.executable} -c "'
+        "import os, sys; "
+        "leaked = [k for k in ('DUMMY_TEST_API_KEY', 'DUMMY_ACCESS_TOKEN', 'DUMMY_APP_SECRET') if os.environ.get(k)]; "
+        "sys.exit(1 if leaked or os.environ.get('AI_LAB_SAFE_MARKER') != 'visible_value' or os.environ.get('OFFLINE_MODE') != '1' else 0)"
+        '"'
+    )
+    res = execute_verification(cmd, tmp_path)
+    assert res == "passed"
+
+
+def test_execute_verification_enforces_timeout(tmp_path: Path):
+    """Long-running verification commands time out cleanly and return 'failed'."""
+    cmd = f'{sys.executable} -c "import time; time.sleep(5)"'
+    res = execute_verification(cmd, tmp_path, timeout=0.3)
+    assert res == "failed"
+
+
+def test_parse_verify_cmd_non_posix_preserves_backslashes_and_strips_quotes():
+    """Windows (posix=False) parsing preserves path backslashes and strips surrounding quotes."""
+    tokens = _parse_verify_cmd(r'C:\Python312\python.exe -c "import sys; sys.exit(0)"', posix=False)
+    assert tokens == [r"C:\Python312\python.exe", "-c", "import sys; sys.exit(0)"]
+
+    with pytest.raises(ValueError, match="Shell control operators"):
+        _parse_verify_cmd("true && touch canary.txt", posix=False)
 
 def test_get_next_run_index():
     """Verify get_next_run_index increments sequentially without overwriting."""
