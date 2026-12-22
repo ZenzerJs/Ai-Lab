@@ -4,6 +4,7 @@ import { DashboardPayload, ModelCascadeItem, ScaleMode } from "../../types";
 import { finite } from "../../lib/workspace";
 import { formatCurrency, formatSignedPercent } from "../../lib/formatters";
 import { ModelIdentity, ProviderIcon } from "./ProviderIcon";
+import { AccessibleLabel } from "./SrOnly";
 
 function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
   const multiplier = scale === "100m" ? 100 : scale === "10m" ? 10 : 1;
@@ -293,7 +294,6 @@ const Simulator = memo(function Simulator({
                       <button
                         className={`button ${selected === item.model ? "button-primary" : "button-outline"}`}
                         onClick={() => setSelected(item.model)}
-                        aria-label={`Simulate ${item.model}`}
                         aria-pressed={selected === item.model}
                       >
                         {selected === item.model ? (
@@ -301,7 +301,12 @@ const Simulator = memo(function Simulator({
                         ) : (
                           <ArrowUpRight size={15} />
                         )}{" "}
-                        {selected === item.model ? "Selected" : "Simulate"}
+                        <AccessibleLabel
+                          visible={
+                            selected === item.model ? "Selected" : "Simulate"
+                          }
+                          srSuffix={item.model}
+                        />
                       </button>
                     </td>
                   </tr>

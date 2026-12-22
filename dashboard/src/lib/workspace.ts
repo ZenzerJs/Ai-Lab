@@ -11,6 +11,55 @@ export const destinations: Destination[] = [
   "audit",
 ];
 
+export interface RouteMeta {
+  label: string;
+  titleTemplate: string;
+}
+
+export const DEFAULT_DOCUMENT_TITLE = "AI-Lab — Context, considered.";
+
+export const ROUTE_META: Record<Destination, RouteMeta> = {
+  overview: { label: "Overview", titleTemplate: "{title} — AI-Lab" },
+  tasks: { label: "Experiments", titleTemplate: "{title} — AI-Lab" },
+  analytics: { label: "Deep analytics", titleTemplate: "{title} — AI-Lab" },
+  simulator: { label: "Model simulator", titleTemplate: "{title} — AI-Lab" },
+  sandboxes: { label: "Sandboxes", titleTemplate: "{title} — AI-Lab" },
+  audit: { label: "Evidence ledger", titleTemplate: "{title} — AI-Lab" },
+};
+
+export const HASH_PARAMS_CHANGE_EVENT = "ai-lab:hashparamschange";
+
+export function formatDocumentTitle(
+  destination?: Destination | string,
+  context?: string | null
+): string {
+  if (!destination || !(destination in ROUTE_META)) {
+    return DEFAULT_DOCUMENT_TITLE;
+  }
+  const meta = ROUTE_META[destination as Destination];
+  const trimmedContext = context?.trim();
+  const viewTitle = trimmedContext
+    ? `${meta.label}: ${trimmedContext}`
+    : meta.label;
+  return meta.titleTemplate.replace("{title}", viewTitle);
+}
+
+export function readRouteContext(
+  destination: Destination,
+  params: URLSearchParams = readHashParams()
+): string | null {
+  const tab = params.get("tab")?.trim();
+  if (destination === "overview") {
+    const cohort = params.get("cohort")?.trim();
+    if (cohort) return cohort;
+    if (params.get("unpriced") === "1") return "Unpriced cohorts";
+  }
+  if (destination === "audit") {
+    if (params.get("unpriced") === "1") return "Unpriced runs";
+  }
+  return tab || null;
+}
+
 export function readDestination(): Destination {
   if (typeof window === "undefined") return "overview";
   const hash = window.location.hash.slice(1).split("?")[0];
@@ -45,6 +94,13 @@ export function writeHashParams(
   const nextHash = query ? `#${destination}?${query}` : `#${destination}`;
   if (window.location.hash !== nextHash) {
     window.history.replaceState(null, "", nextHash);
+    if (typeof window.dispatchEvent === "function") {
+      const event =
+        typeof CustomEvent === "function"
+          ? new CustomEvent(HASH_PARAMS_CHANGE_EVENT)
+          : ({ type: HASH_PARAMS_CHANGE_EVENT } as Event);
+      window.dispatchEvent(event);
+    }
   }
 }
 
