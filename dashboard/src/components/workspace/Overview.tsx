@@ -1,4 +1,4 @@
-import { type CSSProperties, memo, useMemo, useState } from "react";
+import { type CSSProperties, memo, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -8,6 +8,8 @@ import {
   FlaskConical,
   Layers,
   Orbit,
+  Pause,
+  Play,
   ShieldCheck,
   Sparkles,
   TrendingDown,
@@ -49,9 +51,73 @@ const ORBIT_STAGES = [
   { x: 77, y: 172, t: "Reflect" },
 ];
 
+const ORBIT_MOTION_STORAGE_KEY = "ai-lab.orbit-motion.v1";
+
+function readReducedMotionPreference(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function readInitialOrbitPaused(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    const saved = window.localStorage.getItem(ORBIT_MOTION_STORAGE_KEY);
+    if (saved === "paused") return true;
+    if (saved === "running") return false;
+  } catch {
+    /* Fall back to reduced-motion / in-memory state when storage is unavailable. */
+  }
+  return readReducedMotionPreference();
+}
+
 function ContextOrbit() {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
+    readReducedMotionPreference,
+  );
+  const [isPaused, setIsPaused] = useState<boolean>(readInitialOrbitPaused);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    setPrefersReducedMotion(mediaQuery.matches);
+    mediaQuery.addEventListener("change", onChange);
+    return () => mediaQuery.removeEventListener("change", onChange);
+  }, []);
+
+  const effectivePaused = prefersReducedMotion || isPaused;
+
+  const toggleMotion = () => {
+    if (prefersReducedMotion) return;
+    setIsPaused((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            ORBIT_MOTION_STORAGE_KEY,
+            next ? "paused" : "running",
+          );
+        } catch {
+          /* In-memory pause state remains usable when storage is blocked. */
+        }
+      }
+      return next;
+    });
+  };
+
   return (
-    <div className="context-orbit">
+    <div
+      className="context-orbit"
+      data-motion-paused={effectivePaused ? "true" : undefined}
+    >
       <svg viewBox="0 0 410 260" role="img" aria-labelledby="orbit-title">
         <title id="orbit-title">
           Context organized through five ICM stages: Intake, Plan, Execute,
@@ -149,6 +215,26 @@ function ContextOrbit() {
         ))}
       </svg>
       <span>LESS NOISE. MORE SIGNAL.</span>
+      <button
+        type="button"
+        className="orbit-motion-toggle"
+        aria-pressed={effectivePaused}
+        aria-label="Pause orbit animation"
+        disabled={prefersReducedMotion}
+        title={
+          prefersReducedMotion
+            ? "Paused by system reduced-motion setting"
+            : undefined
+        }
+        onClick={toggleMotion}
+      >
+        {effectivePaused ? (
+          <Play size={13} aria-hidden="true" />
+        ) : (
+          <Pause size={13} aria-hidden="true" />
+        )}
+        {effectivePaused ? "Motion paused" : "Pause motion"}
+      </button>
     </div>
   );
 }
