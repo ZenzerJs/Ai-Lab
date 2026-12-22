@@ -30,8 +30,11 @@ const {
 } = require('../src/components/workspace/SegmentedTabs.tsx');
 const { Overview } = require('../src/components/workspace/Overview.tsx');
 const Experiments = require('../src/components/workspace/Experiments.tsx').default;
-const snapshot = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8'),
+const { hydrateDashboardPayload } = require('../src/lib/hydrate.ts');
+const snapshot = hydrateDashboardPayload(
+  JSON.parse(
+    fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8'),
+  ),
 );
 
 test('SegmentedTabs renders WAI-ARIA tablist with roving tabIndex and no aria-pressed', () => {

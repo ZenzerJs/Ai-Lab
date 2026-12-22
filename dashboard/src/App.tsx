@@ -8,6 +8,7 @@ import {
 } from "react";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { DashboardPayload } from "./types";
+import { hydrateDashboardPayload, RawDashboardPayload } from "./lib/hydrate";
 import { getPublicUrl } from "./lib/utils";
 import { Destination, downloadJson, readDestination } from "./lib/workspace";
 import { Shell } from "./components/workspace/Shell";
@@ -63,16 +64,17 @@ export function App() {
       });
       if (!response.ok)
         throw new Error(`Snapshot request failed (HTTP ${response.status}).`);
-      const json: DashboardPayload = await response.json();
+      const raw: RawDashboardPayload = await response.json();
       if (
-        !json ||
-        !Array.isArray(json.runs) ||
-        !Array.isArray(json.tasks) ||
-        !json.cumulative ||
-        !Array.isArray(json.pricing)
+        !raw ||
+        !Array.isArray(raw.runs) ||
+        !Array.isArray(raw.tasks) ||
+        !raw.cumulative ||
+        !Array.isArray(raw.pricing)
       ) {
         throw new Error("The snapshot is missing required benchmark records.");
       }
+      const json = hydrateDashboardPayload(raw);
       if (controller.signal.aborted) return;
       setData(json);
       setRefreshCount((count) => count + 1);

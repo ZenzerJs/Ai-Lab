@@ -947,6 +947,47 @@ def build_iteration_lineage(
     }
 
 
+def _normalize_task_run_refs(
+    tasks: List[Dict[str, Any]],
+    valid_run_ids: Set[int],
+) -> List[Dict[str, Any]]:
+    """Replace embedded run dicts in task arms and excluded_runs with top-level run IDs."""
+    def _to_refs(items: List[Any]) -> List[Any]:
+        refs: List[Any] = []
+        for item in items:
+            if isinstance(item, dict):
+                run_id = item.get("id")
+                if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id in valid_run_ids:
+                    refs.append(run_id)
+                else:
+                    refs.append(item)
+            else:
+                refs.append(item)
+        return refs
+
+    normalized: List[Dict[str, Any]] = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            normalized.append(task)
+            continue
+        task_copy = dict(task)
+        arms = task.get("arms")
+        if isinstance(arms, dict):
+            arms_copy: Dict[str, Any] = {}
+            for arm_name, arm_stats in arms.items():
+                if isinstance(arm_stats, dict) and isinstance(arm_stats.get("runs"), list):
+                    arm_copy = dict(arm_stats)
+                    arm_copy["runs"] = _to_refs(arm_stats["runs"])
+                    arms_copy[arm_name] = arm_copy
+                else:
+                    arms_copy[arm_name] = arm_stats
+            task_copy["arms"] = arms_copy
+        if isinstance(task.get("excluded_runs"), list):
+            task_copy["excluded_runs"] = _to_refs(task["excluded_runs"])
+        normalized.append(task_copy)
+    return normalized
+
+
 def build_data_payload(
     db_path: Optional[Path] = None,
     capture_policy: str = "approved",
@@ -1170,10 +1211,13 @@ def build_data_payload(
 
         iteration_lineage = build_iteration_lineage(raw_runs, pricing_rows)
 
-        tasks = cum.get("tasks", [])
+        tasks = _normalize_task_run_refs(
+            cum.get("tasks", []),
+            {r["id"] for r in processed_runs if isinstance(r.get("id"), int) and not isinstance(r.get("id"), bool)},
+        )
         cumulative_summary = {k: v for k, v in cum.items() if k != "tasks"}
         campaign_summary = (
-            {k: v for k, v in campaign_rep.items() if k != "all_attempts"}
+            {k: v for k, v in campaign_rep.items() if k not in ("all_attempts", "by_task")}
             if isinstance(campaign_rep, dict)
             else campaign_rep
         )
@@ -1247,7 +1291,6 @@ def main():
                     "total_runs": 0,
                     "has_measured_data": False,
                     "is_demo_report": True,
-                    "tasks": [],
                 },
                 "tasks": [],
                 "runs": [],
@@ -1258,7 +1301,7 @@ def main():
                 "iteration_lineage": {"has_data": False, "versions": [], "contracts": []},
             }
             with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(placeholder, f, indent=2)
+                f.write(json.dumps(placeholder, separators=(",", ":")))
             print(f"✓ No database — wrote empty placeholder: {out_path}")
         return
 

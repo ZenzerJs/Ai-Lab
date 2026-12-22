@@ -140,6 +140,27 @@ class TestSnapshotIntegrity:
         assert "NaN" not in text, "NaN found in data.json — invalid JSON"
         assert "Infinity" not in text, "Infinity found in data.json — invalid JSON"
 
+    def test_snapshot_is_compact_deduplicated_and_under_size_budget(self):
+        """Published data.json must be compact, deduplicated, and well under 3,000 KiB."""
+        raw_bytes = DATA_JSON.read_bytes()
+        assert len(raw_bytes) < 3000 * 1024, (
+            f"data.json is {len(raw_bytes) / 1024:.1f} KiB, exceeding 3,000 KiB budget"
+        )
+        text = raw_bytes.decode("utf-8")
+        assert "\n  " not in text, "data.json must not be pretty-printed"
+        data = json.loads(text)
+        assert "tasks" not in data.get("cumulative", {}), "cumulative.tasks duplicate block present"
+        if isinstance(data.get("campaign"), dict):
+            assert "all_attempts" not in data["campaign"], "campaign.all_attempts duplicate block present"
+            assert "by_task" not in data["campaign"], "campaign.by_task duplicate block present"
+        run_ids = {r["id"] for r in data.get("runs", [])}
+        for task in data.get("tasks", []):
+            for arm in (task.get("arms") or {}).values():
+                for ref in arm.get("runs") or []:
+                    assert isinstance(ref, int) and ref in run_ids
+            for ref in task.get("excluded_runs") or []:
+                assert isinstance(ref, int) and ref in run_ids
+
 
 # ---------------------------------------------------------------------------
 # Pages workflow regression test (no browser)

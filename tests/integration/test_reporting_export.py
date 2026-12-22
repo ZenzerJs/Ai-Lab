@@ -1210,9 +1210,28 @@ def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
     assert "cumulative" in exported and "tasks" not in exported["cumulative"]
     assert "campaign" in exported and exported["campaign"] is not None
     assert "all_attempts" not in exported["campaign"]
+    assert "by_task" not in exported["campaign"]
     assert "campaign_id" in exported["campaign"]
     assert "status" in exported["campaign"]
     assert "total_scheduled" in exported["campaign"]
+
+    # Task arm runs and excluded_runs are normalized to integer IDs referencing top-level runs
+    top_run_ids = {r["id"] for r in exported["runs"]}
+    task_entry = exported["tasks"][0]
+    for arm_stats in task_entry["arms"].values():
+        assert arm_stats["runs"]
+        assert all(isinstance(ref, int) and not isinstance(ref, bool) for ref in arm_stats["runs"])
+        assert set(arm_stats["runs"]).issubset(top_run_ids)
+    for ref in task_entry.get("excluded_runs", []):
+        assert isinstance(ref, int) and not isinstance(ref, bool)
+        assert ref in top_run_ids
+
+    # Public ledger helpers remain backwards-compatible and still return inline run dicts
+    summary = ledger.task_summary("TASK-COMPACT", db_path=db_file)
+    assert all(isinstance(r, dict) for r in summary["arms"]["baseline"]["runs"])
+    cum = ledger.cumulative_savings(db_path=db_file)
+    assert len(cum["tasks"]) == 1
+    assert all(isinstance(r, dict) for r in cum["tasks"][0]["arms"]["baseline"]["runs"])
 
 
 def test_export_rejects_key_collisions_and_redacts_tuple_items():
