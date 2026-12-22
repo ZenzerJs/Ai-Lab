@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Destination, ROUTE_META, snapshotDate } from "../../lib/workspace";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import { AccessibleLabel, SrOnly } from "./SrOnly";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface NavItem {
@@ -172,14 +173,15 @@ export function Shell({
           <a
             className="lab-brand"
             href="#overview"
-            aria-label="AI-Lab overview"
             onClick={() => closeMenu("main")}
           >
             <span className="brand-icon">
               <Orbit size={27} strokeWidth={1.7} />
             </span>
             <span>
-              AI-Lab<span className="brand-subtitle">Context, considered.</span>
+              AI-Lab{" "}
+              <span className="brand-subtitle">Context, considered.</span>
+              <SrOnly> overview</SrOnly>
             </span>
           </a>
           <button
@@ -286,8 +288,7 @@ export function Shell({
             <button
               className="button button-outline export-button"
               data-exported={exported || undefined}
-              aria-label={exported ? "Report exported" : "Export report"}
-              title={exported ? "Report exported" : "Export report"}
+              title={exported ? "Exported report" : "Export report"}
               disabled={!canExport}
               onClick={() => {
                 onExport();
@@ -295,7 +296,13 @@ export function Shell({
               }}
             >
               {exported ? <Check size={16} /> : <ArrowDownToLine size={16} />}
-              <span>{exported ? "Exported" : "Export report"}</span>
+              <span>
+                {exported ? (
+                  <AccessibleLabel visible="Exported" srSuffix="report" />
+                ) : (
+                  "Export report"
+                )}
+              </span>
             </button>
           </div>
         </header>
