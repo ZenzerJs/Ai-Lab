@@ -9,7 +9,6 @@ import {
   Layers,
   Orbit,
   Pause,
-  Play,
   ShieldCheck,
   Sparkles,
   TrendingDown,
@@ -71,7 +70,7 @@ function readInitialOrbitPaused(): boolean {
   } catch {
     /* Fall back to reduced-motion / in-memory state when storage is unavailable. */
   }
-  return readReducedMotionPreference();
+  return false;
 }
 
 function ContextOrbit() {
@@ -97,20 +96,16 @@ function ContextOrbit() {
 
   const toggleMotion = () => {
     if (prefersReducedMotion) return;
-    setIsPaused((prev) => {
-      const next = !prev;
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage.setItem(
-            ORBIT_MOTION_STORAGE_KEY,
-            next ? "paused" : "running",
-          );
-        } catch {
-          /* In-memory pause state remains usable when storage is blocked. */
-        }
-      }
-      return next;
-    });
+    const next = !isPaused;
+    setIsPaused(next);
+    try {
+      window.localStorage.setItem(
+        ORBIT_MOTION_STORAGE_KEY,
+        next ? "paused" : "running",
+      );
+    } catch {
+      /* In-memory pause state remains usable when storage is blocked. */
+    }
   };
 
   return (
@@ -219,7 +214,6 @@ function ContextOrbit() {
         type="button"
         className="orbit-motion-toggle"
         aria-pressed={effectivePaused}
-        aria-label="Pause orbit animation"
         disabled={prefersReducedMotion}
         title={
           prefersReducedMotion
@@ -228,12 +222,8 @@ function ContextOrbit() {
         }
         onClick={toggleMotion}
       >
-        {effectivePaused ? (
-          <Play size={13} aria-hidden="true" />
-        ) : (
-          <Pause size={13} aria-hidden="true" />
-        )}
-        {effectivePaused ? "Motion paused" : "Pause motion"}
+        <Pause size={13} aria-hidden="true" />
+        Pause orbit motion
       </button>
     </div>
   );

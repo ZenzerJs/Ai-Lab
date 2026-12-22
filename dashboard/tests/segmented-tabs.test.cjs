@@ -139,9 +139,9 @@ test('Overview ContextOrbit renders keyboard-accessible pause toggle safely duri
   const toggleHtml = toggleMatch[0];
   assert.match(toggleHtml, /type="button"/);
   assert.match(toggleHtml, /aria-pressed="false"/);
-  assert.match(toggleHtml, /aria-label="Pause orbit animation"/);
+  assert.doesNotMatch(toggleHtml, /aria-label(?:ledby)?=/);
   assert.match(toggleHtml, /aria-hidden="true"/);
-  assert.match(toggleHtml, /Pause motion/);
+  assert.match(toggleHtml, />Pause orbit motion<\/button>$/);
   assert.doesNotMatch(toggleHtml, /\bdisabled\b/);
 
   const css = fs.readFileSync(
