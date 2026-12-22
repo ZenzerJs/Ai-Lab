@@ -1,7 +1,9 @@
 name: Deploy Dashboard to GitHub Pages
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI & Governance Checks"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -14,23 +16,54 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha != '')
     runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Verify commit is still tip of main
+        id: tip_check
+        if: github.event_name == 'workflow_run'
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          MAIN_SHA=$(git rev-parse origin/main)
+          if [ "$HEAD_SHA" != "$MAIN_SHA" ]; then
+            echo "::notice::Commit $HEAD_SHA is superseded by origin/main ($MAIN_SHA); skipping Pages upload and deployment."
+            echo "is_current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_current=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Python 3.11
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Install Python deps
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         run: pip install -r requirements.txt
 
       - name: Generate dashboard data
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         run: python dashboard/build_data.py
 
       - name: Set up Node 22
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -38,22 +71,26 @@ jobs:
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Install dashboard deps
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         run: npm ci
         working-directory: dashboard
 
       - name: Build dashboard
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         run: npm run build
         working-directory: dashboard
         env:
           VITE_BASE_PATH: /Ai-Lab/
 
       - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: dashboard/dist
 
   deploy:
     needs: build
+    if: needs.build.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write

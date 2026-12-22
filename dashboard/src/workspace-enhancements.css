@@ -1200,7 +1200,15 @@
     padding: 10px;
   }
   .topbar-actions .export-button > span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 /* Grouped sidebar navigation & clarity overhaul styles */
@@ -1293,6 +1301,70 @@
 .orbit-core-halo {
   transform-origin: 205px 130px;
   animation: orbit-pulse 5.5s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) infinite;
+}
+.context-orbit[data-motion-paused="true"] .orbit-ring-outer,
+.context-orbit[data-motion-paused="true"] .orbit-ring-inner,
+.context-orbit[data-motion-paused="true"] .orbit-satellites,
+.context-orbit[data-motion-paused="true"] .orbit-core-halo {
+  animation-play-state: paused;
+}
+.orbit-motion-toggle {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.context-orbit .orbit-motion-toggle svg {
+  width: 13px;
+  height: 13px;
+  max-width: none;
+  flex-shrink: 0;
+}
+.orbit-motion-toggle:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--iris);
+  background: var(--iris-soft);
+}
+.orbit-motion-toggle[aria-pressed="true"] {
+  color: var(--iris-dark);
+  border-color: var(--iris);
+  background: var(--iris-soft);
+}
+.orbit-motion-toggle:focus-visible {
+  outline: 2px solid var(--iris);
+  outline-offset: 2px;
+}
+.orbit-motion-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.8;
+}
+[data-theme="dark"] .orbit-motion-toggle {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--muted);
+}
+[data-theme="dark"] .orbit-motion-toggle:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--iris);
+  background: var(--iris-soft);
+}
+[data-theme="dark"] .orbit-motion-toggle[aria-pressed="true"] {
+  color: var(--iris-dark);
+  border-color: var(--iris);
+  background: var(--iris-soft);
 }
 .orbit-pill {
   animation: orbit-pill-in 260ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
