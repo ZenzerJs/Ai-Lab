@@ -1,15 +1,18 @@
-import React from 'react';
-import { HeadlineBlock } from '../types';
-import { formatSignedCostChange } from '../lib/analytics';
-import { Sparkles, TrendingDown, Cpu, Zap, ShieldCheck } from 'lucide-react';
-import { Badge } from './ui/badge';
+import React from "react";
+import { HeadlineBlock } from "../types";
+import { formatSignedCostChange } from "../lib/analytics";
+import { Sparkles, TrendingDown, Cpu, Zap, ShieldCheck } from "lucide-react";
+import { Badge } from "./ui/badge";
 
 interface HeroStatsProps {
   headline?: HeadlineBlock | null;
   totalRuns: number;
 }
 
-export const HeroStats: React.FC<HeroStatsProps> = ({ headline, totalRuns }) => {
+export const HeroStats: React.FC<HeroStatsProps> = ({
+  headline,
+  totalRuns,
+}) => {
   if (!headline || !headline.stats || headline.stats.length === 0) {
     return (
       <div className="glass-panel rounded-2xl p-6 flex flex-col md:flex-row items-center justify-between gap-4 border border-white/10 shadow-2xl">
@@ -22,12 +25,16 @@ export const HeroStats: React.FC<HeroStatsProps> = ({ headline, totalRuns }) => 
               Live Benchmark Telemetry Active
             </h3>
             <p className="text-xs text-gray-400 font-mono mt-0.5">
-              Empirical A/B trials are evaluating governance efficiency against live CLI event streams.
+              Empirical A/B trials are evaluating governance efficiency against
+              live CLI event streams.
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="text-xs font-mono border-indigo-500/40 text-indigo-300 bg-indigo-500/10 px-3 py-1">
+          <Badge
+            variant="outline"
+            className="text-xs font-mono border-indigo-500/40 text-indigo-300 bg-indigo-500/10 px-3 py-1"
+          >
             {totalRuns} Verified Runs
           </Badge>
         </div>
@@ -53,22 +60,26 @@ export const HeroStats: React.FC<HeroStatsProps> = ({ headline, totalRuns }) => 
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4.5">
         {headline.stats.map((stat) => {
-          const isCost = stat.id === 'cost_reduction';
-          const isQuality = stat.id === 'defect_rate';
+          const isCost = stat.id === "cost_reduction";
+          const isQuality = stat.id === "defect_rate";
 
           const accentGradient = isCost
-            ? 'from-emerald-500/15 via-emerald-950/5 to-transparent border-emerald-500/30 hover:border-emerald-500/60 glow-emerald'
+            ? "from-emerald-500/15 via-emerald-950/5 to-transparent border-emerald-500/30 hover:border-emerald-500/60 glow-emerald"
             : isQuality
-            ? 'from-sky-500/15 via-sky-950/5 to-transparent border-sky-500/30 hover:border-sky-500/60'
-            : 'from-purple-500/15 via-purple-950/5 to-transparent border-purple-500/30 hover:border-purple-500/60 glow-indigo';
+              ? "from-sky-500/15 via-sky-950/5 to-transparent border-sky-500/30 hover:border-sky-500/60"
+              : "from-purple-500/15 via-purple-950/5 to-transparent border-purple-500/30 hover:border-purple-500/60 glow-indigo";
 
           const valueColor = isCost
-            ? 'text-emerald-400'
+            ? "text-emerald-400"
             : isQuality
-            ? 'text-sky-400'
-            : 'text-purple-300';
+              ? "text-sky-400"
+              : "text-purple-300";
 
-          const IconComponent = isCost ? TrendingDown : isQuality ? ShieldCheck : Cpu;
+          const IconComponent = isCost
+            ? TrendingDown
+            : isQuality
+              ? ShieldCheck
+              : Cpu;
 
           return (
             <div
@@ -90,17 +101,17 @@ export const HeroStats: React.FC<HeroStatsProps> = ({ headline, totalRuns }) => 
               </div>
 
               <div className="flex items-baseline gap-2.5 my-1">
-                <span className={`text-3xl lg:text-4xl font-black font-mono tracking-tight ${valueColor}`}>
-                  {isCost ? (
-                    stat.signed_cost_label ||
-                    (typeof stat.value === 'number'
-                      ? formatSignedCostChange(stat.value)
-                      : stat.value)
-                  ) : typeof stat.value === 'number' ? (
-                    `${(stat.value as number) > 0 ? '+' : ''}${stat.value}%`
-                  ) : (
-                    stat.value
-                  )}
+                <span
+                  className={`text-3xl lg:text-4xl font-black font-mono tracking-tight ${valueColor}`}
+                >
+                  {isCost
+                    ? stat.signed_cost_label ||
+                      (typeof stat.value === "number"
+                        ? formatSignedCostChange(stat.value)
+                        : stat.value)
+                    : typeof stat.value === "number"
+                      ? `${(stat.value as number) > 0 ? "+" : ""}${stat.value}%`
+                      : stat.value}
                 </span>
                 {stat.ci95 && (
                   <span className="text-[11px] text-gray-400 font-mono bg-white/5 px-2 py-0.5 rounded border border-white/10">
@@ -111,12 +122,20 @@ export const HeroStats: React.FC<HeroStatsProps> = ({ headline, totalRuns }) => 
 
               <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs font-mono">
                 <div className="flex flex-col">
-                  <span className="text-[10px] uppercase text-gray-500 font-semibold">Unconstrained Baseline</span>
-                  <span className="text-gray-300 font-medium mt-0.5">{stat.baseline}</span>
+                  <span className="text-[10px] uppercase text-gray-500 font-semibold">
+                    Unconstrained Baseline
+                  </span>
+                  <span className="text-gray-300 font-medium mt-0.5">
+                    {stat.baseline}
+                  </span>
                 </div>
                 <div className="flex flex-col text-right">
-                  <span className="text-[10px] uppercase text-indigo-400 font-semibold">ICM Governed Arm</span>
-                  <span className="text-white font-bold mt-0.5">{stat.icm}</span>
+                  <span className="text-[10px] uppercase text-indigo-400 font-semibold">
+                    ICM Governed Arm
+                  </span>
+                  <span className="text-white font-bold mt-0.5">
+                    {stat.icm}
+                  </span>
                 </div>
               </div>
             </div>

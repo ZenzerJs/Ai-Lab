@@ -27,7 +27,13 @@ import {
   IdealZoneSummary,
   isPricedRun,
 } from "../../lib/analytics";
-import { armNames, experimentNames, finite, governedArm, governedArmName } from "../../lib/workspace";
+import {
+  armNames,
+  experimentNames,
+  finite,
+  governedArm,
+  governedArmName,
+} from "../../lib/workspace";
 import AdaptiveICM from "./AdaptiveICM";
 import IterationLineage from "./IterationLineage";
 import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
@@ -191,7 +197,9 @@ function Metric({ stat }: { stat: HeadlineStat }) {
         : "Governed cache hit rate";
   const displayValue = isCost
     ? stat.signed_cost_label ||
-      (finite(stat.value) ? formatSignedCostChange(stat.value) : String(stat.value))
+      (finite(stat.value)
+        ? formatSignedCostChange(stat.value)
+        : String(stat.value))
     : finite(stat.value)
       ? `${stat.value.toFixed(1)}%`
       : stat.value;
@@ -232,7 +240,11 @@ function Metric({ stat }: { stat: HeadlineStat }) {
   );
 }
 
-export const Overview = memo(function Overview({ data }: { data: DashboardPayload }) {
+export const Overview = memo(function Overview({
+  data,
+}: {
+  data: DashboardPayload;
+}) {
   const [activeTab, setActiveTab] = useState<OverviewTab>("cost");
   const [showAllPriced, setShowAllPriced] = useState(false);
   const measured =
@@ -247,16 +259,16 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
   const multiModelTasks = new Set(
     tasks
       .filter((t) => tasks.filter((o) => o.task_id === t.task_id).length > 1)
-      .map((t) => t.task_id),
+      .map((t) => t.task_id)
   );
   const pricedTasks = tasks.filter(
     (task) =>
       finite(task.arms.baseline?.mean_cost_usd) ||
-      finite(governedArm(task)?.mean_cost_usd),
+      finite(governedArm(task)?.mean_cost_usd)
   );
   const idealZones = useMemo(
     () => computeIdealZoneMetrics(data.runs || []),
-    [data.runs],
+    [data.runs]
   );
   const modelSummaries = useMemo(() => {
     const byModel = new Map<string, RunRecord[]>();
@@ -279,7 +291,7 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
     const tokensPerPass = (runs: RunRecord[]) => {
       const metered = runs.filter(hasTokens);
       const passed = metered.filter(
-        (r) => r.verification_status === "passed",
+        (r) => r.verification_status === "passed"
       ).length;
       return passed > 0
         ? metered.reduce((s, r) => s + runTokens(r), 0) / passed
@@ -287,7 +299,7 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
     };
     const sumUsd = (runs: RunRecord[]) => {
       const priced = runs.filter(
-        (r) => r.is_comparison_eligible && finite(r.cost_usd),
+        (r) => r.is_comparison_eligible && finite(r.cost_usd)
       );
       return priced.length > 0
         ? priced.reduce((s, r) => s + (r.cost_usd as number), 0)
@@ -300,10 +312,10 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
         const baseRuns = runs.filter((r) => r.arm === "baseline");
         const govRuns = runs.filter((r) => r.arm !== "baseline");
         const basePassed = baseRuns.filter(
-          (r) => r.verification_status === "passed",
+          (r) => r.verification_status === "passed"
         ).length;
         const govPassed = govRuns.filter(
-          (r) => r.verification_status === "passed",
+          (r) => r.verification_status === "passed"
         ).length;
         const baseTokPass = tokensPerPass(baseRuns);
         const govTokPass = tokensPerPass(govRuns);
@@ -313,19 +325,19 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
             : null;
         const baseTools = baseRuns.reduce(
           (s, r) => s + (finite(r.tool_calls_count) ? r.tool_calls_count : 0),
-          0,
+          0
         );
         const baseErrors = baseRuns.reduce(
           (s, r) => s + (finite(r.tool_errors_count) ? r.tool_errors_count : 0),
-          0,
+          0
         );
         const govTools = govRuns.reduce(
           (s, r) => s + (finite(r.tool_calls_count) ? r.tool_calls_count : 0),
-          0,
+          0
         );
         const govErrors = govRuns.reduce(
           (s, r) => s + (finite(r.tool_errors_count) ? r.tool_errors_count : 0),
-          0,
+          0
         );
         const acu = acuTelemetrySummary(runs);
         return {
@@ -352,31 +364,31 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
   const maxCost = Math.max(
     0.001,
     ...pricedTasks
-      .flatMap((task) =>
-        armNames(task).map((n) => task.arms[n]?.mean_cost_usd),
-      )
-      .filter(finite),
+      .flatMap((task) => armNames(task).map((n) => task.arms[n]?.mean_cost_usd))
+      .filter(finite)
   );
   const legendArms = Array.from(
     new Set(
       pricedTasks.flatMap((task) =>
-        armNames(task).filter((n) => n !== "baseline"),
-      ),
-    ),
+        armNames(task).filter((n) => n !== "baseline")
+      )
+    )
   );
   const stats = measured ? data.headline?.stats || [] : [];
   const totalRunsCount = data.runs?.length ?? data.cumulative?.total_runs ?? 0;
   const pricedRunsCount = (data.runs || []).filter(isPricedRun).length;
   const uniqueTasksCount = new Set(tasks.map((t) => t.task_id)).size;
   const unmeasuredSuites = (data.declared_benchmarks || []).filter(
-    (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured",
+    (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured"
   );
   const archivedRunsCount = (data.runs || []).filter(
-    (run) => run.source_kind === "imported",
+    (run) => run.source_kind === "imported"
   ).length;
   const liveRunsCount = totalRunsCount - archivedRunsCount;
   const headlineScope = data.headline?.scope;
-  const shownPricedTasks = showAllPriced ? pricedTasks : pricedTasks.slice(0, 5);
+  const shownPricedTasks = showAllPriced
+    ? pricedTasks
+    : pricedTasks.slice(0, 5);
   const lite: IdealZoneSummary = idealZones.icm_lite;
   const v3: IdealZoneSummary = idealZones.icm_v3;
   const staged: IdealZoneSummary = idealZones.icm_staged;
@@ -607,8 +619,8 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
         <details className="scope-disclosure">
           <summary>
             <span>
-              Pooled headline stats, dataset scope &amp; 3-tier routing details (
-              {totalRunsCount} runs · {uniqueTasksCount} tasks)
+              Pooled headline stats, dataset scope &amp; 3-tier routing details
+              ({totalRunsCount} runs · {uniqueTasksCount} tasks)
             </span>
             <ChevronDown size={15} />
           </summary>
@@ -680,121 +692,123 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
           activeValue={activeTab}
           className="hub-tab-body"
         >
-            <section
-              className="comparison-panel hub-panel-inner"
-              aria-labelledby="comparison-title"
-            >
-              <div className="panel-heading">
-                <div>
-                  <h3 id="comparison-title">Cost per run by task</h3>
-                  <p>
-                    Average USD per run — shorter bars mean lower spend.
-                  </p>
-                </div>
-                <div className="chart-legend">
-                  <span>
-                    <i className="legend-baseline" />
-                    Baseline
-                  </span>
-                  {legendArms.map((n) => (
-                    <span key={n}>
-                      <i className="legend-governed" />
-                      {formatArm(n)}
-                    </span>
-                  ))}
-                </div>
+          <section
+            className="comparison-panel hub-panel-inner"
+            aria-labelledby="comparison-title"
+          >
+            <div className="panel-heading">
+              <div>
+                <h3 id="comparison-title">Cost per run by task</h3>
+                <p>Average USD per run — shorter bars mean lower spend.</p>
               </div>
-              <div
-                className="cost-chart"
-                role="group"
-                aria-label="Cost comparison in US dollars. Values for baseline and governed runs are labeled on each row."
-              >
-                {shownPricedTasks.map((task) => {
-                  const baseline = task.arms.baseline?.mean_cost_usd;
-                  const mdl = taskModel(task);
-                  return (
-                    <div className="chart-row" key={taskKey(task)}>
-                      <a href="#tasks" className="chart-label">
-                        {task.task_id}
-                        <span>
-                          {experimentNames[task.task_id] || "Experiment"}
-                          {multiModelTasks.has(task.task_id) && mdl
-                            ? ` · ${mdl}`
-                            : ""}
-                        </span>
-                        <span className="badge badge-purple chart-arm-badge">{formatArm(governedArmName(task))}</span>
-                      </a>
-                      <div className="chart-bars">
-                        <div className="bar-line">
-                          <span
-                            className="bar bar-baseline"
-                            style={{
-                              width: finite(baseline)
-                                ? `${Math.max(1, (baseline / maxCost) * 100)}%`
-                                : "0%",
-                            }}
-                          />
-                          <span className="bar-value">
-                            <span className="sr-only">Baseline </span>
-                            {formatCurrency(baseline)}
-                          </span>
-                        </div>
-                        {armNames(task)
-                          .filter((n) => n !== "baseline")
-                          .map((name) => {
-                            const cost = task.arms[name]?.mean_cost_usd;
-                            return (
-                              <div className="bar-line" key={name}>
-                                <span
-                                  className="bar bar-governed"
-                                  style={{
-                                    width: finite(cost)
-                                      ? `${Math.max(1, (cost / maxCost) * 100)}%`
-                                      : "0%",
-                                  }}
-                                />
-                                <span className="bar-value">
-                                  <span className="sr-only">{formatArm(name)} </span>
-                                  {formatCurrency(cost)}
-                                </span>
-                              </div>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  );
-                })}
-                {!pricedTasks.length && (
-                  <p className="empty-inline">
-                    No priced experiment comparisons available.
-                  </p>
-                )}
-              </div>
-              {pricedTasks.length > 5 && (
-                <div className="hub-show-more">
-                  <button
-                    type="button"
-                    className="button button-outline"
-                    onClick={() => setShowAllPriced((cur) => !cur)}
-                  >
-                    {showAllPriced
-                      ? "Show fewer tasks"
-                      : `Show all ${pricedTasks.length} priced tasks`}
-                  </button>
-                </div>
-              )}
-              <div className="panel-bottom">
+              <div className="chart-legend">
                 <span>
-                  USD per run ·{" "}
-                  {measured
-                    ? "Recorded usage estimates"
-                    : "Demo / non-measured data"}
+                  <i className="legend-baseline" />
+                  Baseline
                 </span>
-                <a className="text-link" href="#tasks">
-                  View all tasks <ArrowUpRight size={15} />
-                </a>
+                {legendArms.map((n) => (
+                  <span key={n}>
+                    <i className="legend-governed" />
+                    {formatArm(n)}
+                  </span>
+                ))}
               </div>
-            </section>
+            </div>
+            <div
+              className="cost-chart"
+              role="group"
+              aria-label="Cost comparison in US dollars. Values for baseline and governed runs are labeled on each row."
+            >
+              {shownPricedTasks.map((task) => {
+                const baseline = task.arms.baseline?.mean_cost_usd;
+                const mdl = taskModel(task);
+                return (
+                  <div className="chart-row" key={taskKey(task)}>
+                    <a href="#tasks" className="chart-label">
+                      {task.task_id}
+                      <span>
+                        {experimentNames[task.task_id] || "Experiment"}
+                        {multiModelTasks.has(task.task_id) && mdl
+                          ? ` · ${mdl}`
+                          : ""}
+                      </span>
+                      <span className="badge badge-purple chart-arm-badge">
+                        {formatArm(governedArmName(task))}
+                      </span>
+                    </a>
+                    <div className="chart-bars">
+                      <div className="bar-line">
+                        <span
+                          className="bar bar-baseline"
+                          style={{
+                            width: finite(baseline)
+                              ? `${Math.max(1, (baseline / maxCost) * 100)}%`
+                              : "0%",
+                          }}
+                        />
+                        <span className="bar-value">
+                          <span className="sr-only">Baseline </span>
+                          {formatCurrency(baseline)}
+                        </span>
+                      </div>
+                      {armNames(task)
+                        .filter((n) => n !== "baseline")
+                        .map((name) => {
+                          const cost = task.arms[name]?.mean_cost_usd;
+                          return (
+                            <div className="bar-line" key={name}>
+                              <span
+                                className="bar bar-governed"
+                                style={{
+                                  width: finite(cost)
+                                    ? `${Math.max(1, (cost / maxCost) * 100)}%`
+                                    : "0%",
+                                }}
+                              />
+                              <span className="bar-value">
+                                <span className="sr-only">
+                                  {formatArm(name)}{" "}
+                                </span>
+                                {formatCurrency(cost)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                );
+              })}
+              {!pricedTasks.length && (
+                <p className="empty-inline">
+                  No priced experiment comparisons available.
+                </p>
+              )}
+            </div>
+            {pricedTasks.length > 5 && (
+              <div className="hub-show-more">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => setShowAllPriced((cur) => !cur)}
+                >
+                  {showAllPriced
+                    ? "Show fewer tasks"
+                    : `Show all ${pricedTasks.length} priced tasks`}
+                </button>
+              </div>
+            )}
+            <div className="panel-bottom">
+              <span>
+                USD per run ·{" "}
+                {measured
+                  ? "Recorded usage estimates"
+                  : "Demo / non-measured data"}
+              </span>
+              <a className="text-link" href="#tasks">
+                View all tasks <ArrowUpRight size={15} />
+              </a>
+            </div>
+          </section>
         </SegmentedTabPanel>
 
         <SegmentedTabPanel<OverviewTab>
@@ -803,87 +817,94 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
           activeValue={activeTab}
           className="hub-tab-body"
         >
-            <div className="panel-heading">
-              <div>
-                <h3 id="cross-model-title">
-                  Performance &amp; token efficiency by model
-                </h3>
-                <p>
-                  Every live model tested so far. Priced models report estimated
-                  USD spend; unpriced models track pass rate, tokens, or tool
-                  calls.
-                </p>
-              </div>
-              <span className="badge badge-purple">
-                {modelSummaries.length} models · {liveRunsCount} live runs
-              </span>
+          <div className="panel-heading">
+            <div>
+              <h3 id="cross-model-title">
+                Performance &amp; token efficiency by model
+              </h3>
+              <p>
+                Every live model tested so far. Priced models report estimated
+                USD spend; unpriced models track pass rate, tokens, or tool
+                calls.
+              </p>
             </div>
-            {modelSummaries.length > 0 ? (
-              <div
-                className="table-scroll"
-                role="region"
-                aria-label="Cross-model performance summary"
-                tabIndex={0}
-              >
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Model</th>
-                      <th scope="col">Live runs</th>
-                      <th scope="col">Pass (Base / Gov)</th>
-                      <th scope="col">Tokens / pass (Base → Gov)</th>
-                      <th scope="col">Δ Tokens</th>
-                      <th scope="col">Tool calls (err)</th>
-                      <th scope="col">ACU (metadata)</th>
-                      <th scope="col">Priced USD (Base → Gov)</th>
+            <span className="badge badge-purple">
+              {modelSummaries.length} models · {liveRunsCount} live runs
+            </span>
+          </div>
+          {modelSummaries.length > 0 ? (
+            <div
+              className="table-scroll"
+              role="region"
+              aria-label="Cross-model performance summary"
+              tabIndex={0}
+            >
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Model</th>
+                    <th scope="col">Live runs</th>
+                    <th scope="col">Pass (Base / Gov)</th>
+                    <th scope="col">Tokens / pass (Base → Gov)</th>
+                    <th scope="col">Δ Tokens</th>
+                    <th scope="col">Tool calls (err)</th>
+                    <th scope="col">ACU (metadata)</th>
+                    <th scope="col">Priced USD (Base → Gov)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {modelSummaries.map((m) => (
+                    <tr key={m.model}>
+                      <th scope="row">{m.model}</th>
+                      <td>{m.liveRuns}</td>
+                      <td>
+                        {m.basePassed}/{m.baseTotal} / {m.govPassed}/
+                        {m.govTotal}
+                      </td>
+                      <td>
+                        {m.baseTokPass != null
+                          ? formatTokens(m.baseTokPass)
+                          : "—"}{" "}
+                        →{" "}
+                        {m.govTokPass != null
+                          ? formatTokens(m.govTokPass)
+                          : "—"}
+                      </td>
+                      <td>
+                        {m.tokDeltaPct != null ? (
+                          <span
+                            className={
+                              m.tokDeltaPct >= 0 ? "text-sea" : "text-rust"
+                            }
+                          >
+                            {m.tokDeltaPct >= 0
+                              ? `−${m.tokDeltaPct.toFixed(1)}%`
+                              : `+${Math.abs(m.tokDeltaPct).toFixed(1)}%`}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        {m.baseTools} ({m.baseErrors}) / {m.govTools} (
+                        {m.govErrors})
+                      </td>
+                      <td>
+                        {m.acuRuns > 0 ? `${m.totalAcus.toFixed(2)} ACU` : "—"}
+                      </td>
+                      <td>
+                        {m.baseUsd != null && m.govUsd != null
+                          ? `${formatCurrency(m.baseUsd)} → ${formatCurrency(m.govUsd)}`
+                          : "Unpriced"}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {modelSummaries.map((m) => (
-                      <tr key={m.model}>
-                        <th scope="row">{m.model}</th>
-                        <td>{m.liveRuns}</td>
-                        <td>
-                          {m.basePassed}/{m.baseTotal} / {m.govPassed}/{m.govTotal}
-                        </td>
-                        <td>
-                          {m.baseTokPass != null ? formatTokens(m.baseTokPass) : "—"}{" "}
-                          → {m.govTokPass != null ? formatTokens(m.govTokPass) : "—"}
-                        </td>
-                        <td>
-                          {m.tokDeltaPct != null ? (
-                            <span
-                              className={
-                                m.tokDeltaPct >= 0 ? "text-sea" : "text-rust"
-                              }
-                            >
-                              {m.tokDeltaPct >= 0
-                                ? `−${m.tokDeltaPct.toFixed(1)}%`
-                                : `+${Math.abs(m.tokDeltaPct).toFixed(1)}%`}
-                            </span>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td>
-                          {m.baseTools} ({m.baseErrors}) / {m.govTools} ({m.govErrors})
-                        </td>
-                        <td>
-                          {m.acuRuns > 0 ? `${m.totalAcus.toFixed(2)} ACU` : "—"}
-                        </td>
-                        <td>
-                          {m.baseUsd != null && m.govUsd != null
-                            ? `${formatCurrency(m.baseUsd)} → ${formatCurrency(m.govUsd)}`
-                            : "Unpriced"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="empty-inline">No live model runs in this snapshot.</p>
-            )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="empty-inline">No live model runs in this snapshot.</p>
+          )}
         </SegmentedTabPanel>
       </section>
 

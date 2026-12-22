@@ -81,7 +81,7 @@ export function App() {
       setError(
         cause instanceof Error
           ? cause.message
-          : "The benchmark snapshot could not be loaded.",
+          : "The benchmark snapshot could not be loaded."
       );
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -97,7 +97,7 @@ export function App() {
       const destination = readDestination();
       setActive(destination);
       setVisited((pages) =>
-        pages.includes(destination) ? pages : [...pages, destination],
+        pages.includes(destination) ? pages : [...pages, destination]
       );
       window.scrollTo({ top: 0, behavior: "instant" });
     };

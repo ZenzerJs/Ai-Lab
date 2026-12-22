@@ -15,7 +15,7 @@ function applyTheme(theme: Theme) {
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(() =>
-    document.documentElement.dataset.theme === "dark" ? "dark" : "light",
+    document.documentElement.dataset.theme === "dark" ? "dark" : "light"
   );
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export function ThemeToggle() {
           ? next
           : systemTheme.matches
             ? "dark"
-            : "light",
+            : "light"
       );
     };
     systemTheme.addEventListener("change", onSystemChange);

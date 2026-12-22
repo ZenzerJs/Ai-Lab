@@ -1,7 +1,7 @@
-import React from 'react';
-import { Sparkles, RefreshCw } from 'lucide-react';
-import { DashboardPayload } from '../types';
-import { Button } from './ui/button';
+import React from "react";
+import { Sparkles, RefreshCw } from "lucide-react";
+import { DashboardPayload } from "../types";
+import { Button } from "./ui/button";
 
 interface HeaderProps {
   data: DashboardPayload | null;
@@ -27,7 +27,8 @@ export const Header: React.FC<HeaderProps> = ({ data, loading, onRefresh }) => {
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
-              Interpretable Context Methodology (ICM) vs. Baseline Agent Execution
+              Interpretable Context Methodology (ICM) vs. Baseline Agent
+              Execution
             </p>
           </div>
         </div>
@@ -45,7 +46,9 @@ export const Header: React.FC<HeaderProps> = ({ data, loading, onRefresh }) => {
             disabled={loading}
             className="text-xs font-mono gap-1.5 border-surface-border bg-surface hover:bg-background"
           >
-            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`size-3.5 ${loading ? "animate-spin" : ""}`}
+            />
             <span className="hidden sm:inline">Refresh Data</span>
           </Button>
         </div>

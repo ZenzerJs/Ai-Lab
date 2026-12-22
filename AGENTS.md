@@ -87,7 +87,7 @@ pip install -r requirements.txt
 pre-commit install
 ```
 
-Run all configured pre-commit hooks (`ruff-check`, `lint-frontmatter`, `dashboard-typecheck`) across the repository:
+Run all configured pre-commit hooks (`ruff-check`, `ruff-format-check`, `lint-frontmatter`, `dashboard-typecheck`, `dashboard-lint`, `dashboard-format-check`) across the repository:
 ```bash
 python scripts/filter_output.py -- pre-commit run --all-files
 ```
@@ -95,8 +95,9 @@ python scripts/filter_output.py -- pre-commit run --all-files
 ### Local CI Parity Checks
 Run these commands before opening or updating a pull request:
 ```bash
-# Python static lint (excludes benchmarks/ and sandbox/ via pyproject.toml)
+# Python static lint and format check (excludes benchmarks/ and sandbox/ via pyproject.toml)
 python scripts/filter_output.py -- ruff check scripts/ src/ tests/ dashboard/build_data.py
+python scripts/filter_output.py -- ruff format --check scripts/ src/ tests/ dashboard/build_data.py
 
 # Python unit and snapshot/workflow regression tests
 python scripts/filter_output.py -- python -m pytest tests/unit/ -v --tb=short
@@ -112,10 +113,12 @@ python scripts/filter_output.py -- python -c "print('test passing')"
 python scripts/filter_output.py -- python scripts/run_experiment.py --task MOCK-001 --dry-run
 python scripts/filter_output.py -- python scripts/ledger.py summary MOCK-001
 
-# Dashboard unit tests, strict TypeScript typecheck, data build, and Vite production build
+# Dashboard lint, format check, unit tests, strict TypeScript typecheck, data build, and Vite production build
 # Note: run `npm --prefix dashboard test` before `build_data.py`; revert `dashboard/public/data.json`
 # after dry-run builds unless intentionally publishing a verified snapshot with the `data-publish` label.
 python scripts/filter_output.py -- npm --prefix dashboard ci
+python scripts/filter_output.py -- npm --prefix dashboard run lint
+python scripts/filter_output.py -- npm --prefix dashboard run format:check
 python scripts/filter_output.py -- npm --prefix dashboard test
 python scripts/filter_output.py -- npm --prefix dashboard run typecheck
 python scripts/filter_output.py -- python dashboard/build_data.py

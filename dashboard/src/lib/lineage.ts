@@ -138,9 +138,12 @@ const FALLBACK_CONTRACTS: Record<
 };
 
 function resolveRunVersion(run: RunRecord): string {
-  const cv = typeof run.contract_version === "string" ? run.contract_version.trim() : "";
+  const cv =
+    typeof run.contract_version === "string" ? run.contract_version.trim() : "";
   if (cv) return cv;
-  const arm = String(run.arm || "").trim().toLowerCase();
+  const arm = String(run.arm || "")
+    .trim()
+    .toLowerCase();
   return ARM_TO_VERSION[arm] || arm || "unknown";
 }
 
@@ -155,7 +158,9 @@ function versionLabel(version: string, arm: string): string {
 function isPricedLineageRun(run: RunRecord): boolean {
   if (!finite(run.cost_usd)) return false;
   const status = String(run.cost_status || "").toLowerCase();
-  return status !== "unavailable" && status !== "incomplete" && status !== "unknown";
+  return (
+    status !== "unavailable" && status !== "incomplete" && status !== "unknown"
+  );
 }
 
 function meanOf(values: (number | null | undefined)[]): number | null {
@@ -181,7 +186,12 @@ function computeGroupCacheHitRatio(runs: RunRecord[]): number | null {
 function perTaskComparisonMeans(runs: RunRecord[]): Map<string, number> {
   const byTask = new Map<string, number[]>();
   for (const r of runs) {
-    if (r.is_comparison_eligible === false || !isPricedLineageRun(r) || !r.task_id) continue;
+    if (
+      r.is_comparison_eligible === false ||
+      !isPricedLineageRun(r) ||
+      !r.task_id
+    )
+      continue;
     const list = byTask.get(r.task_id) || [];
     list.push(r.cost_usd as number);
     byTask.set(r.task_id, list);
@@ -195,13 +205,20 @@ function perTaskComparisonMeans(runs: RunRecord[]): Map<string, number> {
   return result;
 }
 
-function matchedCostDeltaPct(groupRuns: RunRecord[], baseRuns: RunRecord[]): number | null {
+function matchedCostDeltaPct(
+  groupRuns: RunRecord[],
+  baseRuns: RunRecord[]
+): number | null {
   const gMeans = perTaskComparisonMeans(groupRuns);
   const bMeans = perTaskComparisonMeans(baseRuns);
   const common = Array.from(gMeans.keys()).filter((tid) => bMeans.has(tid));
   if (!common.length) return null;
-  const gMean = common.reduce((s, tid) => s + (gMeans.get(tid) as number), 0) / common.length;
-  const bMean = common.reduce((s, tid) => s + (bMeans.get(tid) as number), 0) / common.length;
+  const gMean =
+    common.reduce((s, tid) => s + (gMeans.get(tid) as number), 0) /
+    common.length;
+  const bMean =
+    common.reduce((s, tid) => s + (bMeans.get(tid) as number), 0) /
+    common.length;
   if (bMean <= 0) return null;
   return Number((((gMean - bMean) / bMean) * 100).toFixed(2));
 }
@@ -212,7 +229,7 @@ function buildRunDerivedSupplement(runs: RunRecord[]) {
       r.source_kind === "live" &&
       !r.is_simulation &&
       (!r.evidence_status || r.evidence_status === "verified") &&
-      Boolean(r.model),
+      Boolean(r.model)
   );
   const byModel = new Map<string, Map<string, RunRecord[]>>();
   for (const r of liveRuns) {
@@ -232,15 +249,21 @@ function buildRunDerivedSupplement(runs: RunRecord[]) {
 
 function deriveSupplementMetrics(gRuns: RunRecord[]) {
   const meanTools = meanOf(gRuns.map((r) => r.tool_calls_count));
-  const meanInput = meanOf(gRuns.map((r) => (finite(r.input_tokens) ? r.input_tokens : null)));
-  const meanCacheRead = meanOf(
-    gRuns.map((r) => (finite(r.cache_read_tokens) ? r.cache_read_tokens : null)),
+  const meanInput = meanOf(
+    gRuns.map((r) => (finite(r.input_tokens) ? r.input_tokens : null))
   );
-  const meanOutput = meanOf(gRuns.map((r) => (finite(r.output_tokens) ? r.output_tokens : null)));
+  const meanCacheRead = meanOf(
+    gRuns.map((r) => (finite(r.cache_read_tokens) ? r.cache_read_tokens : null))
+  );
+  const meanOutput = meanOf(
+    gRuns.map((r) => (finite(r.output_tokens) ? r.output_tokens : null))
+  );
   const meanLlmCalls = meanOf(gRuns.map((r) => r.llm_calls_count));
   const meanToolsPerCall = meanOf(gRuns.map((r) => r.tools_per_llm_call));
   const bustVals = gRuns.map((r) => r.cache_bust_count).filter(finite);
-  const totalCacheBusts = bustVals.length ? bustVals.reduce((s, v) => s + v, 0) : null;
+  const totalCacheBusts = bustVals.length
+    ? bustVals.reduce((s, v) => s + v, 0)
+    : null;
   const taskIds = new Set(gRuns.map((r) => r.task_id).filter(Boolean));
   return {
     meanTools,
@@ -267,7 +290,9 @@ function comparePoints(a: LineagePoint, b: LineagePoint): number {
  * run-level token/tool averages, or falls back to deriving directly from
  * verified live runs in `data.runs`.
  */
-export function resolveLineageModels(data: DashboardPayload): LineageModelCohort[] {
+export function resolveLineageModels(
+  data: DashboardPayload
+): LineageModelCohort[] {
   const runs = data?.runs || [];
   const runsByModelVersion = buildRunDerivedSupplement(runs);
   const contractMetaById = new Map<string, IterationContractMeta>();
@@ -281,11 +306,12 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
   >();
 
   const hasExportedLineage = Boolean(
-    data?.iteration_lineage?.has_data && data.iteration_lineage.versions?.length,
+    data?.iteration_lineage?.has_data && data.iteration_lineage.versions?.length
   );
 
   if (hasExportedLineage) {
-    for (const entry of data.iteration_lineage!.versions as IterationLineageEntry[]) {
+    for (const entry of data.iteration_lineage!
+      .versions as IterationLineageEntry[]) {
       const model = String(entry.model || "").trim();
       if (!model) continue;
       const version = entry.version;
@@ -310,7 +336,9 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
         mean_input_tokens: sup.meanInput,
         mean_cache_read_tokens: sup.meanCacheRead,
         mean_output_tokens: sup.meanOutput,
-        mean_llm_calls: finite(entry.mean_llm_calls) ? entry.mean_llm_calls : sup.meanLlmCalls,
+        mean_llm_calls: finite(entry.mean_llm_calls)
+          ? entry.mean_llm_calls
+          : sup.meanLlmCalls,
         mean_cache_hit_ratio: finite(entry.mean_cache_hit_ratio)
           ? entry.mean_cache_hit_ratio
           : sup.meanCacheHitRatio,
@@ -323,7 +351,11 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
         cost_delta_vs_baseline_pct: finite(entry.cost_delta_vs_baseline_pct)
           ? entry.cost_delta_vs_baseline_pct
           : null,
-        hypothesis: entry.hypothesis ?? contractMeta?.hypothesis ?? fallback?.hypothesis ?? null,
+        hypothesis:
+          entry.hypothesis ??
+          contractMeta?.hypothesis ??
+          fallback?.hypothesis ??
+          null,
         changes_from_prev:
           entry.changes_from_prev && entry.changes_from_prev.length > 0
             ? entry.changes_from_prev
@@ -333,7 +365,9 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
         parent_version:
           entry.parent_version !== undefined
             ? entry.parent_version
-            : contractMeta?.parent_version ?? fallback?.parent_version ?? null,
+            : (contractMeta?.parent_version ??
+              fallback?.parent_version ??
+              null),
         execution_strategy:
           entry.execution_strategy ??
           contractMeta?.execution_strategy ??
@@ -364,22 +398,24 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
         const sup = deriveSupplementMetrics(gRuns);
         const nRuns = gRuns.length;
         const passedCount = gRuns.filter(
-          (r) => String(r.verification_status || "").toLowerCase() === "passed",
+          (r) => String(r.verification_status || "").toLowerCase() === "passed"
         ).length;
         const passRate = nRuns > 0 ? passedCount / nRuns : null;
         const pricedRuns = gRuns.filter(isPricedLineageRun);
         const pricedNRuns = pricedRuns.length;
         const meanCostUsd =
           pricedNRuns > 0
-            ? pricedRuns.reduce((s, r) => s + (r.cost_usd as number), 0) / pricedNRuns
+            ? pricedRuns.reduce((s, r) => s + (r.cost_usd as number), 0) /
+              pricedNRuns
             : null;
         const pricedPassedCount = pricedRuns.filter(
-          (r) => String(r.verification_status || "").toLowerCase() === "passed",
+          (r) => String(r.verification_status || "").toLowerCase() === "passed"
         ).length;
         // REP-06: never fake $0.00 when zero priced passes exist.
         const costPerPassingPatchUsd =
           pricedPassedCount > 0
-            ? pricedRuns.reduce((s, r) => s + (r.cost_usd as number), 0) / pricedPassedCount
+            ? pricedRuns.reduce((s, r) => s + (r.cost_usd as number), 0) /
+              pricedPassedCount
             : null;
 
         const arm = String(gRuns[0]?.arm || version).toLowerCase();
@@ -405,16 +441,22 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
           mean_tools_per_call: sup.meanToolsPerCall,
           total_cache_busts: sup.totalCacheBusts,
           cost_delta_vs_baseline_pct:
-            version === "baseline" ? null : matchedCostDeltaPct(gRuns, baseRuns),
+            version === "baseline"
+              ? null
+              : matchedCostDeltaPct(gRuns, baseRuns),
           hypothesis: contractMeta?.hypothesis ?? fallback?.hypothesis ?? null,
           changes_from_prev:
-            contractMeta?.changes_from_prev ?? fallback?.changes_from_prev ?? [],
+            contractMeta?.changes_from_prev ??
+            fallback?.changes_from_prev ??
+            [],
           parent_version:
             contractMeta?.parent_version !== undefined
               ? contractMeta.parent_version
-              : fallback?.parent_version ?? null,
+              : (fallback?.parent_version ?? null),
           execution_strategy:
-            contractMeta?.execution_strategy ?? fallback?.execution_strategy ?? null,
+            contractMeta?.execution_strategy ??
+            fallback?.execution_strategy ??
+            null,
         });
         bucket.totalRuns += nRuns;
         for (const tid of sup.taskIds) bucket.taskIds.add(tid);
@@ -427,7 +469,7 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
     ([model, bucket]) => {
       const points = [...bucket.points].sort(comparePoints);
       const hasPricing = points.some(
-        (p) => p.priced_n_runs > 0 && finite(p.mean_cost_usd),
+        (p) => p.priced_n_runs > 0 && finite(p.mean_cost_usd)
       );
       return {
         model,
@@ -436,12 +478,13 @@ export function resolveLineageModels(data: DashboardPayload): LineageModelCohort
         taskCount: bucket.taskIds.size,
         points,
       };
-    },
+    }
   );
 
   result.sort((a, b) => {
     if (a.hasPricing !== b.hasPricing) return a.hasPricing ? -1 : 1;
-    if (a.points.length !== b.points.length) return b.points.length - a.points.length;
+    if (a.points.length !== b.points.length)
+      return b.points.length - a.points.length;
     if (a.totalRuns !== b.totalRuns) return b.totalRuns - a.totalRuns;
     return a.model.localeCompare(b.model);
   });
@@ -457,7 +500,7 @@ export function computeParetoFrontier<
   T extends Pick<LineagePoint, "version" | "pass_rate">,
 >(
   points: T[],
-  xAccessor: (point: T) => number | null | undefined,
+  xAccessor: (point: T) => number | null | undefined
 ): Set<string> {
   const valid = points
     .map((point) => ({
@@ -467,7 +510,7 @@ export function computeParetoFrontier<
     }))
     .filter(
       (item): item is { point: T; x: number; y: number } =>
-        finite(item.x) && finite(item.y),
+        finite(item.x) && finite(item.y)
     );
 
   const frontier = new Set<string>();
@@ -477,7 +520,7 @@ export function computeParetoFrontier<
         other !== candidate &&
         other.x <= candidate.x &&
         other.y >= candidate.y &&
-        (other.x < candidate.x || other.y > candidate.y),
+        (other.x < candidate.x || other.y > candidate.y)
     );
     if (!dominated) {
       frontier.add(candidate.point.version);

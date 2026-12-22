@@ -8,6 +8,13 @@ repos:
         types: [python]
         files: ^(scripts/|src/|tests/|dashboard/build_data\.py$)
         exclude: ^(benchmarks|sandbox)/
+      - id: ruff-format-check
+        name: ruff format --check (Python format)
+        entry: ruff format --check
+        language: system
+        types: [python]
+        files: ^(scripts/|src/|tests/|dashboard/build_data\.py$)
+        exclude: ^(benchmarks|sandbox)/
       - id: lint-frontmatter
         name: OKF v0.2 frontmatter lint
         entry: python scripts/lint_frontmatter.py
@@ -19,4 +26,18 @@ repos:
         entry: npm --prefix dashboard run typecheck
         language: system
         files: ^dashboard/(src/.*\.tsx?|tsconfig[^/]*\.json|package(-lock)?\.json|vite\.config\.ts)$
+        pass_filenames: false
+      - id: dashboard-lint
+        name: dashboard ESLint check
+        entry: npm --prefix dashboard run lint
+        language: system
+        files: ^dashboard/(src/.*\.tsx?|tests/.*\.cjs|(eslint|postcss|tailwind)\.config\.js|vite\.config\.ts|package(-lock)?\.json)$
+        exclude: ^dashboard/(dist|node_modules|public)/
+        pass_filenames: false
+      - id: dashboard-format-check
+        name: dashboard Prettier format check
+        entry: npm --prefix dashboard run format:check
+        language: system
+        files: ^dashboard/(src/.*\.(tsx?|css)|tests/.*\.cjs|(eslint|postcss|tailwind)\.config\.js|vite\.config\.ts|tsconfig[^/]*\.json|package\.json|index\.html|\.prettierrc)$
+        exclude: ^dashboard/(dist|node_modules|public)/
         pass_filenames: false

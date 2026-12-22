@@ -59,7 +59,7 @@ export default function Workbench({ active = true }: { active?: boolean }) {
   const current = sandboxes.find((sandbox) => sandbox.id === selected)!;
   const activeArm = current.baseline ? arm : "governed";
   const url = getPublicUrl(
-    activeArm === "baseline" ? current.baseline : current.governed,
+    activeArm === "baseline" ? current.baseline : current.governed
   );
   const [wide, setWide] = useState(false);
   return (

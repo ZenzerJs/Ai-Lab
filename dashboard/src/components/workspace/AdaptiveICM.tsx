@@ -1,5 +1,9 @@
 import { ArrowRight, Layers3 } from "lucide-react";
-import { formatArm, formatCurrency, formatSignedPercent } from "../../lib/formatters";
+import {
+  formatArm,
+  formatCurrency,
+  formatSignedPercent,
+} from "../../lib/formatters";
 import { matchedArmComparison } from "../../lib/analytics";
 import { armNames, finite } from "../../lib/workspace";
 import { DashboardPayload } from "../../types";
@@ -9,7 +13,10 @@ export default function AdaptiveICM({ data }: { data?: DashboardPayload }) {
   const liteMatched = data?.tasks
     ? matchedArmComparison(data.tasks, "icm_lite", "baseline", "all")
     : null;
-  const armTotals = new Map<string, { runs: number; cost: number; n: number }>();
+  const armTotals = new Map<
+    string,
+    { runs: number; cost: number; n: number }
+  >();
   for (const task of data?.tasks || []) {
     for (const name of armNames(task)) {
       const arm = task.arms[name];
@@ -30,17 +37,29 @@ export default function AdaptiveICM({ data }: { data?: DashboardPayload }) {
       armTotals.set(name, cur);
     }
   }
-  const order = ["baseline", "icm", "icm_v2", "icm_v3", "icm_staged", "icm_lite"];
+  const order = [
+    "baseline",
+    "icm",
+    "icm_v2",
+    "icm_v3",
+    "icm_staged",
+    "icm_lite",
+  ];
   const names = Array.from(armTotals.keys()).sort(
-    (a, b) => (order.indexOf(a) === -1 ? 9 : order.indexOf(a)) -
-      (order.indexOf(b) === -1 ? 9 : order.indexOf(b)) ||
-      a.localeCompare(b),
+    (a, b) =>
+      (order.indexOf(a) === -1 ? 9 : order.indexOf(a)) -
+        (order.indexOf(b) === -1 ? 9 : order.indexOf(b)) || a.localeCompare(b)
   );
   return (
-    <section className="adaptive-icm panel" aria-label="Adaptive ICM routing guidance">
+    <section
+      className="adaptive-icm panel"
+      aria-label="Adaptive ICM routing guidance"
+    >
       <div className="adaptive-heading">
         <div>
-          <span className="eyebrow"><Layers3 size={14} /> ADAPTIVE ICM</span>
+          <span className="eyebrow">
+            <Layers3 size={14} /> ADAPTIVE ICM
+          </span>
           <h2>The right amount of structure.</h2>
         </div>
         <span className="badge badge-purple">3-tier search-space policy</span>
@@ -49,28 +68,45 @@ export default function AdaptiveICM({ data }: { data?: DashboardPayload }) {
         <div>
           <span className="badge badge-purple">{formatArm("icm_lite")}</span>
           <h3>Micro-tasks</h3>
-          <p>&lt;150 LOC <strong>and</strong> exactly 1 target file (≤12 files / ≤1,500 LOC search space).</p>
-          <span className="adaptive-detail">One compact contract. Less fixed governance overhead.</span>
+          <p>
+            &lt;150 LOC <strong>and</strong> exactly 1 target file (≤12 files /
+            ≤1,500 LOC search space).
+          </p>
+          <span className="adaptive-detail">
+            One compact contract. Less fixed governance overhead.
+          </span>
         </div>
         <ArrowRight className="adaptive-arrow" size={22} aria-hidden="true" />
         <div>
           <span className="badge badge-purple">{formatArm("icm_v3")}</span>
           <h3>Batch-first governance</h3>
-          <p>≥150 LOC <strong>or</strong> 2+ target files (13–50 files in search space).</p>
-          <span className="adaptive-detail">3-turn batch-first cadence + static AST map. Unknown scope defaults here, too.</span>
+          <p>
+            ≥150 LOC <strong>or</strong> 2+ target files (13–50 files in search
+            space).
+          </p>
+          <span className="adaptive-detail">
+            3-turn batch-first cadence + static AST map. Unknown scope defaults
+            here, too.
+          </span>
         </div>
         <ArrowRight className="adaptive-arrow" size={22} aria-hidden="true" />
         <div>
           <span className="badge badge-purple">{formatArm("icm_staged")}</span>
           <h3>Two-session staged</h3>
-          <p>&gt;50 files in search space <strong>or</strong> multi-stage refactor.</p>
-          <span className="adaptive-detail">Phase 1 read-only Plan → Phase 2 fresh-context Exec sheds exploration bloat.</span>
+          <p>
+            &gt;50 files in search space <strong>or</strong> multi-stage
+            refactor.
+          </p>
+          <span className="adaptive-detail">
+            Phase 1 read-only Plan → Phase 2 fresh-context Exec sheds
+            exploration bloat.
+          </span>
         </div>
       </div>
       <p className="adaptive-note">
         <span className="badge badge-neutral">{formatArm("baseline")}</span>
-        Unconstrained comparison arm. These are deterministic auto-routing rules informed by
-        the empirical break-even range, not a guarantee of savings.
+        Unconstrained comparison arm. These are deterministic auto-routing rules
+        informed by the empirical break-even range, not a guarantee of savings.
       </p>
       {names.length > 0 && (
         <div className="adaptive-measured" aria-label="Measured arm totals">
@@ -78,18 +114,21 @@ export default function AdaptiveICM({ data }: { data?: DashboardPayload }) {
             const t = armTotals.get(name)!;
             return (
               <span key={name} className="adaptive-arm-chip">
-                <span className={`badge ${name === "baseline" ? "badge-neutral" : "badge-purple"}`}>
+                <span
+                  className={`badge ${name === "baseline" ? "badge-neutral" : "badge-purple"}`}
+                >
                   {formatArm(name)}
-                </span>
-                {" "}{t.runs} runs ·{" "}
-                {t.n ? formatCurrency(t.cost / t.n) : "—"} / run
+                </span>{" "}
+                {t.runs} runs · {t.n ? formatCurrency(t.cost / t.n) : "—"} / run
               </span>
             );
           })}
           {liteMatched && liteMatched.sharedTaskIds.length > 0 && (
             <span className="adaptive-arm-chip">
-              <span className="badge badge-blue">Matched {formatArm("icm_lite")} vs {formatArm("baseline")}</span>
-              {" "}{liteMatched.sharedTaskIds.length} shared tasks
+              <span className="badge badge-blue">
+                Matched {formatArm("icm_lite")} vs {formatArm("baseline")}
+              </span>{" "}
+              {liteMatched.sharedTaskIds.length} shared tasks
               {liteMatched.tokenStats?.meanDeltaPct != null
                 ? ` · ${formatSignedPercent(liteMatched.tokenStats.meanDeltaPct)} tokens (n=${liteMatched.tokenStats.n})`
                 : ""}
