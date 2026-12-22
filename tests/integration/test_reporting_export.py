@@ -1215,23 +1215,29 @@ def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
     assert "status" in exported["campaign"]
     assert "total_scheduled" in exported["campaign"]
 
-    # Task arm runs and excluded_runs are normalized to integer IDs referencing top-level runs
-    top_run_ids = {r["id"] for r in exported["runs"]}
+    # Reconstruct each task record, including task-only metadata and fields
+    # omitted from the task copy, then compare with the uncompressed ledger API.
+    top_runs = {r["id"]: r for r in exported["runs"]}
+
+    def restore(ref):
+        if isinstance(ref, int):
+            return top_runs[ref]
+        run_id, overrides, removed = ref
+        return {k: v for k, v in {**top_runs[run_id], **overrides}.items() if k not in removed}
+
     task_entry = exported["tasks"][0]
     for arm_stats in task_entry["arms"].values():
         assert arm_stats["runs"]
-        assert all(isinstance(ref, int) and not isinstance(ref, bool) for ref in arm_stats["runs"])
-        assert set(arm_stats["runs"]).issubset(top_run_ids)
-    for ref in task_entry.get("excluded_runs", []):
-        assert isinstance(ref, int) and not isinstance(ref, bool)
-        assert ref in top_run_ids
+        arm_stats["runs"] = [restore(ref) for ref in arm_stats["runs"]]
+    task_entry["excluded_runs"] = [restore(ref) for ref in task_entry["excluded_runs"]]
 
-    # Public ledger helpers remain backwards-compatible and still return inline run dicts
     summary = ledger.task_summary("TASK-COMPACT", db_path=db_file)
     assert all(isinstance(r, dict) for r in summary["arms"]["baseline"]["runs"])
     cum = ledger.cumulative_savings(db_path=db_file)
-    assert len(cum["tasks"]) == 1
-    assert all(isinstance(r, dict) for r in cum["tasks"][0]["arms"]["baseline"]["runs"])
+    assert exported["tasks"] == build_data.sanitize_export_payload(cum["tasks"])
+    for run in task_entry["arms"]["baseline"]["runs"]:
+        assert run["provenance_valid"] is True
+        assert "provenance_valid" not in top_runs[run["id"]]
 
 
 def test_export_rejects_key_collisions_and_redacts_tuple_items():

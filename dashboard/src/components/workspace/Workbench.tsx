@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   ArrowUpRight,
   Braces,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { getPublicUrl } from "../../lib/utils";
+import { SegmentedToggleGroup } from "./SegmentedToggleGroup";
 
 const sandboxes = [
   {
@@ -52,7 +53,7 @@ const sandboxes = [
   },
 ];
 
-export default function Workbench({ active = true }: { active?: boolean }) {
+const Workbench = memo(function Workbench({ active = true }: { active?: boolean }) {
   const [selected, setSelected] = useState(sandboxes[0].id);
   const [arm, setArm] = useState<"governed" | "baseline">("governed");
   const [revision, setRevision] = useState(0);
@@ -109,20 +110,15 @@ export default function Workbench({ active = true }: { active?: boolean }) {
           </div>
           <div className="sandbox-preview-actions">
             {current.baseline && (
-              <div className="segmented-control">
-                <button
-                  aria-pressed={activeArm === "governed"}
-                  onClick={() => setArm("governed")}
-                >
-                  Governed
-                </button>
-                <button
-                  aria-pressed={activeArm === "baseline"}
-                  onClick={() => setArm("baseline")}
-                >
-                  Baseline
-                </button>
-              </div>
+              <SegmentedToggleGroup
+                ariaLabel="Sandbox comparison arm"
+                value={activeArm}
+                onChange={setArm}
+                options={[
+                  { value: "governed", label: "Governed" },
+                  { value: "baseline", label: "Baseline" },
+                ]}
+              />
             )}
             <button
               className="icon-button"
@@ -181,4 +177,6 @@ export default function Workbench({ active = true }: { active?: boolean }) {
       </section>
     </>
   );
-}
+});
+
+export default Workbench;

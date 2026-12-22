@@ -5,7 +5,26 @@ import {
   TaskSummaryItem,
 } from "../types";
 
-export type RunRef = number | RunRecord;
+// A tuple carries only the differences from the matching top-level record.
+type RunDelta = [id: number, overrides: Partial<RunRecord>, removed: string[]];
+export type RunRef = number | RunDelta | RunRecord;
+
+const owns = (record: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(record, key);
+
+function equalJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object")
+    return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => owns(right, key) && equalJsonValue(left[key], right[key]))
+  );
+}
 
 export interface RawArmStats extends Omit<ArmStats, "runs"> {
   runs?: RunRef[];
@@ -35,6 +54,16 @@ function hydrateRunList(
       if (resolved) {
         hydrated.push(resolved);
       }
+    } else if (Array.isArray(item)) {
+      const [id, overrides, removed] = item;
+      const resolved = runsById.get(id);
+      if (resolved) {
+        const run = { ...resolved, ...overrides };
+        for (const key of removed) {
+          delete (run as unknown as Record<string, unknown>)[key];
+        }
+        hydrated.push(run);
+      }
     } else if (item && typeof item === "object") {
       hydrated.push(item);
     }
@@ -44,8 +73,8 @@ function hydrateRunList(
 
 /**
  * Hydrate a dashboard snapshot payload so normalized run IDs inside
- * `tasks[].arms[].runs` and `tasks[].excluded_runs` resolve to the matching
- * `RunRecord` objects from top-level `runs`.
+ * `tasks[].arms[].runs` and `tasks[].excluded_runs` resolve against top-level
+ * `runs`, applying any record-specific field additions or removals.
  *
  * Backwards-compatible with legacy snapshots that embed full `RunRecord`
  * objects inline.
@@ -67,18 +96,19 @@ export function hydrateDashboardPayload(
     const hydratedArms: TaskSummaryItem["arms"] = {};
     for (const [armName, armStats] of Object.entries(rawArms)) {
       if (!armStats) continue;
-      hydratedArms[armName] = {
-        ...armStats,
-        runs: hydrateRunList(armStats.runs, runsById),
-      };
+      const { runs: armRuns, ...rest } = armStats;
+      hydratedArms[armName] = Array.isArray(armRuns)
+        ? { ...rest, runs: hydrateRunList(armRuns, runsById) }
+        : (rest as ArmStats);
     }
 
+    const { excluded_runs: excluded, ...rest } = task;
     const hydratedTask: TaskSummaryItem = {
-      ...task,
+      ...rest,
       arms: hydratedArms,
-      excluded_runs: Array.isArray(task.excluded_runs)
-        ? hydrateRunList(task.excluded_runs, runsById)
-        : undefined,
+      ...(Array.isArray(excluded)
+        ? { excluded_runs: hydrateRunList(excluded, runsById) }
+        : {}),
     };
     return hydratedTask;
   });
@@ -91,22 +121,25 @@ export function hydrateDashboardPayload(
 }
 
 function normalizeRunList(
-  refs: RunRef[] | undefined,
-  validRunIds: Set<number>,
+  refs: RunRef[],
+  runsById: Map<number, RunRecord>,
 ): RunRef[] {
-  if (!Array.isArray(refs) || refs.length === 0) {
-    return [];
-  }
   return refs.map((item) => {
-    if (
-      item &&
-      typeof item === "object" &&
-      typeof item.id === "number" &&
-      validRunIds.has(item.id)
-    ) {
-      return item.id;
-    }
-    return item;
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const original = runsById.get(item.id);
+    if (!original) return item;
+
+    const left = item as unknown as Record<string, unknown>;
+    const right = original as unknown as Record<string, unknown>;
+    const overrides = Object.fromEntries(
+      Object.entries(left).filter(
+        ([key, value]) => !owns(right, key) || !equalJsonValue(value, right[key]),
+      ),
+    ) as Partial<RunRecord>;
+    const removed = Object.keys(right).filter((key) => !owns(left, key));
+    return Object.keys(overrides).length || removed.length
+      ? [item.id, overrides, removed]
+      : item.id;
   });
 }
 
@@ -121,10 +154,10 @@ export function compactDashboardPayload(
   raw: RawDashboardPayload | DashboardPayload,
 ): RawDashboardPayload {
   const runs = Array.isArray(raw.runs) ? raw.runs : [];
-  const validRunIds = new Set<number>();
+  const runsById = new Map<number, RunRecord>();
   for (const run of runs) {
     if (run && typeof run.id === "number") {
-      validRunIds.add(run.id);
+      runsById.set(run.id, run);
     }
   }
 
@@ -136,7 +169,9 @@ export function compactDashboardPayload(
       if (!armStats) continue;
       compactArms[armName] = {
         ...armStats,
-        runs: normalizeRunList(armStats.runs, validRunIds),
+        ...(Array.isArray(armStats.runs)
+          ? { runs: normalizeRunList(armStats.runs, runsById) }
+          : {}),
       };
     }
 
@@ -147,7 +182,7 @@ export function compactDashboardPayload(
     if (Array.isArray(task.excluded_runs)) {
       compactTask.excluded_runs = normalizeRunList(
         task.excluded_runs,
-        validRunIds,
+        runsById,
       );
     }
     return compactTask;

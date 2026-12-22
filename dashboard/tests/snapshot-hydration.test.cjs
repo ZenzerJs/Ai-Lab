@@ -140,41 +140,27 @@ test('compactDashboardPayload compacts committed data.json under 3,000 KiB and r
   }
 
   const runIds = new Set(compacted.runs.map((r) => r.id));
+  const refId = (ref) => Array.isArray(ref) ? ref[0] : ref;
   let totalNormalizedRefs = 0;
   for (const task of compacted.tasks) {
-    for (const arm of Object.values(task.arms || {})) {
-      for (const ref of arm.runs || []) {
-        assert.equal(typeof ref, 'number', 'tasks[].arms[].runs must store numeric run IDs');
-        assert.ok(runIds.has(ref), `Run ID ${ref} must exist in top-level runs`);
-        totalNormalizedRefs += 1;
-      }
-    }
-    for (const ref of task.excluded_runs || []) {
-      assert.equal(typeof ref, 'number', 'tasks[].excluded_runs must store numeric run IDs');
-      assert.ok(runIds.has(ref), `Excluded run ID ${ref} must exist in top-level runs`);
+    for (const ref of [
+      ...Object.values(task.arms || {}).flatMap((arm) => arm.runs || []),
+      ...(task.excluded_runs || []),
+    ]) {
+      assert.equal(typeof refId(ref), 'number');
+      assert.ok(runIds.has(refId(ref)), `Run ID ${refId(ref)} must exist in top-level runs`);
       totalNormalizedRefs += 1;
     }
   }
   assert.equal(totalNormalizedRefs, compacted.runs.length);
 
-  const hydrated = hydrateDashboardPayload(compacted);
-  let hydratedRefs = 0;
-  for (const task of hydrated.tasks) {
-    for (const arm of Object.values(task.arms || {})) {
-      for (const rec of arm.runs || []) {
-        assert.equal(typeof rec, 'object');
-        assert.equal(typeof rec.id, 'number');
-        assert.equal(typeof rec.task_id, 'string');
-        hydratedRefs += 1;
-      }
-    }
-    for (const rec of task.excluded_runs || []) {
-      assert.equal(typeof rec, 'object');
-      assert.equal(typeof rec.id, 'number');
-      hydratedRefs += 1;
-    }
-  }
-  assert.equal(hydratedRefs, compacted.runs.length);
+  const hydrated = hydrateDashboardPayload(JSON.parse(compactedText));
+  const originalHydrated = hydrateDashboardPayload(original);
+  assert.deepEqual(hydrated.tasks, originalHydrated.tasks);
+  const archivedTaskRun = hydrated.tasks.flatMap((task) => task.excluded_runs || [])
+    .find((run) => run.id === 924);
+  assert.equal(archivedTaskRun.provenance_valid, true);
+  assert.equal(Object.hasOwn(hydrated.runs.find((run) => run.id === 924), 'provenance_valid'), false);
 });
 
 test('App.tsx fetches data.json with HTTP cache revalidation and vite.config.ts compacts built snapshot', () => {
@@ -185,4 +171,35 @@ test('App.tsx fetches data.json with HTTP cache revalidation and vite.config.ts 
 
   const viteSource = fs.readFileSync(path.join(__dirname, '../vite.config.ts'), 'utf8');
   assert.match(viteSource, /compactDashboardPayload/);
+});
+
+test('round-trip retains changed nested values, explicit nulls and absent keys', () => {
+  const top = makeRun({
+    id: 81,
+    tokens: { input: 1, output: 2 },
+    evidence_ref: 'trace',
+    notes: 'top',
+  });
+  const { notes: _, ...taskRun } = {
+    ...top,
+    tokens: { input: 1, output: 3 },
+    evidence_ref: null,
+    provenance_valid: false,
+  };
+  const raw = {
+    runs: [top],
+    tasks: [{ arms: { baseline: { runs: [taskRun] } } }],
+  };
+  const compacted = compactDashboardPayload(raw);
+  assert.deepEqual(compacted.tasks[0].arms.baseline.runs, [
+    [81, {
+      tokens: { input: 1, output: 3 },
+      evidence_ref: null,
+      provenance_valid: false,
+    }, ['notes']],
+  ]);
+  assert.deepEqual(
+    hydrateDashboardPayload(JSON.parse(JSON.stringify(compacted))),
+    raw,
+  );
 });

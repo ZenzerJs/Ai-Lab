@@ -949,16 +949,33 @@ def build_iteration_lineage(
 
 def _normalize_task_run_refs(
     tasks: List[Dict[str, Any]],
-    valid_run_ids: Set[int],
+    runs: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Replace embedded run dicts in task arms and excluded_runs with top-level run IDs."""
+    """Reference top-level runs without losing task-specific fields or field absence."""
+    runs_by_id = {
+        run["id"]: run
+        for run in runs
+        if isinstance(run.get("id"), int) and not isinstance(run["id"], bool)
+    }
+
+    def json_value(value: Any) -> str:
+        # Compare JSON values, not Python's equality (which conflates true and 1).
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
     def _to_refs(items: List[Any]) -> List[Any]:
         refs: List[Any] = []
         for item in items:
             if isinstance(item, dict):
                 run_id = item.get("id")
-                if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id in valid_run_ids:
-                    refs.append(run_id)
+                if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id in runs_by_id:
+                    original = runs_by_id[run_id]
+                    changed = {
+                        key: value
+                        for key, value in item.items()
+                        if key not in original or json_value(value) != json_value(original[key])
+                    }
+                    removed = [key for key in original if key not in item]
+                    refs.append([run_id, changed, removed] if changed or removed else run_id)
                 else:
                     refs.append(item)
             else:
@@ -1211,10 +1228,6 @@ def build_data_payload(
 
         iteration_lineage = build_iteration_lineage(raw_runs, pricing_rows)
 
-        tasks = _normalize_task_run_refs(
-            cum.get("tasks", []),
-            {r["id"] for r in processed_runs if isinstance(r.get("id"), int) and not isinstance(r.get("id"), bool)},
-        )
         cumulative_summary = {k: v for k, v in cum.items() if k != "tasks"}
         campaign_summary = (
             {k: v for k, v in campaign_rep.items() if k not in ("all_attempts", "by_task")}
@@ -1232,7 +1245,7 @@ def build_data_payload(
             "headline": headline_block,
             "declared_benchmarks": declared_benchmarks,
             "cumulative": cumulative_summary,
-            "tasks": tasks,
+            "tasks": cum.get("tasks", []),
             "runs": processed_runs,
             "timeline": timeline,
             "pricing": simulator_pricing_rows,
@@ -1242,7 +1255,12 @@ def build_data_payload(
             "campaign": campaign_summary,
             "iteration_lineage": iteration_lineage,
         }
-        return sanitize_export_payload(payload)
+        sanitized = sanitize_export_payload(payload)
+        sanitized = {
+            **sanitized,
+            "tasks": _normalize_task_run_refs(sanitized["tasks"], sanitized["runs"]),
+        }
+        return sanitized
     finally:
         conn.close()
 
