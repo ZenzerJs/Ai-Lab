@@ -20,7 +20,10 @@ for (const extension of ['.ts', '.tsx']) {
   };
 }
 
-const { hydrateDashboardPayload } = require('../src/lib/hydrate.ts');
+const {
+  compactDashboardPayload,
+  hydrateDashboardPayload,
+} = require('../src/lib/hydrate.ts');
 
 const makeRun = (overrides) => ({
   id: 1,
@@ -117,26 +120,28 @@ test('hydrateDashboardPayload preserves legacy inline RunRecord objects and mixe
   assert.equal(hydrated.tasks[0].excluded_runs[0], legacyExcluded);
 });
 
-test('committed dashboard/public/data.json is compact, deduplicated, and under 3,000 KiB', () => {
+test('compactDashboardPayload compacts committed data.json under 3,000 KiB and round-trips cleanly', () => {
   const rawText = fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8');
-  const sizeBytes = Buffer.byteLength(rawText, 'utf8');
+  const original = JSON.parse(rawText);
+  const compacted = compactDashboardPayload(original);
+  const compactedText = JSON.stringify(compacted);
+  const sizeBytes = Buffer.byteLength(compactedText, 'utf8');
+
   assert.ok(
     sizeBytes < 3000 * 1024,
-    `Expected data.json < 3000 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`,
+    `Expected compacted data.json < 3000 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`,
   );
-  assert.ok(!rawText.includes('\n  '), 'data.json must be compact without pretty-printing indentation');
-  assert.ok(!rawText.includes('\n'), 'data.json must be single-line compact JSON');
-
-  const raw = JSON.parse(rawText);
-  assert.ok(!('tasks' in raw.cumulative), 'cumulative.tasks duplicate block must be omitted');
-  if (raw.campaign) {
-    assert.ok(!('all_attempts' in raw.campaign), 'campaign.all_attempts must be omitted');
-    assert.ok(!('by_task' in raw.campaign), 'campaign.by_task must be omitted');
+  assert.ok(!compactedText.includes('\n  '), 'compacted data.json must not be pretty-printed');
+  assert.ok(!compactedText.includes('\n'), 'compacted data.json must be single-line compact JSON');
+  assert.ok(!('tasks' in compacted.cumulative), 'cumulative.tasks duplicate block must be omitted');
+  if (compacted.campaign) {
+    assert.ok(!('all_attempts' in compacted.campaign), 'campaign.all_attempts must be omitted');
+    assert.ok(!('by_task' in compacted.campaign), 'campaign.by_task must be omitted');
   }
 
-  const runIds = new Set(raw.runs.map((r) => r.id));
+  const runIds = new Set(compacted.runs.map((r) => r.id));
   let totalNormalizedRefs = 0;
-  for (const task of raw.tasks) {
+  for (const task of compacted.tasks) {
     for (const arm of Object.values(task.arms || {})) {
       for (const ref of arm.runs || []) {
         assert.equal(typeof ref, 'number', 'tasks[].arms[].runs must store numeric run IDs');
@@ -150,9 +155,9 @@ test('committed dashboard/public/data.json is compact, deduplicated, and under 3
       totalNormalizedRefs += 1;
     }
   }
-  assert.equal(totalNormalizedRefs, raw.runs.length);
+  assert.equal(totalNormalizedRefs, compacted.runs.length);
 
-  const hydrated = hydrateDashboardPayload(raw);
+  const hydrated = hydrateDashboardPayload(compacted);
   let hydratedRefs = 0;
   for (const task of hydrated.tasks) {
     for (const arm of Object.values(task.arms || {})) {
@@ -169,12 +174,15 @@ test('committed dashboard/public/data.json is compact, deduplicated, and under 3
       hydratedRefs += 1;
     }
   }
-  assert.equal(hydratedRefs, raw.runs.length);
+  assert.equal(hydratedRefs, compacted.runs.length);
 });
 
-test('App.tsx fetches data.json with HTTP cache revalidation and hydrates the snapshot', () => {
+test('App.tsx fetches data.json with HTTP cache revalidation and vite.config.ts compacts built snapshot', () => {
   const appSource = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
   assert.match(appSource, /cache:\s*"no-cache"/);
   assert.doesNotMatch(appSource, /cache:\s*"no-store"/);
   assert.match(appSource, /hydrateDashboardPayload/);
+
+  const viteSource = fs.readFileSync(path.join(__dirname, '../vite.config.ts'), 'utf8');
+  assert.match(viteSource, /compactDashboardPayload/);
 });
