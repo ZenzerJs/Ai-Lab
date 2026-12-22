@@ -19,13 +19,13 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { Destination, snapshotDate } from "../../lib/workspace";
+import { Destination, ROUTE_META, snapshotDate } from "../../lib/workspace";
+import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { AccessibleLabel, SrOnly } from "./SrOnly";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface NavItem {
   id: Destination;
-  label: string;
   icon: typeof LayoutDashboard;
 }
 
@@ -33,25 +33,24 @@ const navGroups: { heading: string; items: NavItem[] }[] = [
   {
     heading: "START HERE",
     items: [
-      { id: "overview", label: "Overview", icon: LayoutDashboard },
-      { id: "tasks", label: "Experiments", icon: FlaskConical },
+      { id: "overview", icon: LayoutDashboard },
+      { id: "tasks", icon: FlaskConical },
     ],
   },
   {
     heading: "EXPLORE & AUDIT",
     items: [
-      { id: "analytics", label: "Deep analytics", icon: ChartColumn },
-      { id: "simulator", label: "Model simulator", icon: SlidersHorizontal },
-      { id: "sandboxes", label: "Sandboxes", icon: Braces },
-      { id: "audit", label: "Evidence ledger", icon: ShieldCheck },
+      { id: "analytics", icon: ChartColumn },
+      { id: "simulator", icon: SlidersHorizontal },
+      { id: "sandboxes", icon: Braces },
+      { id: "audit", icon: ShieldCheck },
     ],
   },
 ];
 
-const navigation = navGroups.flatMap((group) => group.items);
-
 interface ShellProps {
   active: Destination;
+  routeContext?: string | null;
   generatedAt?: string;
   loading: boolean;
   canExport: boolean;
@@ -62,6 +61,7 @@ interface ShellProps {
 
 export function Shell({
   active,
+  routeContext,
   generatedAt,
   loading,
   canExport,
@@ -73,17 +73,27 @@ export function Shell({
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const focusAfterClose = useRef<"menu" | "main" | null>(null);
+  const previousActive = useRef<Destination>(active);
+  const [routeAnnouncement, setRouteAnnouncement] = useState("");
   const closeMenu = useCallback((target: "menu" | "main" = "menu") => {
     focusAfterClose.current = target;
     setMenuOpen(false);
   }, []);
   const [exported, setExported] = useState(false);
-  const title = navigation.find((item) => item.id === active)?.label;
+  const title = ROUTE_META[active]?.label;
+
+  useDocumentTitle(active, routeContext);
 
   useEffect(() => {
     setMenuOpen(false);
     document.getElementById("main-content")?.focus({ preventScroll: true });
-  }, [active]);
+    if (previousActive.current !== active) {
+      previousActive.current = active;
+      if (title) {
+        setRouteAnnouncement(`Navigated to ${title}`);
+      }
+    }
+  }, [active, title]);
 
   useEffect(() => {
     if (menuOpen || !focusAfterClose.current) return;
@@ -186,7 +196,7 @@ export function Shell({
           {navGroups.map((group) => (
             <div key={group.heading} className="nav-group">
               <div className="nav-group-label">{group.heading}</div>
-              {group.items.map(({ id, label, icon: Icon }) => (
+              {group.items.map(({ id, icon: Icon }) => (
                 <a
                   key={id}
                   href={`#${id}`}
@@ -195,7 +205,7 @@ export function Shell({
                   onClick={() => closeMenu("main")}
                 >
                   <Icon size={19} strokeWidth={1.7} />
-                  <span>{label}</span>
+                  <span>{ROUTE_META[id].label}</span>
                 </a>
               ))}
             </div>
@@ -308,6 +318,14 @@ export function Shell({
         </footer>
         <span className="sr-only" role="status">
           {exported ? "Report exported as JSON." : ""}
+        </span>
+        <span
+          className="sr-only"
+          role="status"
+          aria-atomic="true"
+          data-testid="route-announcer"
+        >
+          {routeAnnouncement}
         </span>
       </div>
     </div>
