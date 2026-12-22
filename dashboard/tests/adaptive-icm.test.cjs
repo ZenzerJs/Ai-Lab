@@ -26,7 +26,10 @@ for (const extension of ['.ts', '.tsx']) {
 const { formatArm } = require('../src/lib/formatters.ts');
 const { governedArm, governedArmName, selectGovernedArmName } = require('../src/lib/workspace.ts');
 const { deriveDataForModel } = require('../src/lib/recalculate.ts');
-const snapshot = JSON.parse(fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8'));
+const { hydrateDashboardPayload } = require('../src/lib/hydrate.ts');
+const snapshot = hydrateDashboardPayload(
+  JSON.parse(fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8')),
+);
 
 test('labels are friendly while unknown arm IDs stay readable', () => {
   for (const [id, label] of Object.entries({
