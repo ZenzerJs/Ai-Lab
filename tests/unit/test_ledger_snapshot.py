@@ -383,3 +383,38 @@ def test_ledger_snapshot_parallel_validation_parity_and_dedup(tmp_path: Path, mo
         assert prov is not None
         assert dict(prov) == expected
 
+
+
+def test_validate_evidence_reads_only_bounded_chunks(tmp_path, monkeypatch):
+    payload = b"evidence" * 20_000
+    path = tmp_path / "trace.ndjson"
+    path.write_bytes(payload)
+    expected_hash = ledger.hashlib.sha256(payload).hexdigest()
+    original_open = Path.open
+    read_sizes = []
+
+    class CheckedStream:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def read(self, size=-1):
+            assert 0 < size <= 64 * 1024
+            read_sizes.append(size)
+            return self.stream.read(size)
+
+    def checked_open(self, mode="r", *args, **kwargs):
+        stream = original_open(self, mode, *args, **kwargs)
+        return CheckedStream(stream) if self == path and mode == "rb" else stream
+
+    monkeypatch.setattr(Path, "open", checked_open)
+    result = ledger.validate_evidence_file(path, expected_hash)
+    assert result["status"] == "verified"
+    assert result["actual_hash"] == expected_hash
+    assert len(read_sizes) >= 4

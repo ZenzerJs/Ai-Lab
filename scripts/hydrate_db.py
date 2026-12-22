@@ -39,6 +39,9 @@ def _read_and_process_evidence(
     diag_tool_counts: Tuple[Any, ...],
 ) -> Tuple[Optional[str], Dict[Any, Optional[Dict[str, Any]]]]:
     """Read an evidence file once and compute its SHA-256 hash and/or cache diagnostics."""
+    if not diag_tool_counts:
+        return (ledger._hash_evidence_file(ev_file) if needs_hash else None, {})
+
     try:
         raw_bytes = ev_file.read_bytes()
     except Exception:
@@ -201,15 +204,24 @@ def hydrate_db_from_snapshot(
             (key, file_tasks[key][0], file_tasks[key][1], tuple(file_tasks[key][2]))
             for key in ordered_file_keys
         ]
-        workers = _io_worker_count(len(ordered_items))
+        # The diagnostic parser buffers a whole trace. Keep that path serial so
+        # only fixed-size hash reads ever run concurrently.
+        hash_items = []
+        for key, ev_path, needs_hash, tcc_tuple in ordered_items:
+            if tcc_tuple:
+                processed_files[key] = _read_and_process_evidence(ev_path, needs_hash, tcc_tuple)
+            else:
+                hash_items.append((key, ev_path, needs_hash, tcc_tuple))
+
+        workers = _io_worker_count(len(hash_items))
         if workers <= 1:
-            for key, ev_path, needs_hash, tcc_tuple in ordered_items:
+            for key, ev_path, needs_hash, tcc_tuple in hash_items:
                 processed_files[key] = _read_and_process_evidence(ev_path, needs_hash, tcc_tuple)
         else:
-            chunk_size = (len(ordered_items) + workers - 1) // workers
+            chunk_size = (len(hash_items) + workers - 1) // workers
             chunks = [
-                ordered_items[i : i + chunk_size]
-                for i in range(0, len(ordered_items), chunk_size)
+                hash_items[i : i + chunk_size]
+                for i in range(0, len(hash_items), chunk_size)
             ]
             with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
                 for chunk_results in executor.map(_process_evidence_chunk, chunks):

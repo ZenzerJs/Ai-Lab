@@ -153,16 +153,16 @@ def test_hydrate_single_read_parallel_dedup_and_backfill_parity(tmp_path, monkey
 
     read_counts: dict[str, int] = {}
     read_lock = threading.Lock()
-    orig_read_bytes = Path.read_bytes
+    orig_open = Path.open
 
-    def counted_read_bytes(self: Path) -> bytes:
+    def counted_open(self: Path, mode='r', *args, **kwargs):
         resolved = str(self.resolve())
-        if str(ev_dir.resolve()) in resolved:
+        if mode == "rb" and self.parent == ev_dir:
             with read_lock:
                 read_counts[resolved] = read_counts.get(resolved, 0) + 1
-        return orig_read_bytes(self)
+        return orig_open(self, mode, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", counted_read_bytes)
+    monkeypatch.setattr(Path, "open", counted_open)
 
     summary = hydrate_db.hydrate_db_from_snapshot(
         snapshot_path=snapshot_path,
@@ -212,4 +212,3 @@ def test_hydrate_single_read_parallel_dedup_and_backfill_parity(tmp_path, monkey
     # Missing file not hashed
     assert rows[3]["evidence_hash"] is None
     assert rows[3]["llm_calls_count"] is None
-

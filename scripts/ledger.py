@@ -876,6 +876,17 @@ def validate_and_parse_telemetry(
     }
 
 
+_EVIDENCE_HASH_CHUNK_BYTES = 64 * 1024
+
+
+def _hash_evidence_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(_EVIDENCE_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def validate_evidence_file(
     file_path: Any,
     expected_hash: Optional[str] = None,
@@ -902,8 +913,7 @@ def validate_evidence_file(
 
     path = Path(file_path)
     try:
-        with open(path, "rb") as f:
-            actual_hash = hashlib.sha256(f.read()).hexdigest()
+        actual_hash = _hash_evidence_file(path)
     except (FileNotFoundError, IsADirectoryError):
         result = {
             "status": "missing",
