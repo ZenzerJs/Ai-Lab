@@ -28,6 +28,7 @@ const snapshot = JSON.parse(
 
 const {
   armNames,
+  bootstrapPercentCI,
   finite,
   governedArm,
   selectGovernedArmName,
@@ -35,18 +36,23 @@ const {
   suiteBootstrapPairs,
 } = require('../src/lib/workspace.ts');
 const {
+  attachBootstrapCI,
   isPricedRun,
+  matchedArmComparison,
   pairedDiffStats,
   suitePairsDetailed,
 } = require('../src/lib/analytics.ts');
 const { deriveDataForModel } = require('../src/lib/recalculate.ts');
 const ExperimentsMod = require('../src/components/workspace/Experiments.tsx');
 const Experiments = ExperimentsMod.default;
-const { computeTaskArmMetrics } = ExperimentsMod;
+const { computeSingleTaskArmMetrics, computeTaskArmMetrics } = ExperimentsMod;
 const { Overview } = require('../src/components/workspace/Overview.tsx');
 const Analytics = require('../src/components/workspace/Analytics.tsx').default;
 const Simulator = require('../src/components/workspace/Simulator.tsx').default;
 const Evidence = require('../src/components/workspace/Evidence.tsx').default;
+const Workbench = require('../src/components/workspace/Workbench.tsx').default;
+const AdaptiveICM = require('../src/components/workspace/AdaptiveICM.tsx').default;
+const IterationLineage = require('../src/components/workspace/IterationLineage.tsx').default;
 
 const REACT_MEMO_TYPE = Symbol.for('react.memo');
 
@@ -387,13 +393,16 @@ test('Evidence memoized summary counts and sorted dropdown options match baselin
   assert.ok(html.indexOf(`value="${firstTask}"`) < html.indexOf(`value="${lastTask}"`));
 });
 
-test('Workspace tab components are wrapped in React.memo and hidden tabs do not re-render on active tab switch', () => {
+test('Workspace tab components and heavy subcomponents are wrapped in React.memo and hidden tabs do not re-render on active tab switch', () => {
   const tabs = [
     ['Overview', Overview],
     ['Experiments', Experiments],
     ['Analytics', Analytics],
     ['Simulator', Simulator],
     ['Evidence', Evidence],
+    ['Workbench', Workbench],
+    ['AdaptiveICM', AdaptiveICM],
+    ['IterationLineage', IterationLineage],
   ];
 
   for (const [name, Component] of tabs) {
@@ -477,4 +486,121 @@ test('Workspace tab components are wrapped in React.memo and hidden tabs do not 
     simulator: 1,
     audit: 1,
   });
+});
+
+function referenceBootstrapPercentCI(pairs) {
+  const n = pairs.length;
+  if (n < 2) return null;
+  const baseMean = pairs.reduce((s, [b]) => s + b, 0) / n;
+  if (!baseMean) return null;
+  let seed = 9 >>> 0;
+  const next = () =>
+    (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const samples = [];
+  for (let i = 0; i < 2000; i++) {
+    let b = 0,
+      g = 0;
+    for (let j = 0; j < n; j++) {
+      const k = Math.floor(next() * n);
+      b += pairs[k][0];
+      g += pairs[k][1];
+    }
+    if (b > 0) samples.push(((g / n - b / n) / (b / n)) * 100);
+  }
+  samples.sort((a, b) => a - b);
+  return [
+    samples[Math.floor(0.025 * samples.length)],
+    samples[Math.floor(0.975 * samples.length)],
+  ];
+}
+
+test('bootstrapPercentCI produces bit-for-bit identical output to reference LCG implementation and safely deduplicates cached calls', () => {
+  let checked = 0;
+  for (const task of snapshot.tasks) {
+    for (const arm of armNames(task).filter((n) => n !== 'baseline')) {
+      const pairs = suiteBootstrapPairs(task, arm);
+      const actual = bootstrapPercentCI(pairs);
+      const expected = referenceBootstrapPercentCI(pairs);
+      assert.deepEqual(actual, expected);
+      // Fresh array with identical values should hit value cache and match bit-for-bit.
+      const cloned = pairs.map(([b, g]) => [b, g]);
+      const cached = bootstrapPercentCI(cloned);
+      assert.deepEqual(cached, expected);
+      // Mutating a returned tuple must not corrupt cached results.
+      if (cached) {
+        const orig0 = cached[0];
+        cached[0] = 999999;
+        assert.equal(bootstrapPercentCI(cloned)[0], orig0);
+      }
+      checked += 1;
+    }
+  }
+  assert.ok(checked > 0);
+  assert.equal(bootstrapPercentCI([]), null);
+  assert.equal(bootstrapPercentCI([[1, 2]]), null);
+  assert.equal(bootstrapPercentCI([[0, 1], [0, 2]]), null);
+});
+
+test('pairedDiffStats with includeCI: false plus attachBootstrapCI matches eager pairedDiffStats', () => {
+  const samplePairs = [
+    [10, 7],
+    [12, 8],
+    [11, 7],
+    [13, 9],
+    [14, 9],
+  ];
+  const eager = pairedDiffStats(samplePairs);
+  const deferred = pairedDiffStats(samplePairs, { includeCI: false });
+  assert.equal(deferred.ci95, null);
+  assert.equal(deferred.significant, null);
+  assert.equal(deferred.meanDeltaPct, eager.meanDeltaPct);
+  assert.equal(deferred.pValue, eager.pValue);
+  assert.equal(deferred.cohensDz, eager.cohensDz);
+
+  const attached = attachBootstrapCI(deferred, samplePairs);
+  assert.deepEqual(attached, eager);
+
+  // Single-pair case has no CI and stays unchanged.
+  const single = pairedDiffStats([[10, 8]], { includeCI: false });
+  assert.deepEqual(attachBootstrapCI(single, [[10, 8]]), pairedDiffStats([[10, 8]]));
+});
+
+test('matchedArmComparison with includeCI: false preserves all non-CI stats', () => {
+  const eager = matchedArmComparison(snapshot.tasks, 'icm_lite', 'baseline', 'all');
+  const deferred = matchedArmComparison(snapshot.tasks, 'icm_lite', 'baseline', 'all', {
+    includeCI: false,
+  });
+  assert.deepEqual(deferred.sharedTaskIds, eager.sharedTaskIds);
+  assert.equal(deferred.sharedSeriesCount, eager.sharedSeriesCount);
+  assert.equal(deferred.excludedUnsharedTaskCount, eager.excludedUnsharedTaskCount);
+  assert.equal(deferred.tokenStats?.n, eager.tokenStats?.n);
+  assert.equal(deferred.tokenStats?.meanDeltaPct, eager.tokenStats?.meanDeltaPct);
+  assert.equal(deferred.tokenStats?.pValue, eager.tokenStats?.pValue);
+  assert.equal(deferred.tokenStats?.ci95, null);
+  if (eager.costStats) {
+    assert.equal(deferred.costStats?.meanDeltaPct, eager.costStats.meanDeltaPct);
+    assert.equal(deferred.costStats?.ci95, null);
+  }
+});
+
+test('computeSingleTaskArmMetrics matches computeTaskArmMetrics and Overview/Analytics/Experiments render cleanly', () => {
+  const firstTask = snapshot.tasks[0];
+  const single = computeSingleTaskArmMetrics(
+    firstTask,
+    snapshot.is_demo_report,
+    snapshot.is_simulation,
+  );
+  const full = computeTaskArmMetrics(
+    [firstTask],
+    snapshot.is_demo_report,
+    snapshot.is_simulation,
+  ).get(firstTask);
+  assert.deepEqual(single, full);
+
+  const overviewHtml = renderToStaticMarkup(React.createElement(Overview, { data: snapshot }));
+  const analyticsHtml = renderToStaticMarkup(React.createElement(Analytics, { data: snapshot }));
+  const experimentsHtml = renderToStaticMarkup(React.createElement(Experiments, { data: snapshot }));
+  assert.match(overviewHtml, /Cost per run by task/);
+  assert.match(analyticsHtml, /95% CI Δ \(exploratory\)/);
+  assert.match(experimentsHtml, /Every experiment tells a story\./);
 });

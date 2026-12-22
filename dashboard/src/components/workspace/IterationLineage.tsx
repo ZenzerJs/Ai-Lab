@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 import { GitBranch, Layers, Sparkles, TrendingDown } from "lucide-react";
 import { DashboardPayload } from "../../types";
 import {
@@ -83,7 +83,7 @@ function buildTakeaway(
   return `Takeaway for ${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
 }
 
-export default function IterationLineage({ data }: { data: DashboardPayload }) {
+const IterationLineage = memo(function IterationLineage({ data }: { data: DashboardPayload }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const cohorts = useMemo(() => resolveLineageModels(data), [data]);
   const pricedCohorts = useMemo(
@@ -1253,4 +1253,6 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
       </div>
     </section>
   );
-}
+});
+
+export default IterationLineage;
