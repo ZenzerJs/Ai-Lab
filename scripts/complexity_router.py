@@ -327,17 +327,17 @@ def build_compact_repo_map(
             continue
         rel_files.append((rel, fp))
 
-    file_blocks: List[Tuple[str, str]] = []
-    for rel, fp in sorted(rel_files, key=lambda item: item[0]):
-        symbols = repo_map.extract_symbols_from_file(fp)
-        if symbols:
-            file_blocks.append((rel, symbols))
-
-    if not file_blocks:
+    if not rel_files:
         return "# Repository Map: No AST symbols detected."
 
+    rel_files.sort(key=lambda item: item[0])
     enc = tiktoken.get_encoding(repo_map.ENCODING_NAME)
-    return repo_map.binary_search_prune(file_blocks, max_tokens, enc)
+    return repo_map.build_lazy_repo_map(
+        rel_files,
+        max_tokens,
+        enc,
+        extractor=repo_map.extract_symbols_from_file,
+    )
 
 
 def _iter_workspace_files(workspace: Optional[Path]) -> List[Tuple[str, Path]]:
