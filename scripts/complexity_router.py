@@ -311,14 +311,15 @@ def build_compact_repo_map(
     max_tokens: int = ICM_V2_REPO_MAP_MAX_TOKENS,
 ) -> str:
     """Build a deterministic, token-bounded AST symbol/signature map for a workspace."""
+    if max_tokens <= 0:
+        return ""
+
+    enc = tiktoken.get_encoding(repo_map.ENCODING_NAME)
     if workspace is None or not workspace.exists():
-        return "# Repository Map: No AST symbols detected."
+        return repo_map.empty_repo_map(max_tokens, enc)
 
     root = workspace.resolve()
     files = repo_map.collect_target_files(root, root)
-    if not files:
-        return "# Repository Map: No AST symbols detected."
-
     rel_files: List[Tuple[str, Path]] = []
     for fp in files:
         try:
@@ -327,11 +328,7 @@ def build_compact_repo_map(
             continue
         rel_files.append((rel, fp))
 
-    if not rel_files:
-        return "# Repository Map: No AST symbols detected."
-
     rel_files.sort(key=lambda item: item[0])
-    enc = tiktoken.get_encoding(repo_map.ENCODING_NAME)
     return repo_map.build_lazy_repo_map(
         rel_files,
         max_tokens,

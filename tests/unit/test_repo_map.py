@@ -256,3 +256,19 @@ def test_large_repo_lazy_map_builds_rapidly(tmp_path):
     assert len(enc.encode(output)) <= 600
     assert "svc_000.py" in output
     assert elapsed < 2.0
+
+
+@pytest.mark.parametrize("budget", [0, 1])
+def test_empty_and_symbol_free_maps_respect_tiny_budget(tmp_path, budget):
+    enc = tiktoken.get_encoding(repo_map.ENCODING_NAME)
+    path = tmp_path / "without_symbols.py"
+    for output in (
+        repo_map.binary_search_prune([], budget, enc),
+        repo_map.build_lazy_repo_map([], budget, enc),
+        repo_map.build_lazy_repo_map(
+            [(path.name, path)], budget, enc, extractor=lambda _: None
+        ),
+        complexity_router.build_compact_repo_map(None, budget),
+        complexity_router.build_compact_repo_map(tmp_path, budget),
+    ):
+        assert len(enc.encode(output)) <= budget

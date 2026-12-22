@@ -263,6 +263,12 @@ def format_map_candidate(
     return full_output, exact_tokens
 
 
+def empty_repo_map(max_tokens: int, enc) -> str:
+    """Explain the empty map only when the complete message fits the budget."""
+    message = "# Repository Map: No AST symbols detected."
+    return message if max_tokens > 0 and count_tokens(message, enc) <= max_tokens else ""
+
+
 def _incremental_prune(
     file_blocks: List[Tuple[str, str]],
     max_tokens: int,
@@ -276,7 +282,7 @@ def _incremental_prune(
     per-entry token accounting, followed by a single exact verification/trim pass.
     """
     if not file_blocks:
-        return "# Repository Map: No AST symbols detected."
+        return empty_repo_map(max_tokens, enc)
 
     if max_tokens <= 0:
         return ""
@@ -447,7 +453,7 @@ def build_lazy_repo_map(
     is filled, then emit a strictly token-bounded repository map.
     """
     if not ranked_files:
-        return "# Repository Map: No AST symbols detected."
+        return empty_repo_map(max_tokens, enc)
 
     if max_tokens <= 0:
         return ""
@@ -479,7 +485,7 @@ def build_lazy_repo_map(
             break
 
     if not parsed_blocks:
-        return "# Repository Map: No AST symbols detected."
+        return empty_repo_map(max_tokens, enc)
 
     effective_total = len(parsed_blocks) + remaining_unparsed
     return _incremental_prune(
@@ -537,7 +543,7 @@ def main():
 
     # Lazily parse AST symbols and incrementally prune against max_tokens (strictly bounded)
     final_output = build_lazy_repo_map(ranked_files, max_tokens, enc)
-    print(final_output)
+    sys.stdout.write(final_output)
 
 
 if __name__ == "__main__":

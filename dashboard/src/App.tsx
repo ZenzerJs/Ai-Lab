@@ -8,8 +8,15 @@ import {
 } from "react";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { DashboardPayload } from "./types";
+import { hydrateDashboardPayload, RawDashboardPayload } from "./lib/hydrate";
 import { getPublicUrl } from "./lib/utils";
-import { Destination, downloadJson, readDestination } from "./lib/workspace";
+import {
+  Destination,
+  downloadJson,
+  HASH_PARAMS_CHANGE_EVENT,
+  readDestination,
+  readRouteContext,
+} from "./lib/workspace";
 import { Shell } from "./components/workspace/Shell";
 import { Overview } from "./components/workspace/Overview";
 
@@ -44,6 +51,9 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(readDestination);
+  const [routeContext, setRouteContext] = useState<string | null>(() =>
+    readRouteContext(readDestination()),
+  );
   const [visited, setVisited] = useState<Destination[]>(() => [
     readDestination(),
   ]);
@@ -63,16 +73,17 @@ export function App() {
       });
       if (!response.ok)
         throw new Error(`Snapshot request failed (HTTP ${response.status}).`);
-      const json: DashboardPayload = await response.json();
+      const raw: RawDashboardPayload = await response.json();
       if (
-        !json ||
-        !Array.isArray(json.runs) ||
-        !Array.isArray(json.tasks) ||
-        !json.cumulative ||
-        !Array.isArray(json.pricing)
+        !raw ||
+        !Array.isArray(raw.runs) ||
+        !Array.isArray(raw.tasks) ||
+        !raw.cumulative ||
+        !Array.isArray(raw.pricing)
       ) {
         throw new Error("The snapshot is missing required benchmark records.");
       }
+      const json = hydrateDashboardPayload(raw);
       if (controller.signal.aborted) return;
       setData(json);
       setRefreshCount((count) => count + 1);
@@ -96,13 +107,21 @@ export function App() {
     const navigate = () => {
       const destination = readDestination();
       setActive(destination);
+      setRouteContext(readRouteContext(destination));
       setVisited((pages) =>
         pages.includes(destination) ? pages : [...pages, destination],
       );
       window.scrollTo({ top: 0, behavior: "instant" });
     };
+    const syncContext = () => {
+      setRouteContext(readRouteContext(readDestination()));
+    };
     window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
+    window.addEventListener(HASH_PARAMS_CHANGE_EVENT, syncContext);
+    return () => {
+      window.removeEventListener("hashchange", navigate);
+      window.removeEventListener(HASH_PARAMS_CHANGE_EVENT, syncContext);
+    };
   }, []);
 
   const demo =
@@ -114,6 +133,7 @@ export function App() {
   return (
     <Shell
       active={active}
+      routeContext={routeContext}
       generatedAt={data?.generated_at}
       loading={loading}
       canExport={Boolean(data)}

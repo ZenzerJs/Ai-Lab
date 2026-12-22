@@ -1,4 +1,4 @@
-import { type CSSProperties, memo, useMemo, useState } from "react";
+import { type CSSProperties, memo, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Layers,
   Orbit,
+  Pause,
   ShieldCheck,
   Sparkles,
   TrendingDown,
@@ -49,9 +50,69 @@ const ORBIT_STAGES = [
   { x: 77, y: 172, t: "Reflect" },
 ];
 
+const ORBIT_MOTION_STORAGE_KEY = "ai-lab.orbit-motion.v1";
+
+function readReducedMotionPreference(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function readInitialOrbitPaused(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    const saved = window.localStorage.getItem(ORBIT_MOTION_STORAGE_KEY);
+    if (saved === "paused") return true;
+    if (saved === "running") return false;
+  } catch {
+    /* Fall back to reduced-motion / in-memory state when storage is unavailable. */
+  }
+  return false;
+}
+
 function ContextOrbit() {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
+    readReducedMotionPreference,
+  );
+  const [isPaused, setIsPaused] = useState<boolean>(readInitialOrbitPaused);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    setPrefersReducedMotion(mediaQuery.matches);
+    mediaQuery.addEventListener("change", onChange);
+    return () => mediaQuery.removeEventListener("change", onChange);
+  }, []);
+
+  const effectivePaused = prefersReducedMotion || isPaused;
+
+  const toggleMotion = () => {
+    if (prefersReducedMotion) return;
+    const next = !isPaused;
+    setIsPaused(next);
+    try {
+      window.localStorage.setItem(
+        ORBIT_MOTION_STORAGE_KEY,
+        next ? "paused" : "running",
+      );
+    } catch {
+      /* In-memory pause state remains usable when storage is blocked. */
+    }
+  };
+
   return (
-    <div className="context-orbit">
+    <div
+      className="context-orbit"
+      data-motion-paused={effectivePaused ? "true" : undefined}
+    >
       <svg viewBox="0 0 410 260" role="img" aria-labelledby="orbit-title">
         <title id="orbit-title">
           Context organized through five ICM stages: Intake, Plan, Execute,
@@ -149,6 +210,21 @@ function ContextOrbit() {
         ))}
       </svg>
       <span>LESS NOISE. MORE SIGNAL.</span>
+      <button
+        type="button"
+        className="orbit-motion-toggle"
+        aria-pressed={effectivePaused}
+        disabled={prefersReducedMotion}
+        title={
+          prefersReducedMotion
+            ? "Paused by system reduced-motion setting"
+            : undefined
+        }
+        onClick={toggleMotion}
+      >
+        <Pause size={13} aria-hidden="true" />
+        Pause orbit motion
+      </button>
     </div>
   );
 }
@@ -244,16 +320,43 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
     task.model || task.arms.baseline?.model || governedArm(task)?.model || "";
   const taskKey = (task: TaskSummaryItem) =>
     task.series_id || `${task.task_id}::${taskModel(task)}`;
-  const multiModelTasks = new Set(
-    tasks
-      .filter((t) => tasks.filter((o) => o.task_id === t.task_id).length > 1)
-      .map((t) => t.task_id),
-  );
-  const pricedTasks = tasks.filter(
-    (task) =>
-      finite(task.arms.baseline?.mean_cost_usd) ||
-      finite(governedArm(task)?.mean_cost_usd),
-  );
+  const {
+    multiModelTasks,
+    pricedTasks,
+    maxCost,
+    legendArms,
+    uniqueTasksCount,
+  } = useMemo(() => {
+    const taskIdCounts = new Map<string, number>();
+    const priced: TaskSummaryItem[] = [];
+    let maxVal = 0.001;
+    const legendSet = new Set<string>();
+    for (const task of tasks) {
+      taskIdCounts.set(task.task_id, (taskIdCounts.get(task.task_id) || 0) + 1);
+      if (
+        finite(task.arms.baseline?.mean_cost_usd) ||
+        finite(governedArm(task)?.mean_cost_usd)
+      ) {
+        priced.push(task);
+        for (const n of armNames(task)) {
+          const cost = task.arms[n]?.mean_cost_usd;
+          if (finite(cost) && cost > maxVal) maxVal = cost;
+          if (n !== "baseline") legendSet.add(n);
+        }
+      }
+    }
+    const multi = new Set<string>();
+    for (const [id, count] of taskIdCounts) {
+      if (count > 1) multi.add(id);
+    }
+    return {
+      multiModelTasks: multi,
+      pricedTasks: priced,
+      maxCost: maxVal,
+      legendArms: Array.from(legendSet),
+      uniqueTasksCount: taskIdCounts.size,
+    };
+  }, [tasks]);
   const idealZones = useMemo(
     () => computeIdealZoneMetrics(data.runs || []),
     [data.runs],
@@ -349,31 +452,24 @@ export const Overview = memo(function Overview({ data }: { data: DashboardPayloa
         };
       });
   }, [data.runs]);
-  const maxCost = Math.max(
-    0.001,
-    ...pricedTasks
-      .flatMap((task) =>
-        armNames(task).map((n) => task.arms[n]?.mean_cost_usd),
-      )
-      .filter(finite),
-  );
-  const legendArms = Array.from(
-    new Set(
-      pricedTasks.flatMap((task) =>
-        armNames(task).filter((n) => n !== "baseline"),
-      ),
-    ),
-  );
   const stats = measured ? data.headline?.stats || [] : [];
   const totalRunsCount = data.runs?.length ?? data.cumulative?.total_runs ?? 0;
-  const pricedRunsCount = (data.runs || []).filter(isPricedRun).length;
-  const uniqueTasksCount = new Set(tasks.map((t) => t.task_id)).size;
-  const unmeasuredSuites = (data.declared_benchmarks || []).filter(
-    (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured",
+  const { pricedRunsCount, archivedRunsCount } = useMemo(() => {
+    let priced = 0;
+    let archived = 0;
+    for (const run of data.runs || []) {
+      if (isPricedRun(run)) priced += 1;
+      if (run.source_kind === "imported") archived += 1;
+    }
+    return { pricedRunsCount: priced, archivedRunsCount: archived };
+  }, [data.runs]);
+  const unmeasuredSuites = useMemo(
+    () =>
+      (data.declared_benchmarks || []).filter(
+        (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured",
+      ),
+    [data.declared_benchmarks],
   );
-  const archivedRunsCount = (data.runs || []).filter(
-    (run) => run.source_kind === "imported",
-  ).length;
   const liveRunsCount = totalRunsCount - archivedRunsCount;
   const headlineScope = data.headline?.scope;
   const shownPricedTasks = showAllPriced ? pricedTasks : pricedTasks.slice(0, 5);

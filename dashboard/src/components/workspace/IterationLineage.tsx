@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { GitBranch, Layers, Sparkles, TrendingDown } from "lucide-react";
 import { DashboardPayload } from "../../types";
 import {
@@ -16,6 +16,8 @@ import {
   resolveLineageModels,
 } from "../../lib/lineage";
 import { finite, readHashParams, writeHashParams } from "../../lib/workspace";
+import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
+import { SegmentedToggleGroup } from "./SegmentedToggleGroup";
 
 type CostAxisMode = "cost_per_run" | "cost_per_pass";
 
@@ -83,7 +85,7 @@ function buildTakeaway(
   return `Takeaway for ${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
 }
 
-export default function IterationLineage({ data }: { data: DashboardPayload }) {
+const IterationLineage = memo(function IterationLineage({ data }: { data: DashboardPayload }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const cohorts = useMemo(() => resolveLineageModels(data), [data]);
   const pricedCohorts = useMemo(
@@ -139,8 +141,27 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
     setHoveredVersion(null);
   }, [activeCohort?.model]);
 
+  const hasExplicitParams = useRef(
+    Boolean(
+      readHashParams().get("cohort") ||
+        readHashParams().get("unpriced") ||
+        readHashParams().get("axis"),
+    ),
+  );
+  const initialSelection = useRef({
+    model: activeCohort?.model,
+    unpriced: showUnpricedCohorts,
+    axis: costAxis,
+  });
+
   useEffect(() => {
     if (!activeCohort) return;
+    const changed =
+      activeCohort.model !== initialSelection.current.model ||
+      showUnpricedCohorts !== initialSelection.current.unpriced ||
+      costAxis !== initialSelection.current.axis;
+    if (!hasExplicitParams.current && !changed) return;
+    hasExplicitParams.current = true;
     writeHashParams("overview", {
       cohort: activeCohort.model,
       unpriced: showUnpricedCohorts ? "1" : null,
@@ -454,26 +475,15 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
 
         <div className="lineage-controls">
           {hasPricing ? (
-            <div
-              className="segmented-control"
-              role="group"
-              aria-label="Pareto X-axis cost metric"
-            >
-              <button
-                type="button"
-                aria-pressed={costAxis === "cost_per_run"}
-                onClick={() => setCostAxis("cost_per_run")}
-              >
-                Cost / Run (USD)
-              </button>
-              <button
-                type="button"
-                aria-pressed={costAxis === "cost_per_pass"}
-                onClick={() => setCostAxis("cost_per_pass")}
-              >
-                Cost / Verified Pass (USD)
-              </button>
-            </div>
+            <SegmentedToggleGroup
+              ariaLabel="Pareto X-axis cost metric"
+              value={costAxis}
+              onChange={setCostAxis}
+              options={[
+                { value: "cost_per_run", label: "Cost / Run (USD)" },
+                { value: "cost_per_pass", label: "Cost / Verified Pass (USD)" },
+              ]}
+            />
           ) : (
             <span className="badge badge-amber">
               Avg Tool Calls (no USD rate)
@@ -865,10 +875,11 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
           )}
 
           {inspectedPoint && (
-            <div
+            <LabeledSummaryRegion
+              as="section"
               className="lineage-readout"
-              aria-live="polite"
-              aria-label="Selected harness version details"
+              ariaLive="polite"
+              ariaLabel="Selected harness version details"
             >
               <div className="lineage-readout-body" key={inspectedPoint.version}>
               <div className="lineage-readout-title">
@@ -957,7 +968,7 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
                 </div>
               </dl>
               </div>
-            </div>
+            </LabeledSummaryRegion>
           )}
         </div>
 
@@ -1253,4 +1264,6 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
       </div>
     </section>
   );
-}
+});
+
+export default IterationLineage;
