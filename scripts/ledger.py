@@ -15,6 +15,7 @@ import os
 import re
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -900,7 +901,10 @@ def validate_evidence_file(
             return dict(cached)
 
     path = Path(file_path)
-    if not path.is_file():
+    try:
+        with open(path, "rb") as f:
+            actual_hash = hashlib.sha256(f.read()).hexdigest()
+    except (FileNotFoundError, IsADirectoryError):
         result = {
             "status": "missing",
             "is_valid": False,
@@ -912,20 +916,23 @@ def validate_evidence_file(
             evidence_cache[cache_key] = result
             return dict(result)
         return result
-    try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            while chunk := f.read(65536):
-                h.update(chunk)
-        actual_hash = h.hexdigest()
     except (OSError, PermissionError) as exc:
-        result = {
-            "status": "unreadable",
-            "is_valid": False,
-            "exclusion_reason": f"evidence_file_unreadable: {exc}",
-            "actual_hash": None,
-            "expected_hash": expected_hash,
-        }
+        if not path.is_file():
+            result = {
+                "status": "missing",
+                "is_valid": False,
+                "exclusion_reason": "evidence_file_missing",
+                "actual_hash": None,
+                "expected_hash": expected_hash,
+            }
+        else:
+            result = {
+                "status": "unreadable",
+                "is_valid": False,
+                "exclusion_reason": f"evidence_file_unreadable: {exc}",
+                "actual_hash": None,
+                "expected_hash": expected_hash,
+            }
         if evidence_cache is not None and cache_key is not None:
             evidence_cache[cache_key] = result
             return dict(result)
@@ -958,6 +965,25 @@ def validate_evidence_file(
     return result
 
 
+_MAX_IO_WORKERS = min(4, max(2, (os.cpu_count() or 2) // 2))
+_PARALLEL_IO_THRESHOLD = 16
+
+
+def _io_worker_count(item_count: int) -> int:
+    if item_count < _PARALLEL_IO_THRESHOLD:
+        return 1
+    return min(item_count, _MAX_IO_WORKERS)
+
+
+def _validate_evidence_chunk(
+    chunk: List[Tuple[Tuple[str, Optional[str]], Path, Any]],
+) -> List[Tuple[Tuple[str, Optional[str]], Dict[str, Any]]]:
+    return [
+        (cache_key, validate_evidence_file(p, ev_hash))
+        for cache_key, p, ev_hash in chunk
+    ]
+
+
 def _resolve_evidence_file_path(ev_ref: Any) -> Path:
     """Resolve an evidence reference path against CWD or DEFAULT_ROOT."""
     p = Path(ev_ref)
@@ -972,6 +998,7 @@ def evaluate_run_provenance(
     run: Mapping[str, Any],
     capture_policy: str = "approved",
     evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    _resolved_path_cache: Optional[Dict[str, Tuple[Path, bool, Optional[str]]]] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate cost-independent provenance validity and base reporting category for a run.
@@ -986,10 +1013,27 @@ def evaluate_run_provenance(
 
     policy = (capture_policy or run.get("capture_policy") or "approved").lower()
 
-    def _validate_cached(p: Path, ev_hash: Optional[str]) -> Dict[str, Any]:
+    def _resolve_and_check(ev_ref: Any) -> Tuple[Path, bool, Optional[str]]:
+        if _resolved_path_cache is not None:
+            ref_key = str(ev_ref)
+            cached_path = _resolved_path_cache.get(ref_key)
+            if cached_path is not None:
+                return cached_path
+            p = _resolve_evidence_file_path(ev_ref)
+            exists = p.is_file()
+            resolved_str = str(p.resolve()) if exists else None
+            entry = (p, exists, resolved_str)
+            _resolved_path_cache[ref_key] = entry
+            return entry
+        p = _resolve_evidence_file_path(ev_ref)
+        exists = p.is_file()
+        resolved_str = str(p.resolve()) if exists else None
+        return (p, exists, resolved_str)
+
+    def _validate_cached(p: Path, ev_hash: Optional[str], resolved_str: Optional[str] = None) -> Dict[str, Any]:
         if evidence_cache is None:
             return validate_evidence_file(p, ev_hash)
-        cache_key = (str(p.resolve()), ev_hash)
+        cache_key = (resolved_str if resolved_str is not None else str(p.resolve()), ev_hash)
         cached = evidence_cache.get(cache_key)
         if cached is None:
             cached = validate_evidence_file(p, ev_hash)
@@ -1022,9 +1066,9 @@ def evaluate_run_provenance(
                 provenance_reasons.append("evidence_hash_missing")
                 category = "historical"
             else:
-                p = _resolve_evidence_file_path(ev_ref)
-                if p.is_file():
-                    val = _validate_cached(p, ev_hash)
+                p, exists, resolved_str = _resolve_and_check(ev_ref)
+                if exists:
+                    val = _validate_cached(p, ev_hash, resolved_str)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -1042,9 +1086,9 @@ def evaluate_run_provenance(
                 else:
                     provenance_reasons.append("unverified_evidence")
             elif ev_ref and ev_hash:
-                p = _resolve_evidence_file_path(ev_ref)
-                if p.is_file():
-                    val = _validate_cached(p, ev_hash)
+                p, exists, resolved_str = _resolve_and_check(ev_ref)
+                if exists:
+                    val = _validate_cached(p, ev_hash, resolved_str)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -1727,6 +1771,65 @@ class LedgerSnapshot:
         # Pre-validate provenance once per run with per-snapshot evidence deduplication
         if evidence_cache is None:
             evidence_cache = {}
+        resolved_path_cache: Dict[str, Tuple[Path, bool, Optional[str]]] = {}
+        parent_resolved_cache: Dict[Path, Path] = {}
+        pending_validations: List[Tuple[Tuple[str, Optional[str]], Path, Any]] = []
+        seen_pending: Set[Tuple[str, Optional[str]]] = set()
+
+        for r in frozen_runs:
+            if str(r.get("source_kind", "unknown")).lower() != "live":
+                continue
+            ev_ref = r.get("evidence_ref")
+            ev_hash = r.get("evidence_hash")
+            if not ev_ref or not ev_hash:
+                continue
+            eff_policy = (capture_policy or r.get("capture_policy") or "approved").lower()
+            if eff_policy not in ("approved", "strict", "enforced"):
+                if str(r.get("evidence_status", "unverified")).lower() != "verified":
+                    continue
+            ref_key = str(ev_ref)
+            cached_path = resolved_path_cache.get(ref_key)
+            if cached_path is None:
+                p = _resolve_evidence_file_path(ev_ref)
+                exists = p.is_file()
+                if exists:
+                    if p.is_symlink():
+                        resolved_str: Optional[str] = str(p.resolve())
+                    else:
+                        parent = p.parent
+                        resolved_parent = parent_resolved_cache.get(parent)
+                        if resolved_parent is None:
+                            resolved_parent = parent.resolve()
+                            parent_resolved_cache[parent] = resolved_parent
+                        resolved_str = str(resolved_parent / p.name)
+                else:
+                    resolved_str = None
+                cached_path = (p, exists, resolved_str)
+                resolved_path_cache[ref_key] = cached_path
+            else:
+                p, exists, resolved_str = cached_path
+            if not exists or resolved_str is None:
+                continue
+            cache_key = (resolved_str, ev_hash)
+            if cache_key not in evidence_cache and cache_key not in seen_pending:
+                seen_pending.add(cache_key)
+                pending_validations.append((cache_key, p, ev_hash))
+
+        workers = _io_worker_count(len(pending_validations))
+        if workers <= 1:
+            for cache_key, p, ev_hash in pending_validations:
+                evidence_cache[cache_key] = validate_evidence_file(p, ev_hash)
+        else:
+            chunk_size = (len(pending_validations) + workers - 1) // workers
+            chunks = [
+                pending_validations[i : i + chunk_size]
+                for i in range(0, len(pending_validations), chunk_size)
+            ]
+            with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
+                for chunk_results in executor.map(_validate_evidence_chunk, chunks):
+                    for cache_key, val_result in chunk_results:
+                        evidence_cache[cache_key] = val_result
+
         prov_by_obj: Dict[int, Mapping[str, Any]] = {}
         prov_by_id: Dict[int, Mapping[str, Any]] = {}
         run_by_id: Dict[int, Mapping[str, Any]] = {}
@@ -1742,7 +1845,12 @@ class LedgerSnapshot:
 
         for r in frozen_runs:
             prov = MappingProxyType(
-                evaluate_run_provenance(r, capture_policy=capture_policy, evidence_cache=evidence_cache)
+                evaluate_run_provenance(
+                    r,
+                    capture_policy=capture_policy,
+                    evidence_cache=evidence_cache,
+                    _resolved_path_cache=resolved_path_cache,
+                )
             )
             prov_by_obj[id(r)] = prov
             rid = r.get("id")

@@ -301,3 +301,85 @@ def test_snapshot_reuse_zero_sql_queries(tmp_path: Path):
         assert camp["has_measured_data"] is True
     finally:
         conn.close()
+
+
+def test_ledger_snapshot_parallel_validation_parity_and_dedup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Parallel LedgerSnapshot construction must match sequential evaluate_run_provenance and deduplicate by (path, hash)."""
+    import threading
+
+    runs: List[Dict[str, Any]] = []
+    # Create 20 unique valid live evidence files to exercise the parallel ThreadPoolExecutor path
+    for i in range(20):
+        ev_path, ev_hash = _write_evidence(tmp_path, f"par_{i:02d}.ndjson", f'{{"event":"done","i":{i}}}\n')
+        runs.append({
+            "id": i + 1,
+            "task_id": f"PAR-{i:03d}",
+            "arm": "baseline" if i % 2 == 0 else "icm",
+            "model": "gpt-6.2-sol",
+            "run_index": 1,
+            "source_kind": "live",
+            "evidence_status": "verified",
+            "evidence_ref": ev_path,
+            "evidence_hash": ev_hash,
+            "is_simulation": 0,
+        })
+
+    # Add duplicate (same path, same hash) -> must NOT trigger an extra validate_evidence_file call
+    runs.append({**runs[0], "id": 21, "task_id": "PAR-DUP-SAME-HASH"})
+
+    # Add same path with DIFFERENT (tampered) hash -> must validate separately and flag mismatch
+    runs.append({**runs[0], "id": 22, "task_id": "PAR-SAME-PATH-BAD-HASH", "evidence_hash": "0" * 64})
+
+    # Add missing file, missing hash, and fixture runs
+    runs.append({
+        "id": 23, "task_id": "PAR-MISSING-FILE", "arm": "baseline", "model": "gpt-6.2-sol", "run_index": 1,
+        "source_kind": "live", "evidence_status": "verified",
+        "evidence_ref": str(tmp_path / "missing.ndjson"), "evidence_hash": "a" * 64, "is_simulation": 0,
+    })
+    runs.append({
+        "id": 24, "task_id": "PAR-MISSING-HASH", "arm": "baseline", "model": "gpt-6.2-sol", "run_index": 1,
+        "source_kind": "live", "evidence_status": "verified",
+        "evidence_ref": runs[0]["evidence_ref"], "evidence_hash": None, "is_simulation": 0,
+    })
+    runs.append({
+        "id": 25, "task_id": "PAR-FIXTURE", "arm": "baseline", "model": "gpt-6.2-sol", "run_index": 1,
+        "source_kind": "fixture", "evidence_status": "unverified",
+        "evidence_ref": None, "evidence_hash": None, "is_simulation": 0,
+    })
+
+    # Compute sequential reference provenance before monkeypatching
+    expected_approved = [ledger.evaluate_run_provenance(r, capture_policy="approved") for r in runs]
+    expected_permissive = [ledger.evaluate_run_provenance(r, capture_policy="permissive") for r in runs]
+
+    call_lock = threading.Lock()
+    val_calls: List[tuple[str, Any]] = []
+    orig_validate = ledger.validate_evidence_file
+
+    def counted_validate(file_path: Any, expected_hash: Any = None) -> Dict[str, Any]:
+        with call_lock:
+            val_calls.append((str(Path(file_path).resolve()), expected_hash))
+        return orig_validate(file_path, expected_hash)
+
+    monkeypatch.setattr(ledger, "validate_evidence_file", counted_validate)
+
+    snap = ledger.LedgerSnapshot(runs=runs, pricing_rows=(), capture_policy="approved")
+
+    # 20 unique valid files + 1 tampered hash on runs[0]'s path = 21 unique (resolved_path, expected_hash) calls
+    assert len(val_calls) == 21
+    assert len(set(val_calls)) == 21
+
+    # Exact provenance parity for every run
+    for run_proxy, expected in zip(snap.runs, expected_approved):
+        prov = snap.get_provenance(run_proxy)
+        assert prov is not None
+        assert dict(prov) == expected
+        with pytest.raises(TypeError):
+            prov["provenance_valid"] = False  # type: ignore[index]
+
+    # Permissive capture_policy parity
+    snap_perm = ledger.LedgerSnapshot(runs=runs, pricing_rows=(), capture_policy="permissive")
+    for run_proxy, expected in zip(snap_perm.runs, expected_permissive):
+        prov = snap_perm.get_provenance(run_proxy)
+        assert prov is not None
+        assert dict(prov) == expected
+
