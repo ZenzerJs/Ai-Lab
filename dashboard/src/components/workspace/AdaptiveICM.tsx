@@ -4,6 +4,7 @@ import { formatArm, formatCurrency, formatSignedPercent } from "../../lib/format
 import { matchedArmComparison } from "../../lib/analytics";
 import { armNames, finite } from "../../lib/workspace";
 import { DashboardPayload } from "../../types";
+import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 /** Routing guidance, deliberately separate from the recorded benchmark results. */
 const AdaptiveICM = memo(function AdaptiveICM({ data }: { data?: DashboardPayload }) {
@@ -84,7 +85,11 @@ const AdaptiveICM = memo(function AdaptiveICM({ data }: { data?: DashboardPayloa
         the empirical break-even range, not a guarantee of savings.
       </p>
       {names.length > 0 && (
-        <div className="adaptive-measured" aria-label="Measured arm totals">
+        <LabeledSummaryRegion
+          className="adaptive-measured"
+          role="group"
+          ariaLabel="Measured arm totals"
+        >
           {names.map((name) => {
             const t = armTotals.get(name)!;
             return (
@@ -106,7 +111,7 @@ const AdaptiveICM = memo(function AdaptiveICM({ data }: { data?: DashboardPayloa
                 : ""}
             </span>
           )}
-        </div>
+        </LabeledSummaryRegion>
       )}
     </section>
   );

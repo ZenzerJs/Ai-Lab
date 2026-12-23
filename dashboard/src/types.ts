@@ -41,17 +41,17 @@ export interface OperationalBenchmark {
   }[];
 }
 
-export type ScaleMode = '1x' | '1m' | '10m' | '100m';
+export type ScaleMode = "1x" | "1m" | "10m" | "100m";
 
 export type ArmName =
-  | 'baseline'
-  | 'icm'
-  | 'icm_lite'
-  | 'icm-subagents'
-  | 'delegation'
-  | 'icm_v2'
-  | 'icm_v3'
-  | 'icm_staged'
+  | "baseline"
+  | "icm"
+  | "icm_lite"
+  | "icm-subagents"
+  | "delegation"
+  | "icm_v2"
+  | "icm_v3"
+  | "icm_staged"
   | (string & {});
 
 export interface RunRecord {
@@ -69,16 +69,29 @@ export interface RunRecord {
   num_turns: number;
   duration_seconds: number;
   cost_usd: number | null;
-  cost_status?: 'usage_estimate' | 'simulation' | 'incomplete' | 'unavailable' | 'unknown' | string;
+  cost_status?:
+    | "usage_estimate"
+    | "simulation"
+    | "incomplete"
+    | "unavailable"
+    | "unknown"
+    | string;
   acus_consumed?: number | null;
-  source_kind?: 'live' | 'fixture' | 'imported' | 'unknown' | string;
-  evidence_status?: 'verified' | 'unverified' | 'invalid' | 'missing' | string;
+  source_kind?: "live" | "fixture" | "imported" | "unknown" | string;
+  evidence_status?: "verified" | "unverified" | "invalid" | "missing" | string;
   exclusion_reasons?: string[];
   is_eligible?: boolean;
   is_comparison_eligible?: boolean;
   is_simulation?: number | boolean;
-  execution_status?: 'completed' | 'failed' | 'timed_out' | 'unexecuted' | 'interrupted' | string;
-  verification_status?: 'passed' | 'failed' | 'evaluator_error' | 'not_run' | string;
+  execution_status?:
+    | "completed"
+    | "failed"
+    | "timed_out"
+    | "unexecuted"
+    | "interrupted"
+    | string;
+  verification_status?:
+    "passed" | "failed" | "evaluator_error" | "not_run" | string;
   evaluator_hash?: string | null;
   manifest_id?: string | null;
   evidence_ref?: string;
@@ -446,7 +459,7 @@ export interface DashboardPayload {
   is_simulation?: boolean;
   headline?: HeadlineBlock | null;
   declared_benchmarks?: DeclaredBenchmarkStatus[] | null;
-  campaign?: any;
+  campaign?: Record<string, unknown> | null;
   cumulative: CumulativeSummary;
   tasks: TaskSummaryItem[];
   runs: RunRecord[];
