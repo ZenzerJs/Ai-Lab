@@ -21,6 +21,11 @@ repos:
         language: system
         files: ^docs/.*\.md$
         pass_filenames: false
+      - id: actionlint
+        name: GitHub Actions workflow lint (actionlint)
+        entry: python scripts/lint_workflows.py
+        language: system
+        files: ^\.github/workflows/.*\.ya?ml$
       - id: dashboard-typecheck
         name: dashboard TypeScript typecheck
         entry: npm --prefix dashboard run typecheck

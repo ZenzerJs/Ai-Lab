@@ -123,10 +123,10 @@ def test_deploy_workflow_preserves_dashboard_build_and_pages_steps():
 def test_deploy_workflow_matches_ci_toolchain():
     ci = _load_yaml(CI_WORKFLOW_PATH)["jobs"]["verify-stack"]["steps"]
     deploy = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]["build"]["steps"]
-    for action, version_key in (
-        ("actions/checkout", None),
-        ("actions/setup-python", "python-version"),
-        ("actions/setup-node", "node-version"),
+    for action, with_keys in (
+        ("actions/checkout", ()),
+        ("actions/setup-python", ("python-version", "cache")),
+        ("actions/setup-node", ("node-version",)),
     ):
         ci_steps = _action_steps(ci, action)
         deploy_steps = _action_steps(deploy, action)
@@ -134,7 +134,16 @@ def test_deploy_workflow_matches_ci_toolchain():
         deploy_step = deploy_steps[0]
         assert "@" in deploy_step["uses"]
         assert {step["uses"] for step in ci_steps} == {deploy_step["uses"]}
-        if version_key:
-            assert {step["with"][version_key] for step in ci_steps} == {
-                deploy_step["with"][version_key],
+        for key in with_keys:
+            assert {step["with"][key] for step in ci_steps} == {
+                deploy_step["with"][key],
             }
+
+
+def test_workflow_job_timeouts_leave_deployment_in_the_separate_workflow():
+    ci_jobs = _load_yaml(CI_WORKFLOW_PATH)["jobs"]
+    pages_jobs = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]
+    assert set(ci_jobs) == {"verify-stack"}
+    assert ci_jobs["verify-stack"]["timeout-minutes"] == 15
+    assert pages_jobs["build"]["timeout-minutes"] == 10
+    assert pages_jobs["deploy"]["timeout-minutes"] == 5
