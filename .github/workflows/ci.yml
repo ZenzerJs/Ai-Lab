@@ -20,6 +20,7 @@ jobs:
   snapshot-guard:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -41,9 +42,16 @@ jobs:
 
   python-unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
+
+      - name: Lint GitHub Workflows
+        run: >-
+          docker run --rm --network=none --read-only
+          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -66,6 +74,7 @@ jobs:
 
   python-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -107,6 +116,7 @@ jobs:
 
   dashboard:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -159,6 +169,7 @@ jobs:
 
   verify-stack:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [snapshot-guard, python-unit, python-integration, dashboard]
     if: always()
     steps:
