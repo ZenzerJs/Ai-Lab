@@ -352,7 +352,8 @@ def test_ledger_and_build_data_accept_icm_v2_as_governed_arm(tmp_path, monkeypat
     assert cum["cumulative_savings_percent"] == pytest.approx(60.0)
 
     payload = build_data.build_data_payload(db_path=db)
-    assert [point["governed_arm"] for point in payload["timeline"]] == [ICM_V2] * 3
+    assert "timeline" not in payload
+    assert [task["governed_arm"] for task in payload["tasks"]] == [ICM_V2] * 3
     assert payload["quality_rubric"]["tool_errors"] == {
         "baseline": 18,
         "icm": 3,

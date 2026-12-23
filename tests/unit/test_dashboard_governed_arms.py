@@ -38,7 +38,8 @@ def test_payload_uses_lite_as_governed_arm(tmp_path, monkeypatch):
             )
 
     payload = build_data.build_data_payload(db_path=db)
-    assert [point["governed_arm"] for point in payload["timeline"]] == ["icm_lite"] * 3
+    assert "timeline" not in payload
+    assert [task["governed_arm"] for task in payload["tasks"]] == ["icm_lite"] * 3
 
     quality = payload["quality_rubric"]
     assert quality["tool_errors"] == {"baseline": 12, "icm": 3, "reduction_percent": 75.0}
@@ -109,7 +110,8 @@ def test_v3_and_staged_governed_arm_parity(tmp_path, monkeypatch, gov_arm):
     assert cum["cumulative_savings_percent"] == pytest.approx(60.0)
 
     payload = build_data.build_data_payload(db_path=db)
-    assert [point["governed_arm"] for point in payload["timeline"]] == [gov_arm] * 2
+    assert "timeline" not in payload
+    assert [task["governed_arm"] for task in payload["tasks"]] == [gov_arm] * 2
     assert payload["quality_rubric"]["tool_errors"] == {"baseline": 8, "icm": 2, "reduction_percent": 75.0}
     assert [row["task_id"] for row in payload["quality_rubric"]["multi_file_outlines"]] == ["EXP-009", "EXP-010"]
 

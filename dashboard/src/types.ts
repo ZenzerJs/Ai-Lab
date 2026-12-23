@@ -66,7 +66,7 @@ export interface RunRecord {
   thinking_tokens: number;
   cache_read_tokens: number;
   total_tokens: number;
-  num_turns: number;
+  num_turns?: number;
   duration_seconds: number;
   cost_usd: number | null;
   cost_status?:
@@ -82,6 +82,7 @@ export interface RunRecord {
   exclusion_reasons?: string[];
   is_eligible?: boolean;
   is_comparison_eligible?: boolean;
+  reporting_category?: string;
   is_simulation?: number | boolean;
   execution_status?:
     | "completed"
@@ -463,7 +464,7 @@ export interface DashboardPayload {
   cumulative: CumulativeSummary;
   tasks: TaskSummaryItem[];
   runs: RunRecord[];
-  timeline: TimelinePoint[];
+  timeline?: TimelinePoint[];
   pricing: PricingRecord[];
   cascade?: ModelCascadeItem[];
 }

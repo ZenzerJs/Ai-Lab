@@ -132,8 +132,12 @@ def test_build_data_payload_bounded_sql_and_single_pass_hashing(tmp_path):
     assert len(payload["runs"]) == 9
     assert len(payload["cascade"]) > 0
     assert all(item["is_simulation"] is True for item in payload["cascade"])
-    assert payload["campaign"] is not None
-    assert payload["campaign"]["has_measured_data"] is True
+    assert "campaign" not in payload
+    assert "timeline" not in payload
+
+    payload_with_campaign = build_data.build_data_payload(db_path=db_path, include_campaign=True)
+    assert payload_with_campaign["campaign"] is not None
+    assert payload_with_campaign["campaign"]["has_measured_data"] is True
 
 
 def test_cumulative_savings_does_not_mutate_preloaded_runs_across_simulator_passes(tmp_path):

@@ -124,13 +124,17 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 
     # Verify individual run eligibility & classification in export
     runs_by_task = {r["task_id"]: r for r in payload["runs"]}
-    assert runs_by_task["EXP-MEASURED"]["is_eligible"] is True
-    assert runs_by_task["EXP-MEASURED"]["reporting_category"] == "measured"
-    assert runs_by_task["EXP-FIXTURE"]["is_eligible"] is False
-    assert runs_by_task["EXP-FIXTURE"]["reporting_category"] == "fixture"
-    assert runs_by_task["EXP-LEGACY"]["is_eligible"] is False
-    assert runs_by_task["EXP-LEGACY"]["reporting_category"] == "historical"
-    assert runs_by_task["EXP-INCOMPLETE"]["is_eligible"] is False
+    for run in payload["runs"]:
+        assert "is_eligible" not in run
+        assert "reporting_category" not in run
+        for col in ("avg_fresh_input_per_call", "max_consecutive_tool_streak", "manifest_id", "num_turns"):
+            assert col in run
+    assert runs_by_task["EXP-MEASURED"]["is_comparison_eligible"] is True
+    assert runs_by_task["EXP-FIXTURE"]["is_comparison_eligible"] is False
+    assert runs_by_task["EXP-FIXTURE"]["source_kind"] == "fixture"
+    assert runs_by_task["EXP-LEGACY"]["is_comparison_eligible"] is False
+    assert runs_by_task["EXP-LEGACY"]["source_kind"] == "unknown"
+    assert runs_by_task["EXP-INCOMPLETE"]["is_comparison_eligible"] is False
     assert runs_by_task["EXP-INCOMPLETE"]["cost_status"] == "incomplete"
 
     conn.close()
@@ -355,7 +359,7 @@ def test_rep_04_honest_empty_state_when_zero_measured_runs(tmp_path: Path):
     payload = build_data.build_data_payload(db_path=db_file)
     assert payload["has_data"] is False
     assert payload["cumulative"]["has_measured_data"] is False
-    assert payload["timeline"] == []
+    assert "timeline" not in payload
 
     conn.close()
 
@@ -416,10 +420,9 @@ def test_exp_icm_subagents_governed_arm_in_timeline_and_cumulative(tmp_path: Pat
 
     payload = build_data.build_data_payload(db_path=db_file)
     assert payload["has_data"] is True
-    assert len(payload["timeline"]) == 1
-    assert payload["timeline"][0]["governed_arm"] == "icm-subagents"
-    assert payload["timeline"][0]["delta_saved_usd"] > 0
-    assert payload["timeline"][0]["delta_saved_usd"] == cum["cumulative_savings_usd"]
+    assert "timeline" not in payload
+    assert payload["tasks"][0]["governed_arm"] == "icm-subagents"
+    assert payload["cumulative"]["cumulative_savings_usd"] == cum["cumulative_savings_usd"]
 
     conn.close()
 
@@ -649,15 +652,29 @@ def test_ui_04_zero_baseline_cost_safe_handling(tmp_path: Path):
     conn.close()
 
 
-def test_exp_01_campaign_export_parity(tmp_path: Path):
+def test_exp_01_campaign_export_parity(tmp_path: Path, monkeypatch):
     """
-    EXP-01: Shared campaign report is present in export payload.
+    EXP-01: Default export skips campaign report; explicit include_campaign=True includes it.
     """
     db_file = tmp_path / "exp01_campaign.db"
     conn = ledger.get_connection(db_file)
     ledger.seed_pricing(conn=conn)
 
-    payload = build_data.build_data_payload(db_path=db_file)
+    calls = []
+    orig_gen = build_data.campaign.generate_campaign_report
+
+    def spy_gen(*args, **kwargs):
+        calls.append(1)
+        return orig_gen(*args, **kwargs)
+
+    monkeypatch.setattr(build_data.campaign, "generate_campaign_report", spy_gen)
+
+    default_payload = build_data.build_data_payload(db_path=db_file)
+    assert "campaign" not in default_payload
+    assert calls == []
+
+    payload = build_data.build_data_payload(db_path=db_file, include_campaign=True)
+    assert len(calls) == 1
     assert "campaign" in payload
     assert payload["campaign"] is not None
     assert "campaign_id" in payload["campaign"]
@@ -914,7 +931,8 @@ def test_unmigrated_legacy_database_export_safe_handling(tmp_path: Path):
     assert len(payload["runs"]) == 1
     assert payload["runs"][0]["source_kind"] == "unknown"
     assert payload["runs"][0]["evidence_status"] == "unverified"
-    assert payload["runs"][0]["is_eligible"] is False
+    assert "is_eligible" not in payload["runs"][0]
+    assert payload["runs"][0]["is_comparison_eligible"] is False
 
 
 def test_processed_runs_and_arm_stats_expose_cache_diagnostics(tmp_path: Path, monkeypatch):
@@ -1205,19 +1223,26 @@ def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
     exported = json.loads(raw_text)
     assert raw_text == json.dumps(exported, separators=(",", ":"))
 
-    # Duplicate arrays stripped while preserving top-level tasks and campaign metadata
+    # Duplicate arrays and unused top-level blocks stripped while preserving top-level tasks
     assert "tasks" in exported and len(exported["tasks"]) == 1
     assert "cumulative" in exported and "tasks" not in exported["cumulative"]
-    assert "campaign" in exported and exported["campaign"] is not None
-    assert "all_attempts" not in exported["campaign"]
-    assert "by_task" not in exported["campaign"]
-    assert "campaign_id" in exported["campaign"]
-    assert "status" in exported["campaign"]
-    assert "total_scheduled" in exported["campaign"]
+    assert "campaign" not in exported
+    assert "timeline" not in exported
+
+    with_campaign = build_data.build_data_payload(db_path=db_file, include_campaign=True)
+    assert "campaign" in with_campaign and with_campaign["campaign"] is not None
+    assert "all_attempts" not in with_campaign["campaign"]
+    assert "by_task" not in with_campaign["campaign"]
+    assert "campaign_id" in with_campaign["campaign"]
+    assert "status" in with_campaign["campaign"]
+    assert "total_scheduled" in with_campaign["campaign"]
 
     # Reconstruct each task record, including task-only metadata and fields
     # omitted from the task copy, then compare with the uncompressed ledger API.
     top_runs = {r["id"]: r for r in exported["runs"]}
+    for run in top_runs.values():
+        assert "is_eligible" not in run
+        assert "reporting_category" not in run
 
     def restore(ref):
         if isinstance(ref, int):
@@ -1234,7 +1259,16 @@ def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
     summary = ledger.task_summary("TASK-COMPACT", db_path=db_file)
     assert all(isinstance(r, dict) for r in summary["arms"]["baseline"]["runs"])
     cum = ledger.cumulative_savings(db_path=db_file)
-    assert exported["tasks"] == build_data.sanitize_export_payload(cum["tasks"])
+    expected_tasks = build_data.sanitize_export_payload(cum["tasks"])
+    for expected_task in expected_tasks:
+        for arm_stats in expected_task["arms"].values():
+            for run in arm_stats.get("runs", []):
+                run.pop("is_eligible", None)
+                run.pop("reporting_category", None)
+        for run in expected_task.get("excluded_runs", []):
+            run.pop("is_eligible", None)
+            run.pop("reporting_category", None)
+    assert exported["tasks"] == expected_tasks
     for run in task_entry["arms"]["baseline"]["runs"]:
         assert run["provenance_valid"] is True
         assert "provenance_valid" not in top_runs[run["id"]]
