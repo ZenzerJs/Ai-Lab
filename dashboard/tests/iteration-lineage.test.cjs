@@ -362,6 +362,7 @@ test("IterationLineage SSR renders snapshot, unpriced tool fallback, and empty s
         output_tokens: 0,
         total_tokens: 0,
       }),
+      makeRun({ id: 503, arm: "icm_v2", cache_read_tokens: null }),
     ],
   };
   const zeroTokenHtml = renderToStaticMarkup(
@@ -373,8 +374,17 @@ test("IterationLineage SSR renders snapshot, unpriced tool fallback, and empty s
   );
   assert.match(
     zeroTokenHtml,
-    /<span class="sr-only"> No token breakdown available\. <\/span>/
+    /<span class="sr-only"> Fresh input 0, Cache read 0, Output 0\. <\/span>/
   );
+  const partialRow = zeroTokenHtml.match(
+    /<button[^>]*class="lineage-bar-row[^>]*>(?:(?!<\/button>)[\s\S])*?Fresh input 1,000, Cache read unavailable, Output 200\.(?:(?!<\/button>)[\s\S])*?<\/button>/
+  )?.[0];
+  assert.ok(
+    partialRow,
+    "Partially reported components must not become measured zeros"
+  );
+  assert.match(partialRow, /Total unavailable/);
+  assert.doesNotMatch(partialRow, /class="seg-(?:input|cache|output)"/);
   assert.doesNotMatch(zeroTokenHtml, /NaN/);
 
   const emptyHtml = renderToStaticMarkup(

@@ -22,6 +22,17 @@ import { SrOnly } from "./SrOnly";
 
 type CostAxisMode = "cost_per_run" | "cost_per_pass";
 
+function tokenTotal(p: LineagePoint): number | null {
+  const {
+    mean_input_tokens: input,
+    mean_cache_read_tokens: cache,
+    mean_output_tokens: output,
+  } = p;
+  return finite(input) && finite(cache) && finite(output)
+    ? input + cache + output
+    : null;
+}
+
 function pickDefaultModel(cohorts: LineageModelCohort[]): string {
   if (!cohorts.length) return "";
   const priced = cohorts.filter((c) => c.hasPricing);
@@ -459,11 +470,7 @@ const IterationLineage = memo(function IterationLineage({
   const maxBarTotal = Math.max(
     1,
     ...activeCohort.points.map((p) =>
-      hasTokenBars
-        ? (p.mean_input_tokens || 0) +
-          (p.mean_cache_read_tokens || 0) +
-          (p.mean_output_tokens || 0)
-        : p.mean_tools || 0
+      hasTokenBars ? (tokenTotal(p) ?? 0) : p.mean_tools || 0
     )
   );
 
@@ -1046,7 +1053,7 @@ const IterationLineage = memo(function IterationLineage({
               <p className="lineage-bars-sub">
                 {hasTokenBars
                   ? "Fresh input, prompt cache reads, and output tokens"
-                  : "Zero-token unpriced Devin cohort — ranked by tool calls"}
+                  : "No positive token counts reported; showing tool calls instead"}
               </p>
             </div>
             {hasTokenBars && (
@@ -1066,16 +1073,36 @@ const IterationLineage = memo(function IterationLineage({
 
           <div className="lineage-bars-list" key={`${animKey}-bars`}>
             {activeCohort.points.map((p, idx) => {
-              const inp = p.mean_input_tokens || 0;
-              const cache = p.mean_cache_read_tokens || 0;
-              const out = p.mean_output_tokens || 0;
-              const total = hasTokenBars
-                ? inp + cache + out
-                : p.mean_tools || 0;
+              const parts = [
+                ["Fresh input", p.mean_input_tokens],
+                ["Cache read", p.mean_cache_read_tokens],
+                ["Output", p.mean_output_tokens],
+              ] as const;
+              const tokens = tokenTotal(p);
+              const total = hasTokenBars ? (tokens ?? 0) : p.mean_tools || 0;
               const trackPct = Math.min(100, (total / maxBarTotal) * 100);
-              const inpShare = total > 0 ? (inp / total) * 100 : 0;
-              const cacheShare = total > 0 ? (cache / total) * 100 : 0;
-              const outShare = total > 0 ? (out / total) * 100 : 0;
+              const shares = parts.map(([, value]) =>
+                finite(tokens) && tokens > 0 && finite(value)
+                  ? (value / tokens) * 100
+                  : null
+              );
+              const detail = parts
+                .map(([label, value], i) => {
+                  const count = finite(value)
+                    ? formatTokens(value)
+                    : "unavailable";
+                  const share = shares[i];
+                  return (
+                    label +
+                    " " +
+                    count +
+                    (finite(share) ? " (" + formatPercent(share) + ")" : "")
+                  );
+                })
+                .join(", ");
+              const [inpShare, cacheShare, outShare] = shares.map(
+                (value) => value ?? 0
+              );
               const isSelected = inspectedPoint?.version === p.version;
 
               return (
@@ -1104,7 +1131,9 @@ const IterationLineage = memo(function IterationLineage({
                     </span>
                     <span className="mono lineage-bar-total">
                       {hasTokenBars
-                        ? `${formatTokens(total)} tok`
+                        ? tokens === null
+                          ? "Total unavailable"
+                          : `${formatTokens(tokens)} tok`
                         : `${formatDecimal(p.mean_tools)} calls`}
                     </span>
                   </div>
@@ -1146,14 +1175,6 @@ const IterationLineage = memo(function IterationLineage({
                       />
                     )}
                   </div>
-                  {hasTokenBars && (
-                    <SrOnly>
-                      {total > 0
-                        ? ` Fresh input ${formatTokens(inp)} (${formatPercent(inpShare)}), Cache read ${formatTokens(cache)} (${formatPercent(cacheShare)}), Output ${formatTokens(out)} (${formatPercent(outShare)}). `
-                        : " No token breakdown available. "}
-                    </SrOnly>
-                  )}
-
                   <div className="lineage-bar-meta mono">
                     <span>{formatDecimal(p.mean_llm_calls)} turns</span>
                     <span>
@@ -1170,6 +1191,7 @@ const IterationLineage = memo(function IterationLineage({
                         : "Resets —"}
                     </span>
                   </div>
+                  {hasTokenBars && <SrOnly>{` ${detail}. `}</SrOnly>}
                 </button>
               );
             })}

@@ -270,7 +270,7 @@ test("IterationLineage bar rows keep native visible text leading and expose sr-o
       "Accessible name must expose formatted Fresh input, Cache read, and Output counts and shares"
     );
     assert.ok(
-      btn.fullText.startsWith(btn.visibleText.split(" ")[0]),
+      btn.fullText.startsWith(btn.visibleText),
       "Accessible name must begin with native visible text"
     );
   }
