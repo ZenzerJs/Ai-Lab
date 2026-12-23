@@ -298,6 +298,61 @@ def _is_numeric_nonbool(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def parse_ndjson_events(
+    stream: Any,
+) -> Tuple[List[Dict[str, Any]], Optional[TelemetryValidationError]]:
+    """
+    Decode raw NDJSON lines once into a list of valid event dicts.
+
+    Pre-parsed dict items pass through unchanged without invoking ``json.loads``.
+    Returns ``(events, first_error)`` where ``first_error`` is the first
+    ``TelemetryValidationError`` (with 1-based line number) encountered on any
+    malformed JSON or non-object item, or ``None`` if all items are valid.
+    """
+    raw_items = _iter_ndjson_lines(stream)
+    events: List[Dict[str, Any]] = []
+    first_error: Optional[TelemetryValidationError] = None
+
+    for idx, raw_item in enumerate(raw_items, start=1):
+        if isinstance(raw_item, dict):
+            events.append(raw_item)
+            continue
+
+        if not isinstance(raw_item, str):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(raw_item).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        line = raw_item.strip()
+        if not line:
+            continue
+
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}",
+                    line_number=idx,
+                )
+            continue
+
+        if not isinstance(event, dict):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        events.append(event)
+
+    return events, first_error
+
+
 def _deduplicate_step_updates(raw_lines: List[Any]) -> List[Dict[str, Any]]:
     """
     Parse raw NDJSON items/lines and deduplicate `step_update` records by numeric
@@ -465,7 +520,7 @@ def extract_ndjson_cache_diagnostics(
         cache_bust_count = busts
 
     if tool_calls_count is None:
-        tool_calls_count = extract_ndjson_tool_metrics(raw_lines)["tool_calls_count"]
+        tool_calls_count = sum(1 for step in ordered_steps if step.get("step_type") == "tool")
 
     if (
         llm_calls_count is not None
@@ -523,24 +578,35 @@ def validate_and_parse_telemetry(
     cumulative_usage: Optional[Dict[str, Any]] = None
     turn_usages: List[Dict[str, Any]] = []
     has_run_complete = False
+    parsed_events: List[Dict[str, Any]] = []
 
     for idx, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
+        if isinstance(raw_line, dict):
+            event = raw_line
+        elif isinstance(raw_line, str):
+            line = raw_line.strip()
+            if not line:
+                continue
 
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise TelemetryValidationError(
-                f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
-            ) from exc
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
+                ) from exc
 
-        if not isinstance(event, dict):
+            if not isinstance(event, dict):
+                raise TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+        else:
             raise TelemetryValidationError(
-                f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                f"Line {idx}: Event must be a JSON object, got {type(raw_line).__name__}",
                 line_number=idx,
             )
+
+        parsed_events.append(event)
 
         if "task_id" in event and event["task_id"]:
             task_id = str(event["task_id"])
@@ -664,6 +730,22 @@ def validate_and_parse_telemetry(
             if dur is not None:
                 duration_seconds = dur
 
+        ev_type = str(event.get("type") or event.get("event") or "").lower()
+
+        raw_acus = event.get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("usage"), dict):
+            raw_acus = event["usage"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("devin_session"), dict):
+            raw_acus = event["devin_session"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("result"), dict):
+            res_dict = event["result"]
+            raw_acus = res_dict.get("acus_consumed")
+            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
+                raw_acus = res_dict["usage"].get("acus_consumed")
+
+        is_turn_event = ev_type == "turn" or "turn" in event
+        is_result_event = ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event
+
         # Deduplication (TEL-04)
         ev_id = event.get("event_id") or event.get("id")
         if ev_id is not None:
@@ -678,24 +760,14 @@ def validate_and_parse_telemetry(
                         event_data=event,
                     )
             seen_event_ids[ev_id_str] = event
-        else:
+        elif is_turn_event or is_result_event or raw_acus is not None:
             event_hash = json.dumps(event, sort_keys=True)
             if event_hash in seen_event_lines:
                 continue  # Exact line duplication replayed
             seen_event_lines.add(event_hash)
+        else:
+            continue
 
-        ev_type = str(event.get("type") or event.get("event") or "").lower()
-
-        raw_acus = event.get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("usage"), dict):
-            raw_acus = event["usage"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("devin_session"), dict):
-            raw_acus = event["devin_session"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("result"), dict):
-            res_dict = event["result"]
-            raw_acus = res_dict.get("acus_consumed")
-            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
-                raw_acus = res_dict["usage"].get("acus_consumed")
         if raw_acus is not None:
             try:
                 acus_consumed = validate_acus_consumed(raw_acus)
@@ -707,7 +779,7 @@ def validate_and_parse_telemetry(
                 ) from exc
 
         # Turn event
-        if ev_type == "turn" or "turn" in event:
+        if is_turn_event:
             t = _check_int(event.get("turn", 0), "turn")
             if t and t > num_turns:
                 num_turns = t
@@ -740,7 +812,7 @@ def validate_and_parse_telemetry(
                     turn_usages.append(turn_u)
 
         # Run complete / summary / agy result event
-        if ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event:
+        if is_result_event:
             res_obj = event.get("result") if isinstance(event.get("result"), dict) else event
             if "num_turns" in res_obj and res_obj["num_turns"] is not None:
                 nt = _check_int(res_obj["num_turns"], "num_turns")
@@ -852,7 +924,7 @@ def validate_and_parse_telemetry(
             "cache_read_tokens": False,
         }
 
-    tool_metrics = extract_ndjson_tool_metrics(lines)
+    tool_metrics = extract_ndjson_tool_metrics(parsed_events)
 
     return {
         "task_id": task_id,
@@ -2325,6 +2397,7 @@ def record_task(
     created_at: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    commit: bool = True,
 ) -> None:
     """Record or update a task entry."""
     should_close = False
@@ -2333,17 +2406,19 @@ def record_task(
         should_close = True
 
     timestamp = created_at or datetime.now(timezone.utc).isoformat()
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO tasks (id, prompt_path, notes, created_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                prompt_path = COALESCE(excluded.prompt_path, tasks.prompt_path),
-                notes = COALESCE(excluded.notes, tasks.notes)
-            """,
-            (task_id, prompt_path, notes, timestamp),
-        )
+    sql = """
+        INSERT INTO tasks (id, prompt_path, notes, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            prompt_path = COALESCE(excluded.prompt_path, tasks.prompt_path),
+            notes = COALESCE(excluded.notes, tasks.notes)
+        """
+    params = (task_id, prompt_path, notes, timestamp)
+    if commit or should_close:
+        with conn:
+            conn.execute(sql, params)
+    else:
+        conn.execute(sql, params)
 
     if should_close:
         conn.close()
@@ -2423,6 +2498,7 @@ def record_run(
     contract_hash: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    commit: bool = True,
 ) -> int:
     """Record a run into the SQLite ledger with full provenance and accounting metadata."""
     should_close = False
@@ -2430,7 +2506,7 @@ def record_run(
         conn = get_connection(db_path)
         should_close = True
 
-    record_task(task_id, conn=conn)
+    record_task(task_id, conn=conn, commit=commit)
 
     # Reconstruct total_tokens strictly under an explicit adapter schema (Finding 4)
     if total_tokens is None and input_tokens is not None:
@@ -2519,7 +2595,7 @@ def record_run(
 
     loop_val = (1 if loop_detected else 0) if loop_detected is not None else None
 
-    with conn:
+    def _insert_run() -> int:
         if "source_kind" in cols:
             insert_fields: List[Tuple[str, Any]] = [
                 ("task_id", task_id),
@@ -2569,13 +2645,13 @@ def record_run(
 
             col_names = ", ".join(k for k, _ in insert_fields)
             placeholders = ", ".join("?" for _ in insert_fields)
-            cursor = conn.execute(
+            ins_cursor = conn.execute(
                 f"INSERT INTO runs ({col_names}) VALUES ({placeholders})",
                 tuple(v for _, v in insert_fields),
             )
         else:
             # Legacy table fallback: insert into legacy schema
-            cursor = conn.execute(
+            ins_cursor = conn.execute(
                 """
                 INSERT INTO runs (
                     task_id, arm, model, run_index, timestamp,
@@ -2598,7 +2674,13 @@ def record_run(
                     float(duration_seconds),
                 ),
             )
-        run_id = cursor.lastrowid
+        return ins_cursor.lastrowid
+
+    if commit or should_close:
+        with conn:
+            run_id = _insert_run()
+    else:
+        run_id = _insert_run()
 
     if should_close:
         conn.close()
@@ -2872,108 +2954,113 @@ def import_orphan_evidence_runs(
             if row["import_id"]:
                 existing_imports.add(str(row["import_id"]))
 
-        for p in sorted(ev_dir.glob("live_*.ndjson")):
-            import_id = f"orphan:{p.name}"
-            if p.name in existing_basenames or import_id in existing_imports:
-                continue
+        cursor.execute(
+            "SELECT task_id, arm, COALESCE(MAX(run_index), 0) FROM runs GROUP BY task_id, arm"
+        )
+        max_run_index_by_key: Dict[Tuple[str, str], int] = {
+            (str(row[0]), str(row[1])): int(row[2])
+            for row in cursor.fetchall()
+        }
 
-            m = _ORPHAN_EVIDENCE_RE.match(p.name)
-            if not m or m.group("phase"):
-                continue
-            task_id = m.group("task_id")
-            arm = m.group("arm")
-            epoch = int(m.group("epoch"))
-
-            raw_bytes = p.read_bytes()
-            ev_hash = hashlib.sha256(raw_bytes).hexdigest()
-            lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
-            if not lines:
-                continue
-
-            parsed = validate_and_parse_telemetry(lines)
-            tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(lines)
-            cache_diag = extract_ndjson_cache_diagnostics(
-                lines,
-                tool_calls_count=tool_m["tool_calls_count"],
-            )
-            u = parsed["usage"]
-
-            model = "gemini-3.8-flash-low"
-            resp_text = ""
-            for raw_line in lines:
-                s = raw_line.strip()
-                if not s:
+        with conn:
+            for p in sorted(ev_dir.glob("live_*.ndjson")):
+                import_id = f"orphan:{p.name}"
+                if p.name in existing_basenames or import_id in existing_imports:
                     continue
+
+                m = _ORPHAN_EVIDENCE_RE.match(p.name)
+                if not m or m.group("phase"):
+                    continue
+                task_id = m.group("task_id")
+                arm = m.group("arm")
+                epoch = int(m.group("epoch"))
+
+                raw_bytes = p.read_bytes()
+                ev_hash = hashlib.sha256(raw_bytes).hexdigest()
+                lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
+                if not lines:
+                    continue
+
+                events, parse_error = parse_ndjson_events(lines)
+                if parse_error is not None:
+                    raise parse_error
+
+                parsed = validate_and_parse_telemetry(events)
+                tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(events)
+                cache_diag = extract_ndjson_cache_diagnostics(
+                    events,
+                    tool_calls_count=tool_m["tool_calls_count"],
+                )
+                u = parsed["usage"]
+
+                model = "gemini-3.8-flash-low"
+                resp_text = ""
+                for ev_obj in events:
+                    if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
+                        if ev_obj["init"].get("model"):
+                            model = str(ev_obj["init"]["model"])
+                    elif ev_obj.get("event") == "result":
+                        res = ev_obj.get("result")
+                        if isinstance(res, str):
+                            try:
+                                res = ast.literal_eval(res)
+                            except Exception:
+                                res = {}
+                        if isinstance(res, dict):
+                            resp_text = str(res.get("response") or "")
+
+                if arm == "baseline" and ("ICM" in resp_text or "TSK-" in resp_text):
+                    reasons = ["superseded_or_contaminated_baseline"]
+                else:
+                    reasons = ["superseded_prior_attempt"]
+
+                run_key = (task_id, arm)
+                next_run_idx = max_run_index_by_key.get(run_key, 0) + 1
+                max_run_index_by_key[run_key] = next_run_idx
+
                 try:
-                    ev_obj = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
-                if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
-                    if ev_obj["init"].get("model"):
-                        model = str(ev_obj["init"]["model"])
-                elif ev_obj.get("event") == "result":
-                    res = ev_obj.get("result")
-                    if isinstance(res, str):
-                        try:
-                            res = ast.literal_eval(res)
-                        except Exception:
-                            res = {}
-                    if isinstance(res, dict):
-                        resp_text = str(res.get("response") or "")
+                    rel_ref = p.resolve().relative_to(DEFAULT_ROOT.resolve()).as_posix()
+                except ValueError:
+                    rel_ref = str(p)
 
-            if arm == "baseline" and ("ICM" in resp_text or "TSK-" in resp_text):
-                reasons = ["superseded_or_contaminated_baseline"]
-            else:
-                reasons = ["superseded_prior_attempt"]
-
-            cursor.execute(
-                "SELECT COALESCE(MAX(run_index), 0) FROM runs WHERE task_id = ? AND arm = ?",
-                (task_id, arm),
-            )
-            next_run_idx = int(cursor.fetchone()[0]) + 1
-
-            try:
-                rel_ref = p.resolve().relative_to(DEFAULT_ROOT.resolve()).as_posix()
-            except ValueError:
-                rel_ref = str(p)
-
-            ts = datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
-            record_run(
-                task_id=task_id,
-                arm=arm,
-                model=model,
-                run_index=next_run_idx,
-                timestamp=ts,
-                input_tokens=u["input_tokens"],
-                output_tokens=u["output_tokens"],
-                thinking_tokens=u.get("thinking_tokens"),
-                cache_read_tokens=u.get("cache_read_tokens"),
-                total_tokens=u["total_tokens"],
-                num_turns=parsed["num_turns"],
-                duration_seconds=parsed["duration_seconds"],
-                source_kind="imported",
-                evidence_status="verified",
-                exclusion_reasons=reasons,
-                evidence_ref=rel_ref,
-                evidence_hash=ev_hash,
-                import_id=import_id,
-                notes="Archived prior live NDJSON attempt imported for provenance completeness; excluded from measured cost aggregates.",
-                execution_status="completed",
-                verification_status="not_run",
-                tool_calls_count=tool_m["tool_calls_count"],
-                tool_errors_count=tool_m["tool_errors_count"],
-                max_consecutive_tool_streak=tool_m["max_consecutive_tool_streak"],
-                loop_detected=tool_m["loop_detected"],
-                llm_calls_count=cache_diag["llm_calls_count"],
-                peak_context_tokens=cache_diag["peak_context_tokens"],
-                avg_fresh_input_per_call=cache_diag["avg_fresh_input_per_call"],
-                cache_bust_count=cache_diag["cache_bust_count"],
-                tools_per_llm_call=cache_diag["tools_per_llm_call"],
-                conn=conn,
-            )
-            existing_basenames.add(p.name)
-            existing_imports.add(import_id)
-            imported += 1
+                ts = datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+                record_run(
+                    task_id=task_id,
+                    arm=arm,
+                    model=model,
+                    run_index=next_run_idx,
+                    timestamp=ts,
+                    input_tokens=u["input_tokens"],
+                    output_tokens=u["output_tokens"],
+                    thinking_tokens=u.get("thinking_tokens"),
+                    cache_read_tokens=u.get("cache_read_tokens"),
+                    total_tokens=u["total_tokens"],
+                    num_turns=parsed["num_turns"],
+                    duration_seconds=parsed["duration_seconds"],
+                    source_kind="imported",
+                    evidence_status="verified",
+                    exclusion_reasons=reasons,
+                    evidence_ref=rel_ref,
+                    evidence_hash=ev_hash,
+                    import_id=import_id,
+                    notes="Archived prior live NDJSON attempt imported for provenance completeness; excluded from measured cost aggregates.",
+                    execution_status="completed",
+                    verification_status="not_run",
+                    tool_calls_count=tool_m["tool_calls_count"],
+                    tool_errors_count=tool_m["tool_errors_count"],
+                    max_consecutive_tool_streak=tool_m["max_consecutive_tool_streak"],
+                    loop_detected=tool_m["loop_detected"],
+                    llm_calls_count=cache_diag["llm_calls_count"],
+                    peak_context_tokens=cache_diag["peak_context_tokens"],
+                    avg_fresh_input_per_call=cache_diag["avg_fresh_input_per_call"],
+                    cache_bust_count=cache_diag["cache_bust_count"],
+                    tools_per_llm_call=cache_diag["tools_per_llm_call"],
+                    conn=conn,
+                    commit=False,
+                )
+                existing_basenames.add(p.name)
+                existing_imports.add(import_id)
+                imported += 1
 
         return imported
     finally:

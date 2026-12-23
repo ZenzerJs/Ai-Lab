@@ -36,7 +36,7 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -1978,18 +1978,23 @@ def _build_live_prompt(instructions_text: str, arm: str, workspace: Optional[Pat
     )
 
 
-def _extract_partial_step_usage(lines: List[str]) -> Optional[Dict[str, Optional[int]]]:
+def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Optional[int]]]:
     """Sum per-step agent_response usages when a live stream lacks a final result event."""
     steps: Dict[Any, Dict[str, Any]] = {}
     for raw in lines:
-        s = raw.strip()
-        if not s:
-            continue
-        try:
-            ev = json.loads(s)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(ev, dict) and ev.get("event") == "step_update":
+        if isinstance(raw, dict):
+            ev = raw
+        else:
+            s = str(raw).strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+        if ev.get("event") == "step_update":
             su = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
             idx = su.get("step_index")
             if idx is not None:
@@ -2062,22 +2067,25 @@ def _build_cli_command(
     ]
 
 
-def _normalize_codex_events(lines: List[str]) -> List[str]:
+def _normalize_codex_events(lines: Sequence[Any]) -> List[Dict[str, Any]]:
     """Map Codex exec JSONL events to the common ledger telemetry schema.
 
     Raw Codex events are retained in evidence. Cached input is reported as a
     subset of total input, matching OpenAI pricing semantics in the ledger.
     """
-    normalized: List[str] = []
+    normalized: List[Dict[str, Any]] = []
     turn_number = 0
     final_usage: Optional[Dict[str, Any]] = None
     for raw in lines:
-        try:
-            event = json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if not isinstance(event, dict):
-            continue
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
         event_type = event.get("type")
         if event_type == "turn.started":
             turn_number += 1
@@ -2096,12 +2104,12 @@ def _normalize_codex_events(lines: List[str]) -> List[str]:
                 "thinking_tokens": usage.get("reasoning_output_tokens"),
             }
             # OpenAI pricing uses cache_read_tokens as a subset of input_tokens.
-            normalized.append(json.dumps({"type": "turn", "turn": turn_number, "usage": mapped_usage}))
+            normalized.append({"type": "turn", "turn": turn_number, "usage": mapped_usage})
             final_usage = mapped_usage
     if final_usage is not None:
-        normalized.append(json.dumps({
+        normalized.append({
             "type": "run_complete", "usage": final_usage, "num_turns": turn_number,
-        }))
+        })
     return normalized
 
 
@@ -2220,7 +2228,7 @@ def _extract_phase1_plan_text(
     return plan_text, False
 
 
-def _extract_phase_context_metrics(lines: List[str]) -> Tuple[Optional[int], List[int]]:
+def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int], List[int]]:
     """Return ``(initial_context_tokens, turn2_plus_fresh_inputs)`` from agent_response steps."""
     raw_lines = ledger._iter_ndjson_lines(lines)
     ordered_steps = ledger._deduplicate_step_updates(raw_lines)
@@ -2319,47 +2327,39 @@ def _invoke_cli_phase(
     evidence_ref = _resolve_evidence_ref(evidence_file)
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
+    parsed_events, parse_error = ledger.parse_ndjson_events(stdout_lines)
     adapter_name = "subset" if _is_codex_cli(cmd_bin) else None
-    telemetry_lines = (
-        _normalize_codex_events(stdout_lines)
+    telemetry_events: List[Dict[str, Any]] = (
+        _normalize_codex_events(parsed_events)
         if adapter_name is not None
-        else stdout_lines
+        else parsed_events
     )
     cost_status: Optional[str] = None
-    try:
-        parsed = ledger.validate_and_parse_telemetry(telemetry_lines, adapter_name=adapter_name)
-    except ledger.TelemetryValidationError:
-        valid_lines = []
-        for raw in telemetry_lines:
-            s = raw.strip()
-            if not s:
-                continue
-            try:
-                obj = json.loads(s)
-                if isinstance(obj, dict):
-                    valid_lines.append(s)
-            except json.JSONDecodeError:
-                continue
-        parsed = ledger.validate_and_parse_telemetry(valid_lines, adapter_name=adapter_name)
+    parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
+    if adapter_name is None and parse_error is not None:
         if "partial_telemetry" not in phase_exclusions:
             phase_exclusions.append("partial_telemetry")
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
     if not parsed["has_usage"] and execution_status in ("timed_out", "failed"):
-        partial_u = _extract_partial_step_usage(telemetry_lines)
+        partial_u = _extract_partial_step_usage(telemetry_events)
         if partial_u is not None:
             usage = partial_u
             cost_status = "incomplete"
             if "partial_telemetry" not in phase_exclusions:
                 phase_exclusions.append("partial_telemetry")
 
-    tool_metrics = ledger.extract_ndjson_tool_metrics(stdout_lines)
+    tool_metrics = (
+        parsed["tool_metrics"]
+        if adapter_name is None
+        else ledger.extract_ndjson_tool_metrics(parsed_events)
+    )
     cache_diagnostics = ledger.extract_ndjson_cache_diagnostics(
-        stdout_lines,
+        parsed_events,
         tool_calls_count=tool_metrics["tool_calls_count"],
     )
-    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(stdout_lines)
+    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(parsed_events)
     duration_seconds = parsed["duration_seconds"] if parsed["duration_seconds"] > 0 else wall_duration
     num_turns = parsed["num_turns"]
 
