@@ -35,6 +35,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ledger-toolbar-actions .button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
 }
 .provider-icon[data-provider="OpenAI"] img {
   width: 28px;
@@ -758,7 +765,9 @@
   animation: pareto-edge-in 320ms var(--ease-out) both;
 }
 .pareto-node circle {
-  transition: opacity 160ms ease, stroke-width 160ms ease;
+  transition:
+    opacity 160ms ease,
+    stroke-width 160ms ease;
 }
 .pareto-focus-ring {
   opacity: 0;
@@ -1300,7 +1309,8 @@
 }
 .orbit-core-halo {
   transform-origin: 205px 130px;
-  animation: orbit-pulse 5.5s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) infinite;
+  animation: orbit-pulse 5.5s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))
+    infinite;
 }
 .context-orbit[data-motion-paused="true"] .orbit-ring-outer,
 .context-orbit[data-motion-paused="true"] .orbit-ring-inner,
@@ -1367,7 +1377,8 @@
   background: var(--iris-soft);
 }
 .orbit-pill {
-  animation: orbit-pill-in 260ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
+  animation: orbit-pill-in 260ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))
+    both;
   animation-delay: calc(var(--pill-i, 0) * 45ms);
 }
 
