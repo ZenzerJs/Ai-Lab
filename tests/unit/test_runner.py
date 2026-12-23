@@ -1665,3 +1665,31 @@ def test_persist_run_lifecycle_events_single_commit_and_exact_output(tmp_path: P
         assert [r["phase"] for r in clamped_high] == ["start", "tool", "context_reset", "verify"]
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("autocommit", [False, True])
+def test_batch_owns_only_its_transaction(tmp_path, autocommit):
+    conn = ledger.get_connection(tmp_path / "scope.db")
+    try:
+        if autocommit:
+            conn.isolation_level = None
+        row = {"run_id": 17, "seq": 1, "phase": "start", "status": "started"}
+        bad = dict(row, seq=2, phase=None)
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.record_run_events([row, bad], conn=conn)
+        assert not conn.in_transaction
+        assert ledger.get_run_events(17, conn=conn) == []
+
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO tasks(id, created_at) VALUES ('unrelated', 'now')")
+        ledger.record_run_events([row], conn=conn)
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.record_run_events([dict(row, seq=2), bad], conn=conn)
+        assert conn.in_transaction
+        assert conn.execute("SELECT COUNT(*) FROM tasks WHERE id='unrelated'").fetchone()[0] == 1
+        assert [r["seq"] for r in ledger.get_run_events(17, conn=conn)] == [1]
+        conn.rollback()
+        assert ledger.get_run_events(17, conn=conn) == []
+        assert conn.execute("SELECT COUNT(*) FROM tasks WHERE id='unrelated'").fetchone()[0] == 0
+    finally:
+        conn.close()

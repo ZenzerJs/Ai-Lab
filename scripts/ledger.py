@@ -298,6 +298,61 @@ def _is_numeric_nonbool(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def parse_ndjson_events(
+    stream: Any,
+) -> Tuple[List[Dict[str, Any]], Optional[TelemetryValidationError]]:
+    """
+    Decode raw NDJSON lines once into a list of valid event dicts.
+
+    Pre-parsed dict items pass through unchanged without invoking ``json.loads``.
+    Returns ``(events, first_error)`` where ``first_error`` is the first
+    ``TelemetryValidationError`` (with 1-based line number) encountered on any
+    malformed JSON or non-object item, or ``None`` if all items are valid.
+    """
+    raw_items = _iter_ndjson_lines(stream)
+    events: List[Dict[str, Any]] = []
+    first_error: Optional[TelemetryValidationError] = None
+
+    for idx, raw_item in enumerate(raw_items, start=1):
+        if isinstance(raw_item, dict):
+            events.append(raw_item)
+            continue
+
+        if not isinstance(raw_item, str):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(raw_item).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        line = raw_item.strip()
+        if not line:
+            continue
+
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}",
+                    line_number=idx,
+                )
+            continue
+
+        if not isinstance(event, dict):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        events.append(event)
+
+    return events, first_error
+
+
 def _deduplicate_step_updates(raw_lines: List[Any]) -> List[Dict[str, Any]]:
     """
     Parse raw NDJSON items/lines and deduplicate `step_update` records by numeric
@@ -465,7 +520,7 @@ def extract_ndjson_cache_diagnostics(
         cache_bust_count = busts
 
     if tool_calls_count is None:
-        tool_calls_count = extract_ndjson_tool_metrics(raw_lines)["tool_calls_count"]
+        tool_calls_count = sum(1 for step in ordered_steps if step.get("step_type") == "tool")
 
     if (
         llm_calls_count is not None
@@ -488,6 +543,8 @@ def extract_ndjson_cache_diagnostics(
 def validate_and_parse_telemetry(
     stream: Any,
     adapter_name: Optional[str] = None,
+    *,
+    events_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Parse and validate NDJSON telemetry event stream.
@@ -523,24 +580,35 @@ def validate_and_parse_telemetry(
     cumulative_usage: Optional[Dict[str, Any]] = None
     turn_usages: List[Dict[str, Any]] = []
     has_run_complete = False
+    parsed_events: List[Dict[str, Any]] = []
 
     for idx, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
+        if isinstance(raw_line, dict):
+            event = raw_line
+        elif isinstance(raw_line, str):
+            line = raw_line.strip()
+            if not line:
+                continue
 
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise TelemetryValidationError(
-                f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
-            ) from exc
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
+                ) from exc
 
-        if not isinstance(event, dict):
+            if not isinstance(event, dict):
+                raise TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+        else:
             raise TelemetryValidationError(
-                f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                f"Line {idx}: Event must be a JSON object, got {type(raw_line).__name__}",
                 line_number=idx,
             )
+
+        parsed_events.append(event)
 
         if "task_id" in event and event["task_id"]:
             task_id = str(event["task_id"])
@@ -664,6 +732,22 @@ def validate_and_parse_telemetry(
             if dur is not None:
                 duration_seconds = dur
 
+        ev_type = str(event.get("type") or event.get("event") or "").lower()
+
+        raw_acus = event.get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("usage"), dict):
+            raw_acus = event["usage"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("devin_session"), dict):
+            raw_acus = event["devin_session"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("result"), dict):
+            res_dict = event["result"]
+            raw_acus = res_dict.get("acus_consumed")
+            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
+                raw_acus = res_dict["usage"].get("acus_consumed")
+
+        is_turn_event = ev_type == "turn" or "turn" in event
+        is_result_event = ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event
+
         # Deduplication (TEL-04)
         ev_id = event.get("event_id") or event.get("id")
         if ev_id is not None:
@@ -678,24 +762,14 @@ def validate_and_parse_telemetry(
                         event_data=event,
                     )
             seen_event_ids[ev_id_str] = event
-        else:
+        elif is_turn_event or is_result_event or raw_acus is not None:
             event_hash = json.dumps(event, sort_keys=True)
             if event_hash in seen_event_lines:
                 continue  # Exact line duplication replayed
             seen_event_lines.add(event_hash)
+        else:
+            continue
 
-        ev_type = str(event.get("type") or event.get("event") or "").lower()
-
-        raw_acus = event.get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("usage"), dict):
-            raw_acus = event["usage"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("devin_session"), dict):
-            raw_acus = event["devin_session"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("result"), dict):
-            res_dict = event["result"]
-            raw_acus = res_dict.get("acus_consumed")
-            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
-                raw_acus = res_dict["usage"].get("acus_consumed")
         if raw_acus is not None:
             try:
                 acus_consumed = validate_acus_consumed(raw_acus)
@@ -707,7 +781,7 @@ def validate_and_parse_telemetry(
                 ) from exc
 
         # Turn event
-        if ev_type == "turn" or "turn" in event:
+        if is_turn_event:
             t = _check_int(event.get("turn", 0), "turn")
             if t and t > num_turns:
                 num_turns = t
@@ -740,7 +814,7 @@ def validate_and_parse_telemetry(
                     turn_usages.append(turn_u)
 
         # Run complete / summary / agy result event
-        if ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event:
+        if is_result_event:
             res_obj = event.get("result") if isinstance(event.get("result"), dict) else event
             if "num_turns" in res_obj and res_obj["num_turns"] is not None:
                 nt = _check_int(res_obj["num_turns"], "num_turns")
@@ -852,7 +926,9 @@ def validate_and_parse_telemetry(
             "cache_read_tokens": False,
         }
 
-    tool_metrics = extract_ndjson_tool_metrics(lines)
+    tool_metrics = extract_ndjson_tool_metrics(parsed_events)
+    if events_out is not None:
+        events_out.extend(parsed_events)
 
     return {
         "task_id": task_id,
@@ -2685,7 +2761,11 @@ def record_run_events(
             )
             for ev in event_list
         ]
-        with conn:
+        # "with conn" commits a caller's pending work, and doesn't begin a
+        # transaction in SQLite autocommit mode. Own only the batch here.
+        nested = conn.in_transaction
+        conn.execute("SAVEPOINT batch_run_events" if nested else "BEGIN")
+        try:
             conn.executemany(
                 """
                 INSERT INTO run_events (
@@ -2695,6 +2775,14 @@ def record_run_events(
                 """,
                 rows,
             )
+            conn.execute("RELEASE batch_run_events" if nested else "COMMIT")
+        except BaseException:
+            if nested:
+                conn.execute("ROLLBACK TO batch_run_events")
+                conn.execute("RELEASE batch_run_events")
+            else:
+                conn.execute("ROLLBACK")
+            raise
         return len(rows)
     finally:
         if should_close:
@@ -2937,24 +3025,18 @@ def import_orphan_evidence_runs(
             if not lines:
                 continue
 
-            parsed = validate_and_parse_telemetry(lines)
-            tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(lines)
+            events: List[Dict[str, Any]] = []
+            parsed = validate_and_parse_telemetry(lines, events_out=events)
+            tool_m = parsed["tool_metrics"]
             cache_diag = extract_ndjson_cache_diagnostics(
-                lines,
+                events,
                 tool_calls_count=tool_m["tool_calls_count"],
             )
             u = parsed["usage"]
 
             model = "gemini-3.8-flash-low"
             resp_text = ""
-            for raw_line in lines:
-                s = raw_line.strip()
-                if not s:
-                    continue
-                try:
-                    ev_obj = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
+            for ev_obj in events:
                 if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
                     if ev_obj["init"].get("model"):
                         model = str(ev_obj["init"]["model"])
