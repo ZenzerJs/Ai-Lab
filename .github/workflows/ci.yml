@@ -104,6 +104,8 @@ jobs:
 
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
+        env:
+          FORMAT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           npm ci --prefer-offline
           npm run lint

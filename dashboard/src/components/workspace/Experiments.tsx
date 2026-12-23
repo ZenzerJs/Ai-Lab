@@ -52,6 +52,53 @@ function pairsEqual(a: [number, number][], b: [number, number][]): boolean {
   return true;
 }
 
+export function computeSingleTaskArmMetrics(
+  task: TaskSummaryItem,
+  isDemoReport?: boolean,
+  isSimulation?: boolean
+): TaskArmMetrics {
+  const baseline = task.arms.baseline;
+  const governed = governedArm(task);
+  const measured =
+    !isDemoReport &&
+    !isSimulation &&
+    !task.is_simulation &&
+    Boolean(task.has_measured_data);
+  const isTokenOnly =
+    !measured &&
+    (finite(baseline?.tokens_per_passing_patch) ||
+      finite(governed?.tokens_per_passing_patch));
+  const arms = armNames(task);
+  const governedNames = arms.filter((n) => n !== "baseline");
+  const pairMatchByArm: Record<string, PairMatchResult> = {};
+  const statsByArm: Record<string, PairedStats | null> = {};
+  const ciByArm: Record<string, [number, number] | null> = {};
+  for (const n of governedNames) {
+    const pairMatch = suitePairsDetailed(
+      task,
+      n,
+      isTokenOnly
+        ? (r) => (finite(r.total_tokens) ? r.total_tokens : null)
+        : (r) => (isPricedRun(r) ? (r.cost_usd as number) : null)
+    );
+    const stats = pairedDiffStats(pairMatch.pairs);
+    const ciPairs = suiteBootstrapPairs(task, n);
+    const ci = pairsEqual(pairMatch.pairs, ciPairs)
+      ? (stats?.ci95 ?? null)
+      : bootstrapPercentCI(ciPairs);
+    pairMatchByArm[n] = pairMatch;
+    statsByArm[n] = stats;
+    ciByArm[n] = ci;
+  }
+  return {
+    arms,
+    governedNames,
+    pairMatchByArm,
+    statsByArm,
+    ciByArm,
+  };
+}
+
 export function computeTaskArmMetrics(
   tasks: TaskSummaryItem[] | undefined,
   isDemoReport?: boolean,
@@ -59,46 +106,10 @@ export function computeTaskArmMetrics(
 ): Map<TaskSummaryItem, TaskArmMetrics> {
   const result = new Map<TaskSummaryItem, TaskArmMetrics>();
   for (const task of tasks || []) {
-    const baseline = task.arms.baseline;
-    const governed = governedArm(task);
-    const measured =
-      !isDemoReport &&
-      !isSimulation &&
-      !task.is_simulation &&
-      Boolean(task.has_measured_data);
-    const isTokenOnly =
-      !measured &&
-      (finite(baseline?.tokens_per_passing_patch) ||
-        finite(governed?.tokens_per_passing_patch));
-    const arms = armNames(task);
-    const governedNames = arms.filter((n) => n !== "baseline");
-    const pairMatchByArm: Record<string, PairMatchResult> = {};
-    const statsByArm: Record<string, PairedStats | null> = {};
-    const ciByArm: Record<string, [number, number] | null> = {};
-    for (const n of governedNames) {
-      const pairMatch = suitePairsDetailed(
-        task,
-        n,
-        isTokenOnly
-          ? (r) => (finite(r.total_tokens) ? r.total_tokens : null)
-          : (r) => (isPricedRun(r) ? (r.cost_usd as number) : null)
-      );
-      const stats = pairedDiffStats(pairMatch.pairs);
-      const ciPairs = suiteBootstrapPairs(task, n);
-      const ci = pairsEqual(pairMatch.pairs, ciPairs)
-        ? (stats?.ci95 ?? null)
-        : bootstrapPercentCI(ciPairs);
-      pairMatchByArm[n] = pairMatch;
-      statsByArm[n] = stats;
-      ciByArm[n] = ci;
-    }
-    result.set(task, {
-      arms,
-      governedNames,
-      pairMatchByArm,
-      statsByArm,
-      ciByArm,
-    });
+    result.set(
+      task,
+      computeSingleTaskArmMetrics(task, isDemoReport, isSimulation)
+    );
   }
   return result;
 }
@@ -115,49 +126,15 @@ const Experiments = memo(function Experiments({
   const [model, setModel] = useState("all");
   const [page, setPage] = useState(1);
   const [showAll, setShowAll] = useState(false);
-  const models = useMemo(
+  const taskIndex = useMemo(
     () =>
-      Array.from(
-        new Set(
-          (data.tasks || [])
-            .map(
-              (t) =>
-                t.model || t.arms.baseline?.model || governedArm(t)?.model || ""
-            )
-            .filter(Boolean)
-        )
-      ).sort(),
-    [data.tasks]
-  );
-  const uniqueTaskCount = useMemo(
-    () => new Set((data.tasks || []).map((t) => t.task_id)).size,
-    [data.tasks]
-  );
-  const taskArmMetrics = useMemo(
-    () =>
-      computeTaskArmMetrics(
-        data.tasks,
-        data.is_demo_report,
-        data.is_simulation
-      ),
-    [data.tasks, data.is_demo_report, data.is_simulation]
-  );
-  const governedNames = (task: TaskSummaryItem) =>
-    armNames(task).filter((n) => n !== "baseline");
-  const tasks = useMemo(
-    () =>
-      (data.tasks || []).filter((task) => {
-        const mdl =
-          task.model ||
-          task.arms.baseline?.model ||
-          governedArm(task)?.model ||
-          "";
-        const matches =
-          `${task.task_id} ${experimentNames[task.task_id] || ""} ${mdl}`
-            .toLowerCase()
-            .includes(query.toLowerCase());
+      (data.tasks || []).map((task) => {
+        const gov = governedArm(task);
+        const mdl = task.model || task.arms.baseline?.model || gov?.model || "";
+        const searchText =
+          `${task.task_id} ${experimentNames[task.task_id] || ""} ${mdl}`.toLowerCase();
         const bTok = task.arms.baseline?.tokens_per_passing_patch;
-        const gTok = governedArm(task)?.tokens_per_passing_patch;
+        const gTok = gov?.tokens_per_passing_patch;
         const tokDelta =
           finite(bTok) && bTok > 0 && finite(gTok)
             ? ((bTok - gTok) / bTok) * 100
@@ -165,18 +142,56 @@ const Experiments = memo(function Experiments({
         const delta = finite(task.savings?.mean_savings_percent)
           ? task.savings?.mean_savings_percent
           : tokDelta;
-        const taskRuns = task.arms.baseline?.runs || [];
-        const priced =
-          taskRuns.some(isPricedRun) ||
-          governedNames(task).some((n) =>
-            (task.arms[n]?.runs || []).some(isPricedRun)
-          ) ||
+        let priced =
+          (task.arms.baseline?.runs || []).some(isPricedRun) ||
           (task.excluded_runs || []).some(isPricedRun);
+        if (!priced) {
+          for (const key of Object.keys(task.arms)) {
+            if (
+              key !== "baseline" &&
+              (task.arms[key]?.runs || []).some(isPricedRun)
+            ) {
+              priced = true;
+              break;
+            }
+          }
+        }
+        return {
+          task,
+          mdl,
+          searchText,
+          delta,
+          priced,
+          isBench: task.task_id.startsWith("BENCH-"),
+          isExp: task.task_id.startsWith("EXP-"),
+        };
+      }),
+    [data.tasks]
+  );
+  const models = useMemo(
+    () =>
+      Array.from(
+        new Set(taskIndex.map((entry) => entry.mdl).filter(Boolean))
+      ).sort(),
+    [taskIndex]
+  );
+  const uniqueTaskCount = useMemo(
+    () => new Set((data.tasks || []).map((t) => t.task_id)).size,
+    [data.tasks]
+  );
+  const taskArmMetricsCache = useMemo(
+    () => new Map<TaskSummaryItem, TaskArmMetrics>(),
+    // This is a lazy cache; a new dataset or pricing mode must invalidate it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.tasks, data.is_demo_report, data.is_simulation]
+  );
+  const tasks = useMemo(() => {
+    const q = query.toLowerCase();
+    return taskIndex
+      .filter(({ mdl, searchText, delta, priced, isBench, isExp }) => {
+        const matches = !q || searchText.includes(q);
         const matchesSuite =
-          suite === "all" ||
-          (suite === "bench"
-            ? task.task_id.startsWith("BENCH-")
-            : task.task_id.startsWith("EXP-"));
+          suite === "all" || (suite === "bench" ? isBench : isExp);
         return (
           matches &&
           matchesSuite &&
@@ -189,14 +204,45 @@ const Experiments = memo(function Experiments({
                 : finite(delta) &&
                   (filter === "savings" ? delta > 0 : delta < 0)))
         );
-      }),
-    [data.tasks, query, suite, filter, model]
-  );
+      })
+      .map((entry) => entry.task);
+  }, [taskIndex, query, suite, filter, model]);
   const totalPages = Math.max(1, Math.ceil(tasks.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
-  const visibleTasks = showAll
-    ? tasks
-    : tasks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const visibleTasks = useMemo(
+    () =>
+      showAll
+        ? tasks
+        : tasks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [tasks, showAll, currentPage]
+  );
+  const taskArmMetrics = useMemo(() => {
+    for (const task of visibleTasks) {
+      if (!taskArmMetricsCache.has(task)) {
+        taskArmMetricsCache.set(
+          task,
+          computeSingleTaskArmMetrics(
+            task,
+            data.is_demo_report,
+            data.is_simulation
+          )
+        );
+      }
+    }
+    return taskArmMetricsCache;
+  }, [
+    visibleTasks,
+    taskArmMetricsCache,
+    data.is_demo_report,
+    data.is_simulation,
+  ]);
+  const unmeasuredSuites = useMemo(
+    () =>
+      (data.declared_benchmarks || []).filter(
+        (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured"
+      ),
+    [data.declared_benchmarks]
+  );
   const hasQualityView = Boolean(
     (data.operational?.has_data && data.operational.summary) ||
     data.quality_rubric?.has_data
@@ -911,45 +957,36 @@ const Experiments = memo(function Experiments({
           )}
         </SegmentedTabPanel>
       )}
-      {(() => {
-        const unmeasured = (data.declared_benchmarks || []).filter(
-          (b) =>
-            b.measured_runs === 0 || b.status === "suite present, unmeasured"
-        );
-        if (!unmeasured.length) return null;
-        return (
-          <section
-            className="panel operational-panel"
-            aria-labelledby="unmeasured-suites-title"
-          >
-            <div className="panel-heading">
-              <div>
-                <span className="eyebrow">BENCHMARK INVENTORY</span>
-                <h2 id="unmeasured-suites-title">
-                  Declared suites without runs
-                </h2>
-                <p>
-                  Cross-checked against declared benchmark directories; suites
-                  with zero measured runs are labeled explicitly.
-                </p>
-              </div>
-              <span className="badge badge-amber">
-                {unmeasured.length} unmeasured
-              </span>
+      {unmeasuredSuites.length > 0 && (
+        <section
+          className="panel operational-panel"
+          aria-labelledby="unmeasured-suites-title"
+        >
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">BENCHMARK INVENTORY</span>
+              <h2 id="unmeasured-suites-title">Declared suites without runs</h2>
+              <p>
+                Cross-checked against declared benchmark directories; suites
+                with zero measured runs are labeled explicitly.
+              </p>
             </div>
-            <div className="adaptive-measured">
-              {unmeasured.map((suite) => (
-                <span key={suite.task_id} className="adaptive-arm-chip">
-                  <strong>{suite.task_id}</strong>{" "}
-                  <span className="badge badge-amber">
-                    suite present, unmeasured
-                  </span>
+            <span className="badge badge-amber">
+              {unmeasuredSuites.length} unmeasured
+            </span>
+          </div>
+          <div className="adaptive-measured">
+            {unmeasuredSuites.map((suite) => (
+              <span key={suite.task_id} className="adaptive-arm-chip">
+                <strong>{suite.task_id}</strong>{" "}
+                <span className="badge badge-amber">
+                  suite present, unmeasured
                 </span>
-              ))}
-            </div>
-          </section>
-        );
-      })()}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 });

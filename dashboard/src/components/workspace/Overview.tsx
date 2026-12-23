@@ -333,21 +333,48 @@ export const Overview = memo(function Overview({
     !data.is_demo_report &&
     !data.is_simulation &&
     Boolean(data.cumulative?.has_measured_data);
-  const tasks = data.tasks || [];
+  const tasks = useMemo(() => data.tasks || [], [data.tasks]);
   const taskModel = (task: TaskSummaryItem) =>
     task.model || task.arms.baseline?.model || governedArm(task)?.model || "";
   const taskKey = (task: TaskSummaryItem) =>
     task.series_id || `${task.task_id}::${taskModel(task)}`;
-  const multiModelTasks = new Set(
-    tasks
-      .filter((t) => tasks.filter((o) => o.task_id === t.task_id).length > 1)
-      .map((t) => t.task_id)
-  );
-  const pricedTasks = tasks.filter(
-    (task) =>
-      finite(task.arms.baseline?.mean_cost_usd) ||
-      finite(governedArm(task)?.mean_cost_usd)
-  );
+  const {
+    multiModelTasks,
+    pricedTasks,
+    maxCost,
+    legendArms,
+    uniqueTasksCount,
+  } = useMemo(() => {
+    const taskIdCounts = new Map<string, number>();
+    const priced: TaskSummaryItem[] = [];
+    let maxVal = 0.001;
+    const legendSet = new Set<string>();
+    for (const task of tasks) {
+      taskIdCounts.set(task.task_id, (taskIdCounts.get(task.task_id) || 0) + 1);
+      if (
+        finite(task.arms.baseline?.mean_cost_usd) ||
+        finite(governedArm(task)?.mean_cost_usd)
+      ) {
+        priced.push(task);
+        for (const n of armNames(task)) {
+          const cost = task.arms[n]?.mean_cost_usd;
+          if (finite(cost) && cost > maxVal) maxVal = cost;
+          if (n !== "baseline") legendSet.add(n);
+        }
+      }
+    }
+    const multi = new Set<string>();
+    for (const [id, count] of taskIdCounts) {
+      if (count > 1) multi.add(id);
+    }
+    return {
+      multiModelTasks: multi,
+      pricedTasks: priced,
+      maxCost: maxVal,
+      legendArms: Array.from(legendSet),
+      uniqueTasksCount: taskIdCounts.size,
+    };
+  }, [tasks]);
   const idealZones = useMemo(
     () => computeIdealZoneMetrics(data.runs || []),
     [data.runs]
@@ -443,29 +470,24 @@ export const Overview = memo(function Overview({
         };
       });
   }, [data.runs]);
-  const maxCost = Math.max(
-    0.001,
-    ...pricedTasks
-      .flatMap((task) => armNames(task).map((n) => task.arms[n]?.mean_cost_usd))
-      .filter(finite)
-  );
-  const legendArms = Array.from(
-    new Set(
-      pricedTasks.flatMap((task) =>
-        armNames(task).filter((n) => n !== "baseline")
-      )
-    )
-  );
   const stats = measured ? data.headline?.stats || [] : [];
   const totalRunsCount = data.runs?.length ?? data.cumulative?.total_runs ?? 0;
-  const pricedRunsCount = (data.runs || []).filter(isPricedRun).length;
-  const uniqueTasksCount = new Set(tasks.map((t) => t.task_id)).size;
-  const unmeasuredSuites = (data.declared_benchmarks || []).filter(
-    (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured"
+  const { pricedRunsCount, archivedRunsCount } = useMemo(() => {
+    let priced = 0;
+    let archived = 0;
+    for (const run of data.runs || []) {
+      if (isPricedRun(run)) priced += 1;
+      if (run.source_kind === "imported") archived += 1;
+    }
+    return { pricedRunsCount: priced, archivedRunsCount: archived };
+  }, [data.runs]);
+  const unmeasuredSuites = useMemo(
+    () =>
+      (data.declared_benchmarks || []).filter(
+        (b) => b.measured_runs === 0 || b.status === "suite present, unmeasured"
+      ),
+    [data.declared_benchmarks]
   );
-  const archivedRunsCount = (data.runs || []).filter(
-    (run) => run.source_kind === "imported"
-  ).length;
   const liveRunsCount = totalRunsCount - archivedRunsCount;
   const headlineScope = data.headline?.scope;
   const shownPricedTasks = showAllPriced

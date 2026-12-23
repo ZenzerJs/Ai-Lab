@@ -504,13 +504,21 @@ export function suitePairs(
   return suitePairsDetailed(task, armName, metric, scope).pairs;
 }
 
+export interface PairedDiffOptions {
+  includeCI?: boolean;
+}
+
 /**
  * Paired summary for baseline-vs-governed differences: mean percent change,
  * the deterministic bootstrap 95% CI (labeled exploratory unless FDR-adjusted),
  * Cohen's dz on the paired differences (gated at n >= 5 for display via
  * preliminary / displayCohensDz / displayEffectSize), and two-sided paired t p-value.
+ * Pass `{ includeCI: false }` to defer the 2,000-iteration bootstrap until a row is visible.
  */
-export function pairedDiffStats(pairs: [number, number][]): PairedStats | null {
+export function pairedDiffStats(
+  pairs: [number, number][],
+  options: PairedDiffOptions = {}
+): PairedStats | null {
   const n = pairs.length;
   if (!n) return null;
   const meanBaseline = pairs.reduce((s, [b]) => s + b, 0) / n;
@@ -538,7 +546,8 @@ export function pairedDiffStats(pairs: [number, number][]): PairedStats | null {
       pValue = Math.pow(2, -(n - 1));
     }
   }
-  const ci95 = bootstrapPercentCI(pairs);
+  const includeCI = options.includeCI !== false;
+  const ci95 = includeCI ? bootstrapPercentCI(pairs) : null;
   const significant = ci95 ? ci95[0] > 0 || ci95[1] < 0 : null;
   const abs = cohensDz == null ? null : Math.abs(cohensDz);
   const effectSize: EffectSize | null =
@@ -570,6 +579,24 @@ export function pairedDiffStats(pairs: [number, number][]): PairedStats | null {
 }
 
 /**
+ * Lazily computes and attaches the deterministic bootstrap 95% CI and
+ * exploratory significance flag to a PairedStats computed with `includeCI: false`.
+ */
+export function attachBootstrapCI(
+  stats: PairedStats,
+  pairs: [number, number][]
+): PairedStats {
+  if (stats.ci95 !== null || pairs.length < 2) return stats;
+  const ci95 = bootstrapPercentCI(pairs);
+  const significant = ci95 ? ci95[0] > 0 || ci95[1] < 0 : null;
+  return {
+    ...stats,
+    ci95,
+    significant,
+  };
+}
+
+/**
  * Compare targetArm (e.g. icm_lite) against baselineArm ONLY on matched shared
  * (task_id, model) tasks so icm_lite is never pooled against harder multi-file
  * suites that did not run icm_lite.
@@ -578,7 +605,8 @@ export function matchedArmComparison(
   tasks: TaskSummaryItem[] | undefined,
   targetArm: ArmName | string = "icm_lite",
   baselineArm: ArmName | string = "baseline",
-  scope: CostScope = "all"
+  scope: CostScope = "all",
+  options: PairedDiffOptions = {}
 ): MatchedArmComparison {
   const list = tasks || [];
   const sharedTasks: TaskSummaryItem[] = [];
@@ -641,8 +669,8 @@ export function matchedArmComparison(
     excludedUnsharedTaskCount,
     tokenPairs,
     costPairs,
-    tokenStats: pairedDiffStats(tokenPairs.pairs),
-    costStats: pairedDiffStats(costPairs.pairs),
+    tokenStats: pairedDiffStats(tokenPairs.pairs, options),
+    costStats: pairedDiffStats(costPairs.pairs, options),
   };
 }
 

@@ -10,9 +10,11 @@ files, including SHA-256 evidence hashes and backfilled NDJSON cache diagnostics
 import argparse
 import hashlib
 import json
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = SCRIPTS_DIR.parent
@@ -20,6 +22,55 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import ledger  # noqa: E402
+
+_MAX_IO_WORKERS = min(4, max(2, (os.cpu_count() or 2) // 2))
+_PARALLEL_THRESHOLD = 16
+
+
+def _io_worker_count(item_count: int) -> int:
+    if item_count < _PARALLEL_THRESHOLD:
+        return 1
+    return min(item_count, _MAX_IO_WORKERS)
+
+
+def _read_and_process_evidence(
+    ev_file: Path,
+    needs_hash: bool,
+    diag_tool_counts: Tuple[Any, ...],
+) -> Tuple[Optional[str], Dict[Any, Optional[Dict[str, Any]]]]:
+    """Read an evidence file once and compute its SHA-256 hash and/or cache diagnostics."""
+    if not diag_tool_counts:
+        return (ledger._hash_evidence_file(ev_file) if needs_hash else None, {})
+
+    try:
+        raw_bytes = ev_file.read_bytes()
+    except Exception:
+        if needs_hash:
+            raise
+        return (None, {})
+
+    ev_hash = hashlib.sha256(raw_bytes).hexdigest() if needs_hash else None
+    diagnostics_by_tool_count: Dict[Any, Optional[Dict[str, Any]]] = {}
+    if diag_tool_counts and (b"agent_response" in raw_bytes or b"\\u" in raw_bytes):
+        for tcc in diag_tool_counts:
+            try:
+                diag = ledger.extract_ndjson_cache_diagnostics(
+                    raw_bytes,
+                    tool_calls_count=tcc,
+                )
+            except Exception:
+                diag = None
+            diagnostics_by_tool_count[tcc] = diag
+    return (ev_hash, diagnostics_by_tool_count)
+
+
+def _process_evidence_chunk(
+    chunk: List[Tuple[str, Path, bool, Tuple[Any, ...]]],
+) -> List[Tuple[str, Tuple[Optional[str], Dict[Any, Optional[Dict[str, Any]]]]]]:
+    return [
+        (key, _read_and_process_evidence(ev_path, needs_hash, tcc_tuple))
+        for key, ev_path, needs_hash, tcc_tuple in chunk
+    ]
 
 
 def _remove_sqlite_files(db_path: Path) -> None:
@@ -53,11 +104,24 @@ def hydrate_db_from_snapshot(
 
     target_db.parent.mkdir(parents=True, exist_ok=True)
     ws_root = Path(workspace_root) if workspace_root is not None else WORKSPACE_ROOT
+    ws_root_resolved = ws_root.resolve()
     ev_dir = (
         Path(evidence_dir)
         if evidence_dir is not None
         else (ws_root / "experiments" / "evidence")
     )
+    ev_dir_files: Dict[str, Tuple[Path, bool]] = {}
+    ev_dir_rel: Optional[str] = None
+    if ev_dir.is_dir():
+        ev_dir_resolved = ev_dir.resolve()
+        try:
+            ev_dir_rel = ev_dir_resolved.relative_to(ws_root_resolved).as_posix()
+        except ValueError:
+            ev_dir_rel = None
+        with os.scandir(ev_dir_resolved) as entries:
+            for entry in entries:
+                if entry.is_file(follow_symlinks=True):
+                    ev_dir_files[entry.name] = (Path(entry.path), entry.is_symlink())
     price_file = (
         Path(pricing_path)
         if pricing_path is not None
@@ -74,25 +138,146 @@ def hydrate_db_from_snapshot(
             ledger.seed_pricing(price_file, conn=conn)
 
         db_cols = [row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()]
-        inserted = 0
-        hashed_evidence = 0
+        has_cache_diag_cols = "llm_calls_count" in db_cols
+
+        # Plan deduplicated single-read file I/O per unique resolved evidence file
+        # while preserving deterministic per-run ordering.
+        run_specs: List[
+            Tuple[
+                Dict[str, Any], Optional[str], Optional[str], bool, Optional[str], Any
+            ]
+        ] = []
+        file_tasks: Dict[str, Tuple[Path, bool, List[Any]]] = {}
+        ordered_file_keys: List[str] = []
 
         for run in runs:
             rec = dict(run)
             ref = rec.get("evidence_ref")
-            if ref and ev_dir.is_dir():
-                ev_file = ev_dir / Path(str(ref)).name
-                if ev_file.is_file():
-                    try:
-                        rec["evidence_ref"] = (
-                            ev_file.resolve().relative_to(ws_root.resolve()).as_posix()
-                        )
-                    except ValueError:
-                        rec["evidence_ref"] = f"experiments/evidence/{ev_file.name}"
-                    rec["evidence_hash"] = hashlib.sha256(
-                        ev_file.read_bytes()
-                    ).hexdigest()
-                    hashed_evidence += 1
+            needs_backfill = (
+                has_cache_diag_cols
+                and rec.get("llm_calls_count") is None
+                and ref is not None
+                and str(ref) != ""
+            )
+            tcc = rec.get("tool_calls_count")
+
+            hash_key: Optional[str] = None
+            normalized_ref: Optional[str] = None
+            diag_key: Optional[str] = None
+
+            if ref and ev_dir_files:
+                ev_name = Path(str(ref)).name
+                entry_info = ev_dir_files.get(ev_name)
+                if entry_info is not None:
+                    ev_file, is_symlink = entry_info
+                    if is_symlink:
+                        ev_resolved = ev_file.resolve()
+                        try:
+                            normalized_ref = ev_resolved.relative_to(
+                                ws_root_resolved
+                            ).as_posix()
+                        except ValueError:
+                            normalized_ref = f"experiments/evidence/{ev_name}"
+                        hash_key = str(ev_resolved)
+                    else:
+                        if ev_dir_rel is not None:
+                            normalized_ref = (
+                                f"{ev_dir_rel}/{ev_name}"
+                                if ev_dir_rel != "."
+                                else ev_name
+                            )
+                        else:
+                            normalized_ref = f"experiments/evidence/{ev_name}"
+                        hash_key = str(ev_file)
+                    if hash_key not in file_tasks:
+                        file_tasks[hash_key] = (ev_file, True, [])
+                        ordered_file_keys.append(hash_key)
+                    else:
+                        existing_path, _, existing_tccs = file_tasks[hash_key]
+                        file_tasks[hash_key] = (existing_path, True, existing_tccs)
+                    if needs_backfill:
+                        diag_key = hash_key
+                        existing_tccs = file_tasks[hash_key][2]
+                        if tcc not in existing_tccs:
+                            existing_tccs.append(tcc)
+
+            if needs_backfill and diag_key is None:
+                fallback_path = ledger._resolve_evidence_path(
+                    str(ref), workspace_root=ws_root
+                )
+                if fallback_path is not None:
+                    fb_resolved = fallback_path.resolve()
+                    diag_key = str(fb_resolved)
+                    if diag_key not in file_tasks:
+                        file_tasks[diag_key] = (fallback_path, False, [tcc])
+                        ordered_file_keys.append(diag_key)
+                    else:
+                        existing_tccs = file_tasks[diag_key][2]
+                        if tcc not in existing_tccs:
+                            existing_tccs.append(tcc)
+
+            run_specs.append(
+                (rec, hash_key, normalized_ref, needs_backfill, diag_key, tcc)
+            )
+
+        # Execute deduplicated evidence file reads/hashes/parses concurrently
+        processed_files: Dict[
+            str, Tuple[Optional[str], Dict[Any, Optional[Dict[str, Any]]]]
+        ] = {}
+        ordered_items = [
+            (key, file_tasks[key][0], file_tasks[key][1], tuple(file_tasks[key][2]))
+            for key in ordered_file_keys
+        ]
+        # The diagnostic parser buffers a whole trace. Keep that path serial so
+        # only fixed-size hash reads ever run concurrently.
+        hash_items = []
+        for key, ev_path, needs_hash, tcc_tuple in ordered_items:
+            if tcc_tuple:
+                processed_files[key] = _read_and_process_evidence(
+                    ev_path, needs_hash, tcc_tuple
+                )
+            else:
+                hash_items.append((key, ev_path, needs_hash, tcc_tuple))
+
+        workers = _io_worker_count(len(hash_items))
+        if workers <= 1:
+            for key, ev_path, needs_hash, tcc_tuple in hash_items:
+                processed_files[key] = _read_and_process_evidence(
+                    ev_path, needs_hash, tcc_tuple
+                )
+        else:
+            chunk_size = (len(hash_items) + workers - 1) // workers
+            chunks = [
+                hash_items[i : i + chunk_size]
+                for i in range(0, len(hash_items), chunk_size)
+            ]
+            with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
+                for chunk_results in executor.map(_process_evidence_chunk, chunks):
+                    for key, result in chunk_results:
+                        processed_files[key] = result
+
+        inserted = 0
+        hashed_evidence = 0
+        backfilled = 0
+
+        for rec, hash_key, normalized_ref, needs_backfill, diag_key, tcc in run_specs:
+            if hash_key is not None:
+                if normalized_ref is not None:
+                    rec["evidence_ref"] = normalized_ref
+                ev_hash, _ = processed_files[hash_key]
+                rec["evidence_hash"] = ev_hash
+                hashed_evidence += 1
+
+            if needs_backfill and diag_key is not None:
+                _, diag_map = processed_files[diag_key]
+                diag = diag_map.get(tcc)
+                if diag is not None and diag["llm_calls_count"] is not None:
+                    rec["llm_calls_count"] = diag["llm_calls_count"]
+                    rec["peak_context_tokens"] = diag["peak_context_tokens"]
+                    rec["avg_fresh_input_per_call"] = diag["avg_fresh_input_per_call"]
+                    rec["cache_bust_count"] = diag["cache_bust_count"]
+                    rec["tools_per_llm_call"] = diag["tools_per_llm_call"]
+                    backfilled += 1
 
             for json_field in ("exclusion_reasons", "notes"):
                 if isinstance(rec.get(json_field), (list, dict)):
@@ -110,10 +295,6 @@ def hydrate_db_from_snapshot(
             inserted += 1
 
         conn.commit()
-        backfilled = ledger.backfill_cache_diagnostics_from_evidence(
-            conn=conn,
-            workspace_root=ws_root,
-        )
         total = int(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
         priced = int(
             conn.execute(

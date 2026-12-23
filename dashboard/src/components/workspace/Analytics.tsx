@@ -11,6 +11,7 @@ import { armNames, experimentNames, finite } from "../../lib/workspace";
 import {
   acuTelemetrySummary,
   applyFdrToRows,
+  attachBootstrapCI,
   CostScope,
   isPricedRun,
   matchedArmComparison,
@@ -30,6 +31,7 @@ import {
   formatSignedPercent,
   formatTokens,
 } from "../../lib/formatters";
+import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 const totalTokensMetric = (r: RunRecord) =>
   finite(r.total_tokens) ? r.total_tokens : null;
@@ -98,7 +100,10 @@ const Analytics = memo(function Analytics({
     [runs, scope]
   );
   const liteComparison = useMemo(
-    () => matchedArmComparison(data.tasks, "icm_lite", "baseline", scope),
+    () =>
+      matchedArmComparison(data.tasks, "icm_lite", "baseline", scope, {
+        includeCI: false,
+      }),
     [data.tasks, scope]
   );
   const { effectRows, totalDroppedPairs, totalHashMismatched } = useMemo(() => {
@@ -106,45 +111,67 @@ const Analytics = memo(function Analytics({
     let dropped = 0;
     let hashMismatched = 0;
     for (const task of data.tasks || []) {
+      const taskArms = armNames(task);
       const rowModel =
         task.model ||
         task.arms.baseline?.model ||
-        armNames(task)
-          .map((n) => task.arms[n]?.model)
-          .find(Boolean) ||
+        taskArms.map((n) => task.arms[n]?.model).find(Boolean) ||
         "";
-      for (const name of armNames(task).filter((n) => n !== "baseline")) {
+      for (const name of taskArms) {
+        if (name === "baseline") continue;
         const cardKey = task.series_id || `${task.task_id}::${rowModel}`;
-        const costMatch = suitePairsDetailed(task, name, costMetric, scope);
-        const tokenMatch = suitePairsDetailed(
-          task,
-          name,
-          totalTokensMetric,
-          scope
-        );
-        const costStats = pairedDiffStats(costMatch.pairs);
-        const tokenStats = pairedDiffStats(tokenMatch.pairs);
-        let chosen: [PairedStats | null, PairMatchResult, "Cost" | "Tokens"];
+        let pairMatch: PairMatchResult;
+        let label: "Cost" | "Tokens";
         if (scope === "priced") {
-          chosen = [costStats, costMatch, "Cost"];
+          pairMatch = suitePairsDetailed(task, name, costMetric, scope);
+          label = "Cost";
         } else if (scope === "unpriced") {
-          chosen = [tokenStats, tokenMatch, "Tokens"];
+          pairMatch = suitePairsDetailed(task, name, totalTokensMetric, scope);
+          label = "Tokens";
         } else if (primaryMetric === "Tokens") {
-          chosen = tokenStats
-            ? [tokenStats, tokenMatch, "Tokens"]
-            : costStats
-              ? [costStats, costMatch, "Cost"]
-              : [null, tokenMatch, "Tokens"];
+          const tokenMatch = suitePairsDetailed(
+            task,
+            name,
+            totalTokensMetric,
+            scope
+          );
+          if (tokenMatch.pairs.length > 0) {
+            pairMatch = tokenMatch;
+            label = "Tokens";
+          } else {
+            const costMatch = suitePairsDetailed(task, name, costMetric, scope);
+            if (costMatch.pairs.length > 0) {
+              pairMatch = costMatch;
+              label = "Cost";
+            } else {
+              pairMatch = tokenMatch;
+              label = "Tokens";
+            }
+          }
         } else {
-          chosen = costStats
-            ? [costStats, costMatch, "Cost"]
-            : tokenStats
-              ? [tokenStats, tokenMatch, "Tokens"]
-              : [null, costMatch, "Cost"];
+          const costMatch = suitePairsDetailed(task, name, costMetric, scope);
+          if (costMatch.pairs.length > 0) {
+            pairMatch = costMatch;
+            label = "Cost";
+          } else {
+            const tokenMatch = suitePairsDetailed(
+              task,
+              name,
+              totalTokensMetric,
+              scope
+            );
+            if (tokenMatch.pairs.length > 0) {
+              pairMatch = tokenMatch;
+              label = "Tokens";
+            } else {
+              pairMatch = costMatch;
+              label = "Cost";
+            }
+          }
         }
-        const [stats, pairMatch, label] = chosen;
         dropped += pairMatch.droppedCount;
         hashMismatched += pairMatch.hashMismatchedCount;
+        const stats = pairedDiffStats(pairMatch.pairs, { includeCI: false });
         if (stats) {
           rows.push({
             task,
@@ -168,9 +195,10 @@ const Analytics = memo(function Analytics({
       totalHashMismatched: hashMismatched,
     };
   }, [data.tasks, scope, primaryMetric]);
-  const significantCount = effectRows.filter(
-    (r) => r.stats.fdrSignificant === true
-  ).length;
+  const significantCount = useMemo(
+    () => effectRows.filter((r) => r.stats.fdrSignificant === true).length,
+    [effectRows]
+  );
   const filteredEffects = useMemo(() => {
     const q = suiteQuery.trim().toLowerCase();
     if (!q) return effectRows;
@@ -180,9 +208,15 @@ const Analytics = memo(function Analytics({
         .includes(q)
     );
   }, [effectRows, suiteQuery]);
-  const visibleEffects = showAllEffects
-    ? filteredEffects
-    : filteredEffects.slice(0, 10);
+  const visibleEffects = useMemo(() => {
+    const slice = showAllEffects
+      ? filteredEffects
+      : filteredEffects.slice(0, 10);
+    return slice.map((row) => ({
+      ...row,
+      stats: attachBootstrapCI(row.stats, row.pairMatch.pairs),
+    }));
+  }, [filteredEffects, showAllEffects]);
 
   return (
     <>
@@ -451,7 +485,11 @@ const Analytics = memo(function Analytics({
                 : ""}
             </span>
           </div>
-          <div className="ledger-summary" aria-label="Matched ICM-Lite summary">
+          <LabeledSummaryRegion
+            className="ledger-summary"
+            role="group"
+            ariaLabel="Matched ICM-Lite summary"
+          >
             <div>
               <span>Matched token delta</span>
               <strong>
@@ -482,7 +520,7 @@ const Analytics = memo(function Analytics({
                   : "—"}
               </strong>
             </div>
-          </div>
+          </LabeledSummaryRegion>
         </section>
       )}
       <section

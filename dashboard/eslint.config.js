@@ -36,6 +36,7 @@ export default [
   },
   {
     files: [
+      "scripts/**/*.mjs",
       "eslint.config.js",
       "postcss.config.js",
       "tailwind.config.js",

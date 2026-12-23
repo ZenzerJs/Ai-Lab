@@ -31,13 +31,13 @@ repos:
         name: dashboard ESLint check
         entry: npm --prefix dashboard run lint
         language: system
-        files: ^dashboard/(src/.*\.tsx?|tests/.*\.cjs|(eslint|postcss|tailwind)\.config\.js|vite\.config\.ts|package(-lock)?\.json)$
+        files: ^dashboard/(src/.*\.tsx?|tests/.*\.cjs|scripts/.*\.mjs|(eslint|postcss|tailwind)\.config\.js|vite\.config\.ts|package(-lock)?\.json)$
         exclude: ^dashboard/(dist|node_modules|public)/
         pass_filenames: false
       - id: dashboard-format-check
         name: dashboard Prettier format check
         entry: npm --prefix dashboard run format:check
         language: system
-        files: ^dashboard/(src/.*\.(tsx?|css)|tests/.*\.cjs|(eslint|postcss|tailwind)\.config\.js|vite\.config\.ts|tsconfig[^/]*\.json|package\.json|index\.html|\.prettierrc)$
+        files: ^dashboard/(src/.*\.(tsx?|css)|tests/.*\.cjs|scripts/.*\.mjs|(eslint|postcss|tailwind)\.config\.js|vite\.config\.ts|tsconfig[^/]*\.json|package\.json|index\.html|\.prettierrc)$
         exclude: ^dashboard/(dist|node_modules|public)/
         pass_filenames: false

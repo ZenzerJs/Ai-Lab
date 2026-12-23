@@ -40,8 +40,11 @@ const AdaptiveICM =
 const Evidence = require("../src/components/workspace/Evidence.tsx").default;
 const { RawLedgerTable } = require("../src/components/RawLedgerTable.tsx");
 
-const snapshot = JSON.parse(
-  fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
+const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
+const snapshot = hydrateDashboardPayload(
+  JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
+  )
 );
 
 const makeRun = (overrides) => ({

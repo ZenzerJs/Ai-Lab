@@ -33,8 +33,11 @@ const {
   pairedDiffStats,
   computeIdealZoneMetrics,
 } = require("../src/lib/analytics.ts");
-const snapshot = JSON.parse(
-  fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
+const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
+const snapshot = hydrateDashboardPayload(
+  JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
+  )
 );
 
 const run = (overrides) => ({
