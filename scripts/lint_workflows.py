@@ -7,23 +7,19 @@ import subprocess
 import sys
 from pathlib import Path
 
-ACTIONLINT_IMAGE = "rhysd/actionlint:1.7.7"
+ACTIONLINT_IMAGE = "rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def normalize_args(args: list[str], repo_root: Path = REPO_ROOT) -> list[str]:
-    """Convert file paths to repo-relative POSIX paths while preserving CLI flags."""
+    """Only allow repository workflow files, not options or paths outside the workflow tree."""
+    workflows = repo_root / ".github" / "workflows"
     normalized: list[str] = []
     for arg in args:
-        if arg.startswith("-"):
-            normalized.append(arg)
-            continue
-        candidate = Path(arg)
-        resolved = candidate.resolve() if candidate.is_absolute() else (repo_root / candidate).resolve()
-        try:
-            normalized.append(resolved.relative_to(repo_root).as_posix())
-        except ValueError:
-            normalized.append(arg.replace("\\", "/"))
+        candidate = (repo_root / arg).resolve()
+        if candidate.parent != workflows or candidate.suffix not in {".yml", ".yaml"}:
+            raise ValueError(f"not a repository workflow file: {arg}")
+        normalized.append(candidate.relative_to(repo_root).as_posix())
     return normalized
 
 
@@ -40,8 +36,10 @@ def build_command(args: list[str], repo_root: Path = REPO_ROOT) -> list[str] | N
             docker_bin,
             "run",
             "--rm",
+            "--network=none",
+            "--read-only",
             "-v",
-            f"{repo_root}:/repo",
+            f"{repo_root}:/repo:ro",
             "-w",
             "/repo",
             ACTIONLINT_IMAGE,
@@ -53,7 +51,11 @@ def build_command(args: list[str], repo_root: Path = REPO_ROOT) -> list[str] | N
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    cmd = build_command(args)
+    try:
+        cmd = build_command(args)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if cmd is None:
         print(
             "Error: neither 'actionlint' nor 'docker' was found on PATH.\n"

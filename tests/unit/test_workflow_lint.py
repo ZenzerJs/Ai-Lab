@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts import lint_workflows
@@ -21,7 +22,12 @@ def test_ci_workflow_runs_pinned_actionlint_immediately_after_checkout():
 
     assert steps[0]["uses"].startswith("actions/checkout@")
     actionlint_step = steps[1]
-    assert actionlint_step["uses"] == "docker://rhysd/actionlint:1.7.7"
+    assert actionlint_step["run"].split() == [
+        "docker", "run", "--rm", "--network=none", "--read-only",
+        "-v", '"$GITHUB_WORKSPACE:/repo:ro"', "-w", "/repo", lint_workflows.ACTIONLINT_IMAGE,
+    ]
+    image, _, digest = lint_workflows.ACTIONLINT_IMAGE.partition("@sha256:")
+    assert image == "rhysd/actionlint:1.7.7" and len(bytes.fromhex(digest)) == 32
     assert not actionlint_step.get("continue-on-error", False)
 
 
@@ -58,11 +64,13 @@ def test_lint_workflows_falls_back_to_pinned_docker_image(monkeypatch):
         "/usr/bin/docker",
         "run",
         "--rm",
+        "--network=none",
+        "--read-only",
         "-v",
-        f"{REPO_ROOT}:/repo",
+        f"{REPO_ROOT}:/repo:ro",
         "-w",
         "/repo",
-        "rhysd/actionlint:1.7.7",
+        lint_workflows.ACTIONLINT_IMAGE,
         ".github/workflows/ci.yml",
     ]
 
@@ -75,3 +83,9 @@ def test_lint_workflows_exits_nonzero_when_no_runner_available(monkeypatch, caps
     assert rc == 1
     assert "actionlint" in captured.err
     assert "rhysd/actionlint:1.7.7" in captured.err
+
+
+@pytest.mark.parametrize("path", ["--version", "README.md", ".github/workflows/../../bad.yml"])
+def test_lint_workflows_refuses_non_workflow_arguments(path, capsys):
+    assert lint_workflows.main([path]) == 2
+    assert "not a repository workflow file" in capsys.readouterr().err
