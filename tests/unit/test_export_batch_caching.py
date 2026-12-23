@@ -308,3 +308,146 @@ def test_campaign_report_single_pass_empirical_check_and_reused_runs(tmp_path):
     )
     assert rep["has_measured_data"] is True
     assert rep["total_scheduled"] == len(raw_runs)
+
+
+def test_normalize_task_run_refs_typed_equality_edge_cases_and_zero_json_dumps():
+    """_normalize_task_run_refs distinguishes JSON types and avoids json.dumps for standard JSON payloads."""
+    base_runs = [
+        {
+            "id": 1,
+            "flag": True,
+            "off": False,
+            "count": 1,
+            "zero": 0.0,
+            "score": float("nan"),
+            "meta": {"a": 1, "b": {"x": True, "y": None}},
+            "tags": ["alpha", 1, {"k": "v"}],
+            "note": None,
+        },
+        {
+            "id": 2,
+            "flag": False,
+            "count": 2,
+            "tags": [1, 2],
+        },
+    ]
+
+    # Run 1 unchanged except dict key insertion order and distinct NaN instance -> collapses to bare id
+    task_unchanged = {
+        "task_id": "T-EQUAL",
+        "arms": {
+            "baseline": {
+                "runs": [
+                    {
+                        "id": 1,
+                        "flag": True,
+                        "off": False,
+                        "count": 1,
+                        "zero": 0.0,
+                        "score": float("nan"),
+                        "meta": {"b": {"y": None, "x": True}, "a": 1},
+                        "tags": ["alpha", 1, {"k": "v"}],
+                        "note": None,
+                    }
+                ]
+            }
+        },
+        "excluded_runs": [
+            {
+                "id": 2,
+                "flag": False,
+                "count": 2,
+                "tags": [1, 2],
+            }
+        ],
+    }
+
+    # Run 1 with Python-equal but JSON-distinct scalar types & nested list diff -> emits delta
+    task_diffs = {
+        "task_id": "T-DIFF",
+        "arms": {
+            "baseline": {
+                "runs": [
+                    {
+                        "id": 1,
+                        "flag": 1,          # True vs 1
+                        "off": 0,           # False vs 0
+                        "count": 1.0,       # 1 vs 1.0
+                        "zero": -0.0,       # 0.0 vs -0.0
+                        "score": float("nan"),  # NaN == NaN -> unchanged
+                        "meta": {"a": 1, "b": {"x": 1, "y": None}},  # nested bool vs int
+                        "tags": ["alpha", True, {"k": "v"}],         # nested list int vs bool
+                        "note": None,
+                    }
+                ]
+            }
+        },
+        "excluded_runs": [
+            {
+                "id": 2,
+                "flag": 0,      # False vs 0
+                "tags": [1, 3], # nested list diff
+                "extra": "excluded_reason",
+                # "count" removed
+            }
+        ],
+    }
+
+    with patch.object(build_data.json, "dumps", side_effect=AssertionError("json.dumps must not be called")):
+        normalized = build_data._normalize_task_run_refs([task_unchanged, task_diffs], base_runs)
+
+    # Identical payload (including reordered dict keys and NaN) collapses to bare run IDs
+    assert normalized[0]["arms"]["baseline"]["runs"] == [1]
+    assert normalized[0]["excluded_runs"] == [2]
+
+    # JSON-distinct scalar types and nested diffs emit exact delta tuples
+    diff_ref = normalized[1]["arms"]["baseline"]["runs"][0]
+    assert isinstance(diff_ref, list)
+    run_id, changed, removed = diff_ref
+    assert run_id == 1
+    assert removed == []
+    assert set(changed.keys()) == {"flag", "off", "count", "zero", "meta", "tags"}
+    assert changed["flag"] == 1 and type(changed["flag"]) is int
+    assert changed["off"] == 0 and type(changed["off"]) is int
+    assert changed["count"] == 1.0 and type(changed["count"]) is float
+    assert changed["zero"] == 0.0 and str(changed["zero"]) == "-0.0"
+    assert changed["meta"] == {"a": 1, "b": {"x": 1, "y": None}}
+    assert changed["tags"] == ["alpha", True, {"k": "v"}]
+
+    # Excluded runs also normalize into delta tuples
+    excl_ref = normalized[1]["excluded_runs"][0]
+    assert excl_ref == [
+        2,
+        {"flag": 0, "tags": [1, 3], "extra": "excluded_reason"},
+        ["count"],
+    ]
+
+
+def test_normalize_task_run_refs_nonstandard_types_fallback():
+    """Non-standard JSON containers (tuples, non-string dict keys) fall back to json.dumps semantics."""
+    base_runs = [
+        {
+            "id": 10,
+            "seq": [1, 2],
+            "mapping": {"1": "a"},
+        }
+    ]
+    tasks = [
+        {
+            "task_id": "T-FALLBACK",
+            "arms": {
+                "icm": {
+                    "runs": [
+                        {
+                            "id": 10,
+                            "seq": (1, 2),      # tuple serializes identically to list [1, 2]
+                            "mapping": {1: "a"}, # int key serializes identically to "1"
+                        }
+                    ]
+                }
+            },
+        }
+    ]
+
+    normalized = build_data._normalize_task_run_refs(tasks, base_runs)
+    assert normalized[0]["arms"]["icm"]["runs"] == [10]
