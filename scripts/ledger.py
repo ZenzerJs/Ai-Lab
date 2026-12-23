@@ -2401,6 +2401,7 @@ def record_task(
     created_at: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    commit: bool = True,
 ) -> None:
     """Record or update a task entry."""
     should_close = False
@@ -2409,17 +2410,19 @@ def record_task(
         should_close = True
 
     timestamp = created_at or datetime.now(timezone.utc).isoformat()
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO tasks (id, prompt_path, notes, created_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                prompt_path = COALESCE(excluded.prompt_path, tasks.prompt_path),
-                notes = COALESCE(excluded.notes, tasks.notes)
-            """,
-            (task_id, prompt_path, notes, timestamp),
-        )
+    sql = """
+        INSERT INTO tasks (id, prompt_path, notes, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            prompt_path = COALESCE(excluded.prompt_path, tasks.prompt_path),
+            notes = COALESCE(excluded.notes, tasks.notes)
+        """
+    params = (task_id, prompt_path, notes, timestamp)
+    if commit or should_close:
+        with conn:
+            conn.execute(sql, params)
+    else:
+        conn.execute(sql, params)
 
     if should_close:
         conn.close()
@@ -2499,6 +2502,7 @@ def record_run(
     contract_hash: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    commit: bool = True,
 ) -> int:
     """Record a run into the SQLite ledger with full provenance and accounting metadata."""
     should_close = False
@@ -2506,7 +2510,7 @@ def record_run(
         conn = get_connection(db_path)
         should_close = True
 
-    record_task(task_id, conn=conn)
+    record_task(task_id, conn=conn, commit=commit)
 
     # Reconstruct total_tokens strictly under an explicit adapter schema (Finding 4)
     if total_tokens is None and input_tokens is not None:
@@ -2595,7 +2599,7 @@ def record_run(
 
     loop_val = (1 if loop_detected else 0) if loop_detected is not None else None
 
-    with conn:
+    def _insert_run() -> int:
         if "source_kind" in cols:
             insert_fields: List[Tuple[str, Any]] = [
                 ("task_id", task_id),
@@ -2645,13 +2649,13 @@ def record_run(
 
             col_names = ", ".join(k for k, _ in insert_fields)
             placeholders = ", ".join("?" for _ in insert_fields)
-            cursor = conn.execute(
+            ins_cursor = conn.execute(
                 f"INSERT INTO runs ({col_names}) VALUES ({placeholders})",
                 tuple(v for _, v in insert_fields),
             )
         else:
             # Legacy table fallback: insert into legacy schema
-            cursor = conn.execute(
+            ins_cursor = conn.execute(
                 """
                 INSERT INTO runs (
                     task_id, arm, model, run_index, timestamp,
@@ -2674,7 +2678,13 @@ def record_run(
                     float(duration_seconds),
                 ),
             )
-        run_id = cursor.lastrowid
+        return ins_cursor.lastrowid
+
+    if commit or should_close:
+        with conn:
+            run_id = _insert_run()
+    else:
+        run_id = _insert_run()
 
     if should_close:
         conn.close()
@@ -3007,6 +3017,14 @@ def import_orphan_evidence_runs(
             if row["import_id"]:
                 existing_imports.add(str(row["import_id"]))
 
+        cursor.execute(
+            "SELECT task_id, arm, COALESCE(MAX(run_index), 0) FROM runs GROUP BY task_id, arm"
+        )
+        max_run_index_by_key: Dict[Tuple[str, str], int] = {
+            (str(row[0]), str(row[1])): int(row[2])
+            for row in cursor.fetchall()
+        }
+
         for p in sorted(ev_dir.glob("live_*.ndjson")):
             import_id = f"orphan:{p.name}"
             if p.name in existing_basenames or import_id in existing_imports:
@@ -3055,11 +3073,8 @@ def import_orphan_evidence_runs(
             else:
                 reasons = ["superseded_prior_attempt"]
 
-            cursor.execute(
-                "SELECT COALESCE(MAX(run_index), 0) FROM runs WHERE task_id = ? AND arm = ?",
-                (task_id, arm),
-            )
-            next_run_idx = int(cursor.fetchone()[0]) + 1
+            run_key = (task_id, arm)
+            next_run_idx = max_run_index_by_key.get(run_key, 0) + 1
 
             try:
                 rel_ref = p.resolve().relative_to(DEFAULT_ROOT.resolve()).as_posix()
@@ -3100,6 +3115,7 @@ def import_orphan_evidence_runs(
                 tools_per_llm_call=cache_diag["tools_per_llm_call"],
                 conn=conn,
             )
+            max_run_index_by_key[run_key] = next_run_idx
             existing_basenames.add(p.name)
             existing_imports.add(import_id)
             imported += 1
