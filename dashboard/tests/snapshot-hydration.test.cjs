@@ -21,6 +21,7 @@ for (const extension of [".ts", ".tsx"]) {
 }
 
 const {
+  UI_UNUSED_RUN_FIELDS,
   compactDashboardPayload,
   hydrateDashboardPayload,
 } = require("../src/lib/hydrate.ts");
@@ -129,7 +130,20 @@ test("hydrateDashboardPayload preserves legacy inline RunRecord objects and mixe
         excluded_runs: [legacyExcluded],
       },
     ],
-    timeline: [],
+    timeline: [
+      {
+        step: 1,
+        label: "BENCH-001 Run 1",
+        task_id: "BENCH-001",
+        run_index: 1,
+        timestamp: "2026-11-22T12:00:00Z",
+        baseline_cost_usd: 0.05,
+        icm_cost_usd: 0.03,
+        delta_saved_usd: 0.02,
+        cumulative_savings_usd: 0.02,
+      },
+    ],
+    campaign: { campaign_id: "LEGACY-CAMP", status: "complete" },
     pricing: [],
   };
 
@@ -137,9 +151,11 @@ test("hydrateDashboardPayload preserves legacy inline RunRecord objects and mixe
   assert.equal(hydrated.tasks[0].arms.baseline.runs[0], run1);
   assert.equal(hydrated.tasks[0].arms.icm.runs[0], run2);
   assert.equal(hydrated.tasks[0].excluded_runs[0], legacyExcluded);
+  assert.deepEqual(hydrated.timeline, legacyRaw.timeline);
+  assert.deepEqual(hydrated.campaign, legacyRaw.campaign);
 });
 
-test("compactDashboardPayload compacts committed data.json under 3,000 KiB and round-trips cleanly", () => {
+test("compactDashboardPayload strips unused fields under 1,700 KiB and round-trips cleanly", () => {
   const rawText = fs.readFileSync(
     path.join(__dirname, "../public/data.json"),
     "utf8"
@@ -150,8 +166,8 @@ test("compactDashboardPayload compacts committed data.json under 3,000 KiB and r
   const sizeBytes = Buffer.byteLength(compactedText, "utf8");
 
   assert.ok(
-    sizeBytes < 3000 * 1024,
-    `Expected compacted data.json < 3000 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`
+    sizeBytes < 1700 * 1024,
+    `Expected compacted data.json < 1700 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`
   );
   assert.ok(
     !compactedText.includes("\n  "),
@@ -165,15 +181,22 @@ test("compactDashboardPayload compacts committed data.json under 3,000 KiB and r
     !("tasks" in compacted.cumulative),
     "cumulative.tasks duplicate block must be omitted"
   );
-  if (compacted.campaign) {
-    assert.ok(
-      !("all_attempts" in compacted.campaign),
-      "campaign.all_attempts must be omitted"
-    );
-    assert.ok(
-      !("by_task" in compacted.campaign),
-      "campaign.by_task must be omitted"
-    );
+  assert.ok(
+    !("campaign" in compacted),
+    "campaign block must be omitted from compacted payload"
+  );
+  assert.ok(
+    !("timeline" in compacted),
+    "timeline array must be omitted from compacted payload"
+  );
+
+  for (const run of compacted.runs) {
+    for (const field of UI_UNUSED_RUN_FIELDS) {
+      assert.ok(
+        !(field in run),
+        `Stripped RunRecord field ${field} must not appear in compacted runs`
+      );
+    }
   }
 
   const runIds = new Set(compacted.runs.map((r) => r.id));
@@ -195,8 +218,27 @@ test("compactDashboardPayload compacts committed data.json under 3,000 KiB and r
   assert.equal(totalNormalizedRefs, compacted.runs.length);
 
   const hydrated = hydrateDashboardPayload(JSON.parse(compactedText));
+  const stripRun = (r) => {
+    const copy = { ...r };
+    for (const field of UI_UNUSED_RUN_FIELDS) delete copy[field];
+    return copy;
+  };
   const originalHydrated = hydrateDashboardPayload(original);
-  assert.deepEqual(hydrated.tasks, originalHydrated.tasks);
+  const expectedTasks = originalHydrated.tasks.map((task) => ({
+    ...task,
+    arms: Object.fromEntries(
+      Object.entries(task.arms || {}).map(([armName, armStats]) => [
+        armName,
+        armStats
+          ? { ...armStats, runs: (armStats.runs || []).map(stripRun) }
+          : armStats,
+      ])
+    ),
+    ...(Array.isArray(task.excluded_runs)
+      ? { excluded_runs: task.excluded_runs.map(stripRun) }
+      : {}),
+  }));
+  assert.deepEqual(hydrated.tasks, expectedTasks);
   const archivedTaskRun = hydrated.tasks
     .flatMap((task) => task.excluded_runs || [])
     .find((run) => run.id === 924);
@@ -210,7 +252,7 @@ test("compactDashboardPayload compacts committed data.json under 3,000 KiB and r
   );
 });
 
-test("App.tsx fetches data.json with HTTP cache revalidation and vite.config.ts compacts built snapshot", () => {
+test("App.tsx fetches data.json with HTTP cache revalidation and vite.config.ts compacts dev and built snapshots", () => {
   const appSource = fs.readFileSync(
     path.join(__dirname, "../src/App.tsx"),
     "utf8"
@@ -224,14 +266,19 @@ test("App.tsx fetches data.json with HTTP cache revalidation and vite.config.ts 
     "utf8"
   );
   assert.match(viteSource, /compactDashboardPayload/);
+  assert.match(viteSource, /configureServer/);
+  assert.doesNotMatch(viteSource, /apply:\s*['"]build['"]/);
 });
 
-test("round-trip retains changed nested values, explicit nulls and absent keys", () => {
+test("round-trip retains changed nested values, explicit nulls and absent keys while stripping unused fields", () => {
   const top = makeRun({
     id: 81,
     tokens: { input: 1, output: 2 },
     evidence_ref: "trace",
     notes: "top",
+    manifest_id: "MAN-1",
+    is_eligible: true,
+    reporting_category: "measured",
   });
   const taskRun = {
     ...top,
@@ -243,8 +290,12 @@ test("round-trip retains changed nested values, explicit nulls and absent keys",
   const raw = {
     runs: [top],
     tasks: [{ arms: { baseline: { runs: [taskRun] } } }],
+    campaign: { campaign_id: "C1" },
+    timeline: [{ step: 1 }],
   };
   const compacted = compactDashboardPayload(raw);
+  assert.ok(!("campaign" in compacted));
+  assert.ok(!("timeline" in compacted));
   assert.deepEqual(compacted.tasks[0].arms.baseline.runs, [
     [
       81,
@@ -256,8 +307,35 @@ test("round-trip retains changed nested values, explicit nulls and absent keys",
       ["notes"],
     ],
   ]);
+  const stripUnused = (r) => {
+    const copy = { ...r };
+    for (const field of UI_UNUSED_RUN_FIELDS) delete copy[field];
+    return copy;
+  };
   assert.deepEqual(
     hydrateDashboardPayload(JSON.parse(JSON.stringify(compacted))),
-    raw
+    {
+      runs: [stripUnused(top)],
+      tasks: [{ arms: { baseline: { runs: [stripUnused(taskRun)] } } }],
+    }
   );
+});
+
+test("built dist/data.json (when present) omits stripped fields and stays under 1,700 KiB", () => {
+  const distSnapshot = path.join(__dirname, "../dist/data.json");
+  if (!fs.existsSync(distSnapshot)) return;
+  const distText = fs.readFileSync(distSnapshot, "utf8");
+  const sizeBytes = Buffer.byteLength(distText, "utf8");
+  assert.ok(
+    sizeBytes < 1700 * 1024,
+    `Expected dist/data.json < 1700 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`
+  );
+  const parsed = JSON.parse(distText);
+  assert.ok(!("campaign" in parsed), "dist/data.json must omit campaign");
+  assert.ok(!("timeline" in parsed), "dist/data.json must omit timeline");
+  for (const run of parsed.runs || []) {
+    for (const field of UI_UNUSED_RUN_FIELDS) {
+      assert.ok(!(field in run), `dist/data.json must omit RunRecord.${field}`);
+    }
+  }
 });

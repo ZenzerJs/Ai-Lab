@@ -484,7 +484,7 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
 
     payload = build_data.build_data_payload(db_path=db_file)
 
-    # Existing top-level schema keys preserved
+    # Existing top-level schema keys preserved (timeline and default campaign omitted)
     for key in (
         "schema_version",
         "generated_at",
@@ -497,15 +497,15 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
         "cumulative",
         "tasks",
         "runs",
-        "timeline",
         "pricing",
         "cascade",
         "operational",
         "quality_rubric",
-        "campaign",
         "iteration_lineage",
     ):
         assert key in payload
+    assert "timeline" not in payload
+    assert "campaign" not in payload
 
     lineage = payload["iteration_lineage"]
     assert lineage["has_data"] is True

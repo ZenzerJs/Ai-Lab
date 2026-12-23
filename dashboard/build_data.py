@@ -947,6 +947,9 @@ def build_iteration_lineage(
     }
 
 
+_OMITTED_EXPORT_RUN_KEYS = frozenset({"is_eligible", "reporting_category"})
+
+
 def _normalize_task_run_refs(
     tasks: List[Dict[str, Any]],
     runs: List[Dict[str, Any]],
@@ -966,18 +969,19 @@ def _normalize_task_run_refs(
         refs: List[Any] = []
         for item in items:
             if isinstance(item, dict):
-                run_id = item.get("id")
+                cleaned = {k: v for k, v in item.items() if k not in _OMITTED_EXPORT_RUN_KEYS}
+                run_id = cleaned.get("id")
                 if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id in runs_by_id:
                     original = runs_by_id[run_id]
                     changed = {
                         key: value
-                        for key, value in item.items()
+                        for key, value in cleaned.items()
                         if key not in original or json_value(value) != json_value(original[key])
                     }
-                    removed = [key for key in original if key not in item]
+                    removed = [key for key in original if key not in cleaned]
                     refs.append([run_id, changed, removed] if changed or removed else run_id)
                 else:
-                    refs.append(item)
+                    refs.append(cleaned)
             else:
                 refs.append(item)
         return refs
@@ -1008,6 +1012,7 @@ def _normalize_task_run_refs(
 def build_data_payload(
     db_path: Optional[Path] = None,
     capture_policy: str = "approved",
+    include_campaign: bool = False,
 ) -> Dict[str, Any]:
     """Extract and structure data for the local dashboard using shared ledger helpers."""
     conn = ledger.get_connection(db_path)
@@ -1039,7 +1044,6 @@ def build_data_payload(
         )
 
         # Process each run through shared eligibility and accounting
-        task_pairs: Dict[Tuple[str, str], Dict[int, Dict[str, Any]]] = {}
         processed_runs: List[Dict[str, Any]] = []
 
         for idx, r in enumerate(raw_runs):
@@ -1081,9 +1085,7 @@ def build_data_payload(
                 capture_policy=capture_policy,
                 provenance=prov,
             )
-            r["is_eligible"] = elig["is_eligible"]
             r["is_comparison_eligible"] = elig["is_comparison_eligible"]
-            r["reporting_category"] = elig["category"]
             r["exclusion_reasons"] = elig["exclusion_reasons"]
             r["_provenance_valid"] = elig["provenance_valid"]
             r["_is_cost_complete"] = elig["is_cost_complete"]
@@ -1097,54 +1099,9 @@ def build_data_payload(
                 else None
             )
             public_r = ledger.to_public_run(r, pre_sanitized=pre_sanitized)
+            for omitted_key in _OMITTED_EXPORT_RUN_KEYS:
+                public_r.pop(omitted_key, None)
             processed_runs.append(public_r)
-
-            # Only pair eligible measured runs for timeline (requires comparison eligibility)
-            if r.get("is_comparison_eligible") and not r.get("is_simulation") and r["cost_usd"] is not None:
-                tid = r["task_id"]
-                mdl = r["model"]
-                ridx = r["run_index"]
-                arm = r["arm"].lower()
-                task_pairs.setdefault((tid, mdl), {}).setdefault(ridx, {})[arm] = r
-
-        models_per_tid: Dict[str, set] = {}
-        for tid, mdl in task_pairs:
-            models_per_tid.setdefault(tid, set()).add(mdl)
-
-        # Build timeline for cumulative savings curve using only qualifying measured runs
-        timeline: List[Dict[str, Any]] = []
-        cumulative_saved = 0.0
-        step = 1
-
-        for tid, mdl in sorted(task_pairs):
-            multi_mdl = len(models_per_tid.get(tid, set())) > 1
-            for ridx in sorted(task_pairs[(tid, mdl)]):
-                arms = task_pairs[(tid, mdl)][ridx]
-                gov_arm = _governed_key(arms)
-                if not gov_arm:
-                    for k in arms:
-                        if k != "baseline":
-                            gov_arm = k
-                            break
-                if "baseline" in arms and gov_arm and gov_arm in arms:
-                    b_cost = arms["baseline"]["cost_usd"]
-                    g_cost = arms[gov_arm]["cost_usd"]
-                    delta = b_cost - g_cost
-                    cumulative_saved += delta
-                    timeline.append({
-                        "step": step,
-                        "label": f"{tid} ({mdl}) Run {ridx}" if multi_mdl else f"{tid} Run {ridx}",
-                        "task_id": tid,
-                        "model": mdl,
-                        "run_index": ridx,
-                        "governed_arm": gov_arm,
-                        "timestamp": arms[gov_arm]["timestamp"],
-                        "baseline_cost_usd": b_cost,
-                        "icm_cost_usd": g_cost,
-                        "delta_saved_usd": delta,
-                        "cumulative_savings_usd": cumulative_saved,
-                    })
-                    step += 1
 
         # Multi-model cascade
         cascade: List[Dict[str, Any]] = []
@@ -1183,18 +1140,19 @@ def build_data_payload(
         if not is_demo_report and not has_data and len(processed_runs) > 0:
             is_demo_report = True
 
-        # Generate shared campaign report if possible (EXP-01)
+        # Generate shared campaign report only when explicitly requested
         campaign_rep = None
-        try:
-            campaign_rep = campaign.generate_campaign_report(
-                snapshot=snapshot,
-                strict_manifest=False,
-                capture_policy=capture_policy,
-            )
-            if campaign_rep and campaign_rep.get("is_demo_report"):
-                is_demo_report = True
-        except Exception:
-            campaign_rep = None
+        if include_campaign:
+            try:
+                campaign_rep = campaign.generate_campaign_report(
+                    snapshot=snapshot,
+                    strict_manifest=False,
+                    capture_policy=capture_policy,
+                )
+                if campaign_rep and campaign_rep.get("is_demo_report"):
+                    is_demo_report = True
+            except Exception:
+                campaign_rep = None
 
         ops_block = build_operational_block()
         priced_runs_total = sum(1 for r in processed_runs if r.get("cost_usd") is not None)
@@ -1247,14 +1205,14 @@ def build_data_payload(
             "cumulative": cumulative_summary,
             "tasks": cum.get("tasks", []),
             "runs": processed_runs,
-            "timeline": timeline,
             "pricing": simulator_pricing_rows,
             "cascade": cascade,
             "operational": ops_block,
             "quality_rubric": quality_block,
-            "campaign": campaign_summary,
             "iteration_lineage": iteration_lineage,
         }
+        if include_campaign:
+            payload["campaign"] = campaign_summary
         sanitized = sanitize_export_payload(payload)
         sanitized = {
             **sanitized,
@@ -1269,10 +1227,15 @@ def export_data(
     output_file: Path = OUTPUT_PATH,
     db_path: Optional[Path] = None,
     capture_policy: str = "approved",
+    include_campaign: bool = False,
 ) -> Path:
     """Export the payload to static data.json."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
-    data = build_data_payload(db_path=db_path, capture_policy=capture_policy)
+    data = build_data_payload(
+        db_path=db_path,
+        capture_policy=capture_policy,
+        include_campaign=include_campaign,
+    )
     raw_json = json.dumps(data, separators=(",", ":"))
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(raw_json)
@@ -1312,7 +1275,6 @@ def main():
                 },
                 "tasks": [],
                 "runs": [],
-                "timeline": [],
                 "pricing": [],
                 "cascade": [],
                 "operational": {"has_data": False, "runs": [], "tasks": []},
