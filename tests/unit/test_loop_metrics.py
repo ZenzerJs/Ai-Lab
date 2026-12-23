@@ -418,7 +418,7 @@ def test_cross_model_task_stratification_no_blending(tmp_path: Path):
     conn.close()
 
 
-def test_import_orphan_evidence_runs_decodes_each_line_once_and_batches_writes(tmp_path: Path, monkeypatch):
+def test_import_orphan_evidence_runs_decodes_each_line_once(tmp_path: Path, monkeypatch):
     """Verify import_orphan_evidence_runs decodes each line once and assigns sequential run_index values."""
     ev_dir = tmp_path / "evidence"
     ev_dir.mkdir()
@@ -474,3 +474,19 @@ def test_import_orphan_evidence_runs_decodes_each_line_once_and_batches_writes(t
     assert "superseded_prior_attempt" in real_loads(rows[0]["exclusion_reasons"])
     assert "superseded_or_contaminated_baseline" in real_loads(rows[1]["exclusion_reasons"])
     conn.close()
+
+
+def test_orphan_import_preserves_checkpoint_and_physical_error_line(tmp_path):
+    files = tmp_path / "evidence"
+    files.mkdir()
+    good = files / "live_ORPHAN-1_baseline_run1_1700000001.ndjson"
+    good.write_text('{"event":"result","result":{"usage":{"input_tokens":5,"output_tokens":2}}}\n')
+    bad = files / "live_ORPHAN-1_baseline_run2_1700000002.ndjson"
+    bad.write_text('\n{"event":"turn","turn":1,"usage":{"input_tokens":-1}}\ninvalid\n')
+    db = tmp_path / "orphan.db"
+    with pytest.raises(ledger.TelemetryValidationError) as exc:
+        ledger.import_orphan_evidence_runs(evidence_dir=files, db_path=db)
+    assert exc.value.line_number == 2
+    assert "cannot be negative" in str(exc.value)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT import_id FROM runs").fetchall() == [(f"orphan:{good.name}",)]

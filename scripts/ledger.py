@@ -543,6 +543,8 @@ def extract_ndjson_cache_diagnostics(
 def validate_and_parse_telemetry(
     stream: Any,
     adapter_name: Optional[str] = None,
+    *,
+    events_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Parse and validate NDJSON telemetry event stream.
@@ -925,6 +927,8 @@ def validate_and_parse_telemetry(
         }
 
     tool_metrics = extract_ndjson_tool_metrics(parsed_events)
+    if events_out is not None:
+        events_out.extend(parsed_events)
 
     return {
         "task_id": task_id,
@@ -2736,6 +2740,65 @@ def record_run_event(
     return event_id
 
 
+def record_run_events(
+    events: Iterable[Mapping[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+) -> int:
+    """Persist multiple provenance / state-transition events for a run in a single SQLite transaction."""
+    event_list = list(events)
+    if not event_list:
+        return 0
+
+    should_close = False
+    if conn is None:
+        conn = get_connection(db_path)
+        should_close = True
+
+    try:
+        default_ts = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (
+                int(ev["run_id"]),
+                int(ev["seq"]),
+                str(ev["phase"]) if ev["phase"] is not None else None,
+                ev.get("tool_name"),
+                ev.get("target_path"),
+                str(ev["status"]) if ev["status"] is not None else None,
+                ev.get("diff_hash"),
+                ev.get("rollback_ref"),
+                ev.get("timestamp") or default_ts,
+            )
+            for ev in event_list
+        ]
+        # "with conn" commits a caller's pending work, and doesn't begin a
+        # transaction in SQLite autocommit mode. Own only the batch here.
+        nested = conn.in_transaction
+        conn.execute("SAVEPOINT batch_run_events" if nested else "BEGIN")
+        try:
+            conn.executemany(
+                """
+                INSERT INTO run_events (
+                    run_id, seq, phase, tool_name, target_path,
+                    status, diff_hash, rollback_ref, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.execute("RELEASE batch_run_events" if nested else "COMMIT")
+        except BaseException:
+            if nested:
+                conn.execute("ROLLBACK TO batch_run_events")
+                conn.execute("RELEASE batch_run_events")
+            else:
+                conn.execute("ROLLBACK")
+            raise
+        return len(rows)
+    finally:
+        if should_close:
+            conn.close()
+
+
 def get_run_events(
     run_id: int,
     conn: Optional[sqlite3.Connection] = None,
@@ -2962,105 +3025,100 @@ def import_orphan_evidence_runs(
             for row in cursor.fetchall()
         }
 
-        with conn:
-            for p in sorted(ev_dir.glob("live_*.ndjson")):
-                import_id = f"orphan:{p.name}"
-                if p.name in existing_basenames or import_id in existing_imports:
-                    continue
+        for p in sorted(ev_dir.glob("live_*.ndjson")):
+            import_id = f"orphan:{p.name}"
+            if p.name in existing_basenames or import_id in existing_imports:
+                continue
 
-                m = _ORPHAN_EVIDENCE_RE.match(p.name)
-                if not m or m.group("phase"):
-                    continue
-                task_id = m.group("task_id")
-                arm = m.group("arm")
-                epoch = int(m.group("epoch"))
+            m = _ORPHAN_EVIDENCE_RE.match(p.name)
+            if not m or m.group("phase"):
+                continue
+            task_id = m.group("task_id")
+            arm = m.group("arm")
+            epoch = int(m.group("epoch"))
 
-                raw_bytes = p.read_bytes()
-                ev_hash = hashlib.sha256(raw_bytes).hexdigest()
-                lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
-                if not lines:
-                    continue
+            raw_bytes = p.read_bytes()
+            ev_hash = hashlib.sha256(raw_bytes).hexdigest()
+            lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
+            if not lines:
+                continue
 
-                events, parse_error = parse_ndjson_events(lines)
-                if parse_error is not None:
-                    raise parse_error
+            events: List[Dict[str, Any]] = []
+            parsed = validate_and_parse_telemetry(lines, events_out=events)
+            tool_m = parsed["tool_metrics"]
+            cache_diag = extract_ndjson_cache_diagnostics(
+                events,
+                tool_calls_count=tool_m["tool_calls_count"],
+            )
+            u = parsed["usage"]
 
-                parsed = validate_and_parse_telemetry(events)
-                tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(events)
-                cache_diag = extract_ndjson_cache_diagnostics(
-                    events,
-                    tool_calls_count=tool_m["tool_calls_count"],
-                )
-                u = parsed["usage"]
+            model = "gemini-3.8-flash-low"
+            resp_text = ""
+            for ev_obj in events:
+                if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
+                    if ev_obj["init"].get("model"):
+                        model = str(ev_obj["init"]["model"])
+                elif ev_obj.get("event") == "result":
+                    res = ev_obj.get("result")
+                    if isinstance(res, str):
+                        try:
+                            res = ast.literal_eval(res)
+                        except Exception:
+                            res = {}
+                    if isinstance(res, dict):
+                        resp_text = str(res.get("response") or "")
 
-                model = "gemini-3.8-flash-low"
-                resp_text = ""
-                for ev_obj in events:
-                    if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
-                        if ev_obj["init"].get("model"):
-                            model = str(ev_obj["init"]["model"])
-                    elif ev_obj.get("event") == "result":
-                        res = ev_obj.get("result")
-                        if isinstance(res, str):
-                            try:
-                                res = ast.literal_eval(res)
-                            except Exception:
-                                res = {}
-                        if isinstance(res, dict):
-                            resp_text = str(res.get("response") or "")
+            if arm == "baseline" and ("ICM" in resp_text or "TSK-" in resp_text):
+                reasons = ["superseded_or_contaminated_baseline"]
+            else:
+                reasons = ["superseded_prior_attempt"]
 
-                if arm == "baseline" and ("ICM" in resp_text or "TSK-" in resp_text):
-                    reasons = ["superseded_or_contaminated_baseline"]
-                else:
-                    reasons = ["superseded_prior_attempt"]
+            run_key = (task_id, arm)
+            next_run_idx = max_run_index_by_key.get(run_key, 0) + 1
 
-                run_key = (task_id, arm)
-                next_run_idx = max_run_index_by_key.get(run_key, 0) + 1
-                max_run_index_by_key[run_key] = next_run_idx
+            try:
+                rel_ref = p.resolve().relative_to(DEFAULT_ROOT.resolve()).as_posix()
+            except ValueError:
+                rel_ref = str(p)
 
-                try:
-                    rel_ref = p.resolve().relative_to(DEFAULT_ROOT.resolve()).as_posix()
-                except ValueError:
-                    rel_ref = str(p)
-
-                ts = datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
-                record_run(
-                    task_id=task_id,
-                    arm=arm,
-                    model=model,
-                    run_index=next_run_idx,
-                    timestamp=ts,
-                    input_tokens=u["input_tokens"],
-                    output_tokens=u["output_tokens"],
-                    thinking_tokens=u.get("thinking_tokens"),
-                    cache_read_tokens=u.get("cache_read_tokens"),
-                    total_tokens=u["total_tokens"],
-                    num_turns=parsed["num_turns"],
-                    duration_seconds=parsed["duration_seconds"],
-                    source_kind="imported",
-                    evidence_status="verified",
-                    exclusion_reasons=reasons,
-                    evidence_ref=rel_ref,
-                    evidence_hash=ev_hash,
-                    import_id=import_id,
-                    notes="Archived prior live NDJSON attempt imported for provenance completeness; excluded from measured cost aggregates.",
-                    execution_status="completed",
-                    verification_status="not_run",
-                    tool_calls_count=tool_m["tool_calls_count"],
-                    tool_errors_count=tool_m["tool_errors_count"],
-                    max_consecutive_tool_streak=tool_m["max_consecutive_tool_streak"],
-                    loop_detected=tool_m["loop_detected"],
-                    llm_calls_count=cache_diag["llm_calls_count"],
-                    peak_context_tokens=cache_diag["peak_context_tokens"],
-                    avg_fresh_input_per_call=cache_diag["avg_fresh_input_per_call"],
-                    cache_bust_count=cache_diag["cache_bust_count"],
-                    tools_per_llm_call=cache_diag["tools_per_llm_call"],
-                    conn=conn,
-                    commit=False,
-                )
-                existing_basenames.add(p.name)
-                existing_imports.add(import_id)
-                imported += 1
+            ts = datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+            record_run(
+                task_id=task_id,
+                arm=arm,
+                model=model,
+                run_index=next_run_idx,
+                timestamp=ts,
+                input_tokens=u["input_tokens"],
+                output_tokens=u["output_tokens"],
+                thinking_tokens=u.get("thinking_tokens"),
+                cache_read_tokens=u.get("cache_read_tokens"),
+                total_tokens=u["total_tokens"],
+                num_turns=parsed["num_turns"],
+                duration_seconds=parsed["duration_seconds"],
+                source_kind="imported",
+                evidence_status="verified",
+                exclusion_reasons=reasons,
+                evidence_ref=rel_ref,
+                evidence_hash=ev_hash,
+                import_id=import_id,
+                notes="Archived prior live NDJSON attempt imported for provenance completeness; excluded from measured cost aggregates.",
+                execution_status="completed",
+                verification_status="not_run",
+                tool_calls_count=tool_m["tool_calls_count"],
+                tool_errors_count=tool_m["tool_errors_count"],
+                max_consecutive_tool_streak=tool_m["max_consecutive_tool_streak"],
+                loop_detected=tool_m["loop_detected"],
+                llm_calls_count=cache_diag["llm_calls_count"],
+                peak_context_tokens=cache_diag["peak_context_tokens"],
+                avg_fresh_input_per_call=cache_diag["avg_fresh_input_per_call"],
+                cache_bust_count=cache_diag["cache_bust_count"],
+                tools_per_llm_call=cache_diag["tools_per_llm_call"],
+                conn=conn,
+            )
+            max_run_index_by_key[run_key] = next_run_idx
+            existing_basenames.add(p.name)
+            existing_imports.add(import_id)
+            imported += 1
 
         return imported
     finally:
