@@ -87,7 +87,7 @@ pip install -r requirements.txt
 pre-commit install
 ```
 
-Run all configured pre-commit hooks (`ruff-check`, `lint-frontmatter`, `dashboard-typecheck`) across the repository:
+Run all configured pre-commit hooks (`ruff-check`, `lint-frontmatter`, `actionlint`, `dashboard-typecheck`, `dashboard-lint`, `dashboard-format`) across the repository:
 ```bash
 python scripts/filter_output.py -- pre-commit run --all-files
 ```
@@ -95,6 +95,13 @@ python scripts/filter_output.py -- pre-commit run --all-files
 ### Local CI Parity Checks
 Run these commands before opening or updating a pull request:
 ```bash
+# GitHub Actions workflow lint (when modifying .github/workflows/)
+docker run --rm -v "$(pwd):/repo" --workdir /repo rhysd/actionlint:1.7.7
+# or, using local actionlint if installed (falls back to the pinned Docker image):
+python scripts/filter_output.py -- python scripts/lint_workflows.py
+# or, if installed locally:
+actionlint
+
 # Python static lint (excludes benchmarks/ and sandbox/ via pyproject.toml)
 python scripts/filter_output.py -- ruff check scripts/ src/ tests/ dashboard/build_data.py
 

@@ -25,6 +25,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Lint GitHub Workflows
+        uses: docker://rhysd/actionlint:1.7.7
+
       - name: Guard Published Snapshot Changes
         if: github.event_name == 'pull_request'
         env:
