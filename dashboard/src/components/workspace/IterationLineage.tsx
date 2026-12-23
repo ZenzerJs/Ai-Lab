@@ -18,6 +18,7 @@ import {
 import { finite, readHashParams, writeHashParams } from "../../lib/workspace";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 import { SegmentedToggleGroup } from "./SegmentedToggleGroup";
+import { SrOnly } from "./SrOnly";
 
 type CostAxisMode = "cost_per_run" | "cost_per_pass";
 
@@ -27,7 +28,7 @@ function pickDefaultModel(cohorts: LineageModelCohort[]): string {
   if (!priced.length) return cohorts[0].model;
   const maxVersions = Math.max(...priced.map((c) => c.points.length));
   const flash = priced.find(
-    (c) => c.model === "gemini-3.8-flash-low" && c.points.length === maxVersions,
+    (c) => c.model === "gemini-3.8-flash-low" && c.points.length === maxVersions
   );
   return flash ? flash.model : priced[0].model;
 }
@@ -40,7 +41,8 @@ function niceTicks(minVal: number, maxVal: number, count = 4): number[] {
 }
 
 function formatAxisX(val: number, hasPricing: boolean): string {
-  if (!hasPricing) return val >= 10 ? Math.round(val).toString() : val.toFixed(1);
+  if (!hasPricing)
+    return val >= 10 ? Math.round(val).toString() : val.toFixed(1);
   if (val >= 1) return `$${val.toFixed(2)}`;
   if (val >= 0.05) return `$${val.toFixed(3)}`;
   return `$${val.toFixed(4)}`;
@@ -48,11 +50,15 @@ function formatAxisX(val: number, hasPricing: boolean): string {
 
 const VERSION_ROLES: Record<string, string> = {
   baseline: "Plain agent prompt with no ICM rules — our reference benchmark.",
-  icm_v1: "Original 5-stage contract with written intake, plan, exec, verify, and retro files.",
-  icm_lite: "Lightweight 1-stage contract for small, single-file tasks (<150 LOC).",
+  icm_v1:
+    "Original 5-stage contract with written intake, plan, exec, verify, and retro files.",
+  icm_lite:
+    "Lightweight 1-stage contract for small, single-file tasks (<150 LOC).",
   icm_v2: "Drops stage-file paperwork and injects a compact AST symbol map.",
-  icm_v3: "Batches reads & edits into a fast 3-turn cadence with a cache-stable prefix.",
-  icm_staged: "Splits planning and editing into two fresh sessions to shed exploration bloat.",
+  icm_v3:
+    "Batches reads & edits into a fast 3-turn cadence with a cache-stable prefix.",
+  icm_staged:
+    "Splits planning and editing into two fresh sessions to shed exploration bloat.",
 };
 
 function buildTakeaway(
@@ -60,23 +66,41 @@ function buildTakeaway(
   baseline: LineagePoint | undefined,
   focus: LineagePoint | undefined,
   paretoSet: Set<string>,
-  hasPricing: boolean,
+  hasPricing: boolean
 ): string {
   const target =
-    cohort.points.find((p) => p.version === "icm_v3" && paretoSet.has(p.version)) ||
-    cohort.points.find((p) => p.version !== "baseline" && paretoSet.has(p.version)) ||
+    cohort.points.find(
+      (p) => p.version === "icm_v3" && paretoSet.has(p.version)
+    ) ||
+    cohort.points.find(
+      (p) => p.version !== "baseline" && paretoSet.has(p.version)
+    ) ||
     focus ||
     cohort.points[cohort.points.length - 1];
   if (!target) return "";
-  const passPct = target.pass_rate != null ? `${(target.pass_rate * 100).toFixed(1)}%` : "—";
+  const passPct =
+    target.pass_rate != null ? `${(target.pass_rate * 100).toFixed(1)}%` : "—";
   if (!baseline || target.version === "baseline") {
     return `${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
   }
   const basePassPct =
-    baseline.pass_rate != null ? `${(baseline.pass_rate * 100).toFixed(1)}%` : "—";
-  if (hasPricing && finite(target.mean_cost_usd) && finite(baseline.mean_cost_usd) && baseline.mean_cost_usd > 0) {
-    const pctDiff = ((target.mean_cost_usd - baseline.mean_cost_usd) / baseline.mean_cost_usd) * 100;
-    const dir = pctDiff <= 0 ? `${Math.abs(pctDiff).toFixed(1)}% cheaper` : `${Math.abs(pctDiff).toFixed(1)}% costlier`;
+    baseline.pass_rate != null
+      ? `${(baseline.pass_rate * 100).toFixed(1)}%`
+      : "—";
+  if (
+    hasPricing &&
+    finite(target.mean_cost_usd) &&
+    finite(baseline.mean_cost_usd) &&
+    baseline.mean_cost_usd > 0
+  ) {
+    const pctDiff =
+      ((target.mean_cost_usd - baseline.mean_cost_usd) /
+        baseline.mean_cost_usd) *
+      100;
+    const dir =
+      pctDiff <= 0
+        ? `${Math.abs(pctDiff).toFixed(1)}% cheaper`
+        : `${Math.abs(pctDiff).toFixed(1)}% costlier`;
     return `Takeaway for ${cohort.model}: ${target.label} averaged ${formatCurrency(target.mean_cost_usd)}/run (${dir} than Baseline's ${formatCurrency(baseline.mean_cost_usd)}) with ${target.passed_count}/${target.n_runs} passes (${passPct} vs Baseline ${basePassPct}, n=${target.n_runs}).`;
   }
   if (finite(target.mean_tools) && finite(baseline.mean_tools)) {
@@ -85,26 +109,30 @@ function buildTakeaway(
   return `Takeaway for ${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
 }
 
-const IterationLineage = memo(function IterationLineage({ data }: { data: DashboardPayload }) {
+const IterationLineage = memo(function IterationLineage({
+  data,
+}: {
+  data: DashboardPayload;
+}) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const cohorts = useMemo(() => resolveLineageModels(data), [data]);
   const pricedCohorts = useMemo(
     () => cohorts.filter((c) => c.hasPricing),
-    [cohorts],
+    [cohorts]
   );
   const unpricedCohorts = useMemo(
     () => cohorts.filter((c) => !c.hasPricing),
-    [cohorts],
+    [cohorts]
   );
   const [showUnpricedCohorts, setShowUnpricedCohorts] = useState<boolean>(
-    () => readHashParams().get("unpriced") === "1",
+    () => readHashParams().get("unpriced") === "1"
   );
   const visibleCohorts = useMemo(
     () =>
       pricedCohorts.length > 0 && !showUnpricedCohorts
         ? pricedCohorts
         : cohorts,
-    [cohorts, pricedCohorts, showUnpricedCohorts],
+    [cohorts, pricedCohorts, showUnpricedCohorts]
   );
   const [selectedModel, setSelectedModel] = useState<string>(() => {
     const requested = readHashParams().get("cohort");
@@ -116,7 +144,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
   const [costAxis, setCostAxis] = useState<CostAxisMode>(() =>
     readHashParams().get("axis") === "cost_per_pass"
       ? "cost_per_pass"
-      : "cost_per_run",
+      : "cost_per_run"
   );
   const [lockedVersion, setLockedVersion] = useState<string | null>(null);
   const [hoveredVersion, setHoveredVersion] = useState<string | null>(null);
@@ -133,7 +161,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
       visibleCohorts.find((c) => c.model === selectedModel) ||
       visibleCohorts[0] ||
       null,
-    [visibleCohorts, selectedModel],
+    [visibleCohorts, selectedModel]
   );
 
   useEffect(() => {
@@ -144,9 +172,9 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
   const hasExplicitParams = useRef(
     Boolean(
       readHashParams().get("cohort") ||
-        readHashParams().get("unpriced") ||
-        readHashParams().get("axis"),
-    ),
+      readHashParams().get("unpriced") ||
+      readHashParams().get("axis")
+    )
   );
   const initialSelection = useRef({
     model: activeCohort?.model,
@@ -203,26 +231,29 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
 
   const paretoSet = computeParetoFrontier(activeCohort.points, xAccessor);
   const edges = lineageEdges(activeCohort.points);
-  const baselinePoint = activeCohort.points.find((p) => p.version === "baseline");
+  const baselinePoint = activeCohort.points.find(
+    (p) => p.version === "baseline"
+  );
 
   const plottedPoints = activeCohort.points.filter(
-    (p) => finite(xAccessor(p)) && finite(p.pass_rate),
+    (p) => finite(xAccessor(p)) && finite(p.pass_rate)
   );
   const omittedZeroPassPoints =
     hasPricing && costAxis === "cost_per_pass"
       ? activeCohort.points.filter(
-          (p) => p.cost_per_passing_patch_usd === null && finite(p.pass_rate),
+          (p) => p.cost_per_passing_patch_usd === null && finite(p.pass_rate)
         )
       : [];
 
   const defaultFocusVersion =
     activeCohort.points.find(
-      (p) => p.version !== "baseline" && paretoSet.has(p.version),
+      (p) => p.version !== "baseline" && paretoSet.has(p.version)
     )?.version ||
     activeCohort.points[activeCohort.points.length - 1]?.version ||
     null;
 
-  const inspectedVersion = hoveredVersion || lockedVersion || defaultFocusVersion;
+  const inspectedVersion =
+    hoveredVersion || lockedVersion || defaultFocusVersion;
   const inspectedPoint =
     activeCohort.points.find((p) => p.version === inspectedVersion) ||
     activeCohort.points[0];
@@ -237,12 +268,18 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
   const rawXs = plottedPoints.map((p) => xAccessor(p) as number);
   const rawMinX = rawXs.length ? Math.min(...rawXs) : 0;
   const rawMaxX = rawXs.length ? Math.max(...rawXs) : 1;
-  const xSpan = Math.max(rawMaxX - rawMinX, rawMaxX * 0.25, hasPricing ? 0.01 : 1);
+  const xSpan = Math.max(
+    rawMaxX - rawMinX,
+    rawMaxX * 0.25,
+    hasPricing ? 0.01 : 1
+  );
   const xMin = Math.max(0, rawMinX - xSpan * 0.14);
   const xMax = rawMaxX + xSpan * 0.14;
 
   const rawYs = plottedPoints.map((p) => (p.pass_rate as number) * 100);
-  const yMin = rawYs.length ? Math.max(0, Math.floor(Math.min(...rawYs) / 10) * 10 - 10) : 0;
+  const yMin = rawYs.length
+    ? Math.max(0, Math.floor(Math.min(...rawYs) / 10) * 10 - 10)
+    : 0;
   const yMax = 100;
 
   const scaleX = (val: number) =>
@@ -250,7 +287,10 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
   const scaleY = (pct: number) =>
     PAD.top + (1 - (pct - yMin) / Math.max(1e-9, yMax - yMin)) * plotH;
 
-  const coordsByVersion = new Map<string, { cx: number; cy: number; point: LineagePoint }>();
+  const coordsByVersion = new Map<
+    string,
+    { cx: number; cy: number; point: LineagePoint }
+  >();
   for (const p of plottedPoints) {
     coordsByVersion.set(p.version, {
       cx: scaleX(xAccessor(p) as number),
@@ -262,7 +302,10 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
   type LabelAnchor = "middle" | "start" | "end";
   type LabelRect = { x1: number; y1: number; x2: number; y2: number };
   const rectsOverlap = (a: LabelRect, b: LabelRect, pad = 0): boolean =>
-    a.x1 - pad < b.x2 && a.x2 + pad > b.x1 && a.y1 - pad < b.y2 && a.y2 + pad > b.y1;
+    a.x1 - pad < b.x2 &&
+    a.x2 + pad > b.x1 &&
+    a.y1 - pad < b.y2 &&
+    a.y2 + pad > b.y1;
 
   const labelPosByVersion = new Map<
     string,
@@ -411,7 +454,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
     (p) =>
       (finite(p.mean_input_tokens) && p.mean_input_tokens > 0) ||
       (finite(p.mean_cache_read_tokens) && p.mean_cache_read_tokens > 0) ||
-      (finite(p.mean_output_tokens) && p.mean_output_tokens > 0),
+      (finite(p.mean_output_tokens) && p.mean_output_tokens > 0)
   );
   const maxBarTotal = Math.max(
     1,
@@ -420,20 +463,25 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
         ? (p.mean_input_tokens || 0) +
           (p.mean_cache_read_tokens || 0) +
           (p.mean_output_tokens || 0)
-        : p.mean_tools || 0,
-    ),
+        : p.mean_tools || 0
+    )
   );
 
   const isRegression = (p: LineagePoint): boolean => {
     if (!baselinePoint || p.version === "baseline") return false;
     const basePass = baselinePoint.pass_rate;
     const pPass = p.pass_rate;
-    const passImproved = finite(basePass) && finite(pPass) ? pPass > basePass + 1e-6 : false;
+    const passImproved =
+      finite(basePass) && finite(pPass) ? pPass > basePass + 1e-6 : false;
     if (hasPricing) {
       const bx = xAccessor(baselinePoint);
       const px = xAccessor(p);
       if (finite(bx) && finite(px)) return px > bx && !passImproved;
-      return finite(p.cost_delta_vs_baseline_pct) && p.cost_delta_vs_baseline_pct > 0 && !passImproved;
+      return (
+        finite(p.cost_delta_vs_baseline_pct) &&
+        p.cost_delta_vs_baseline_pct > 0 &&
+        !passImproved
+      );
     }
     return (
       finite(baselinePoint.mean_tools) &&
@@ -449,7 +497,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
     baselinePoint,
     inspectedPoint,
     paretoSet,
-    hasPricing,
+    hasPricing
   );
 
   return (
@@ -463,13 +511,14 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
             <GitBranch size={13} /> ITERATION LINEAGE &amp; PARETO FRONTIER
           </span>
           <h2 id="lineage-section-title">
-            Harness evolution across {hasPricing ? "spend" : "tool calls"} &amp; pass rate
+            Harness evolution across {hasPricing ? "spend" : "tool calls"} &amp;
+            pass rate
           </h2>
           <p className="lineage-caption">
             <span className="mono">{activeCohort.model}</span>
             {" · "}
-            {activeCohort.totalRuns} live runs · {activeCohort.taskCount} tasks ·{" "}
-            {xAxisLabel}
+            {activeCohort.totalRuns} live runs · {activeCohort.taskCount} tasks
+            · {xAxisLabel}
           </p>
         </div>
 
@@ -534,8 +583,8 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
         <Sparkles size={15} />
         <span>
           <strong>How to read this chart:</strong> Left ={" "}
-          {hasPricing ? "lower cost" : "fewer tool calls"}, up = higher pass rate
-          (dashed frontier marks Pareto-optimal tradeoffs).
+          {hasPricing ? "lower cost" : "fewer tool calls"}, up = higher pass
+          rate (dashed frontier marks Pareto-optimal tradeoffs).
           {takeawayText ? ` ${takeawayText}` : ""}
         </span>
       </div>
@@ -592,7 +641,13 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                 >
                   <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--muted)" />
                 </marker>
-                <linearGradient id={`optimal-zone-${uid}`} x1="0" y1="0" x2="1" y2="1">
+                <linearGradient
+                  id={`optimal-zone-${uid}`}
+                  x1="0"
+                  y1="0"
+                  x2="1"
+                  y2="1"
+                >
                   <stop offset="0%" stopColor="var(--sea)" stopOpacity="0.14" />
                   <stop offset="100%" stopColor="var(--sea)" stopOpacity="0" />
                 </linearGradient>
@@ -601,159 +656,162 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
               <g aria-hidden="true">
                 {/* Hairline grid */}
                 {yTicks.map((yt) => {
-                const y = scaleY(yt);
-                return (
-                  <g key={`y-${yt}`}>
-                    <line
-                      x1={PAD.left}
-                      y1={y}
-                      x2={W - PAD.right}
-                      y2={y}
-                      stroke="var(--line)"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={PAD.left - 8}
-                      y={y + 4}
-                      textAnchor="end"
-                      fill="var(--muted)"
-                      fontSize="10.5"
-                      fontFamily="var(--mono)"
-                    >
-                      {Math.round(yt)}%
-                    </text>
-                  </g>
-                );
-              })}
-              {xTicks.map((xt, idx) => {
-                const x = scaleX(xt);
-                return (
-                  <g key={`x-${idx}`}>
-                    <line
-                      x1={x}
-                      y1={PAD.top}
-                      x2={x}
-                      y2={H - PAD.bottom}
-                      stroke="var(--line)"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={x}
-                      y={H - PAD.bottom + 18}
-                      textAnchor="middle"
-                      fill="var(--muted)"
-                      fontSize="10.5"
-                      fontFamily="var(--mono)"
-                    >
-                      {formatAxisX(xt, hasPricing)}
-                    </text>
-                  </g>
-                );
-              })}
+                  const y = scaleY(yt);
+                  return (
+                    <g key={`y-${yt}`}>
+                      <line
+                        x1={PAD.left}
+                        y1={y}
+                        x2={W - PAD.right}
+                        y2={y}
+                        stroke="var(--line)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={PAD.left - 8}
+                        y={y + 4}
+                        textAnchor="end"
+                        fill="var(--muted)"
+                        fontSize="10.5"
+                        fontFamily="var(--mono)"
+                      >
+                        {Math.round(yt)}%
+                      </text>
+                    </g>
+                  );
+                })}
+                {xTicks.map((xt, idx) => {
+                  const x = scaleX(xt);
+                  return (
+                    <g key={`x-${idx}`}>
+                      <line
+                        x1={x}
+                        y1={PAD.top}
+                        x2={x}
+                        y2={H - PAD.bottom}
+                        stroke="var(--line)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={x}
+                        y={H - PAD.bottom + 18}
+                        textAnchor="middle"
+                        fill="var(--muted)"
+                        fontSize="10.5"
+                        fontFamily="var(--mono)"
+                      >
+                        {formatAxisX(xt, hasPricing)}
+                      </text>
+                    </g>
+                  );
+                })}
 
-              {/* Axis titles */}
-              <text
-                x={PAD.left + plotW / 2}
-                y={H - 8}
-                textAnchor="middle"
-                fill="var(--muted)"
-                fontSize="11"
-                fontFamily="var(--body)"
-                fontWeight="600"
-              >
-                {xAxisLabel}
-              </text>
-              <text
-                x={16}
-                y={PAD.top + plotH / 2}
-                textAnchor="middle"
-                fill="var(--muted)"
-                fontSize="11"
-                fontFamily="var(--body)"
-                fontWeight="600"
-                transform={`rotate(-90 16 ${PAD.top + plotH / 2})`}
-              >
-                Pass rate
-              </text>
-
-              {/* Subtle optimal quadrant glow + crisp sweet-spot pill above plot top */}
-              <rect
-                x={PAD.left}
-                y={PAD.top}
-                width={plotW * 0.36}
-                height={plotH * 0.36}
-                fill={`url(#optimal-zone-${uid})`}
-                pointerEvents="none"
-              />
-              <g transform={`translate(${PAD.left}, ${PAD.top - 24})`} pointerEvents="none">
-                <rect
-                  x="0"
-                  y="0"
-                  width={hasPricing ? 210 : 216}
-                  height="18"
-                  rx="9"
-                  fill="var(--sea-soft)"
-                  stroke="var(--sea)"
-                  strokeOpacity="0.4"
-                />
+                {/* Axis titles */}
                 <text
-                  x="10"
-                  y="12.5"
-                  textAnchor="start"
-                  fill="var(--sea)"
-                  fontSize="9.5"
-                  fontFamily="var(--mono)"
+                  x={PAD.left + plotW / 2}
+                  y={H - 8}
+                  textAnchor="middle"
+                  fill="var(--muted)"
+                  fontSize="11"
+                  fontFamily="var(--body)"
                   fontWeight="600"
                 >
-                  {hasPricing
-                    ? "★ Best: lower cost & higher pass"
-                    : "★ Best: fewer tools & higher pass"}
+                  {xAxisLabel}
                 </text>
-              </g>
+                <text
+                  x={16}
+                  y={PAD.top + plotH / 2}
+                  textAnchor="middle"
+                  fill="var(--muted)"
+                  fontSize="11"
+                  fontFamily="var(--body)"
+                  fontWeight="600"
+                  transform={`rotate(-90 16 ${PAD.top + plotH / 2})`}
+                >
+                  Pass rate
+                </text>
 
-              {/* Pareto frontier dashed envelope */}
-              {frontierPathD && (
-                <path
-                  d={frontierPathD}
-                  fill="none"
-                  stroke="var(--sea)"
-                  strokeWidth="2"
-                  strokeDasharray="6 4"
-                  className="pareto-frontier-path"
+                {/* Subtle optimal quadrant glow + crisp sweet-spot pill above plot top */}
+                <rect
+                  x={PAD.left}
+                  y={PAD.top}
+                  width={plotW * 0.36}
+                  height={plotH * 0.36}
+                  fill={`url(#optimal-zone-${uid})`}
+                  pointerEvents="none"
                 />
-              )}
-
-              {/* Lineage transition arrows */}
-              {edges.map((edge) => {
-                const fromC = coordsByVersion.get(edge.from);
-                const toC = coordsByVersion.get(edge.to);
-                if (!fromC || !toC) return null;
-                const dx = toC.cx - fromC.cx;
-                const dy = toC.cy - fromC.cy;
-                const dist = Math.hypot(dx, dy);
-                if (dist < 1) return null;
-                const offset = 11;
-                const x1 = fromC.cx + (dx / dist) * offset;
-                const y1 = fromC.cy + (dy / dist) * offset;
-                const x2 = toC.cx - (dx / dist) * offset;
-                const y2 = toC.cy - (dy / dist) * offset;
-                const isBranch = edge.kind === "branch";
-                return (
-                  <line
-                    key={`${edge.from}->${edge.to}`}
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke={isBranch ? "var(--muted)" : "var(--iris)"}
-                    strokeWidth={isBranch ? "1.4" : "1.8"}
-                    strokeDasharray={isBranch ? "3 3" : undefined}
-                    strokeOpacity={isBranch ? 0.7 : 0.85}
-                    markerEnd={`url(#${isBranch ? `arrow-branch-${uid}` : `arrow-iris-${uid}`})`}
-                    className="lineage-edge-line"
+                <g
+                  transform={`translate(${PAD.left}, ${PAD.top - 24})`}
+                  pointerEvents="none"
+                >
+                  <rect
+                    x="0"
+                    y="0"
+                    width={hasPricing ? 210 : 216}
+                    height="18"
+                    rx="9"
+                    fill="var(--sea-soft)"
+                    stroke="var(--sea)"
+                    strokeOpacity="0.4"
                   />
-                );
-              })}
+                  <text
+                    x="10"
+                    y="12.5"
+                    textAnchor="start"
+                    fill="var(--sea)"
+                    fontSize="9.5"
+                    fontFamily="var(--mono)"
+                    fontWeight="600"
+                  >
+                    {hasPricing
+                      ? "★ Best: lower cost & higher pass"
+                      : "★ Best: fewer tools & higher pass"}
+                  </text>
+                </g>
+
+                {/* Pareto frontier dashed envelope */}
+                {frontierPathD && (
+                  <path
+                    d={frontierPathD}
+                    fill="none"
+                    stroke="var(--sea)"
+                    strokeWidth="2"
+                    strokeDasharray="6 4"
+                    className="pareto-frontier-path"
+                  />
+                )}
+
+                {/* Lineage transition arrows */}
+                {edges.map((edge) => {
+                  const fromC = coordsByVersion.get(edge.from);
+                  const toC = coordsByVersion.get(edge.to);
+                  if (!fromC || !toC) return null;
+                  const dx = toC.cx - fromC.cx;
+                  const dy = toC.cy - fromC.cy;
+                  const dist = Math.hypot(dx, dy);
+                  if (dist < 1) return null;
+                  const offset = 11;
+                  const x1 = fromC.cx + (dx / dist) * offset;
+                  const y1 = fromC.cy + (dy / dist) * offset;
+                  const x2 = toC.cx - (dx / dist) * offset;
+                  const y2 = toC.cy - (dy / dist) * offset;
+                  const isBranch = edge.kind === "branch";
+                  return (
+                    <line
+                      key={`${edge.from}->${edge.to}`}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke={isBranch ? "var(--muted)" : "var(--iris)"}
+                      strokeWidth={isBranch ? "1.4" : "1.8"}
+                      strokeDasharray={isBranch ? "3 3" : undefined}
+                      strokeOpacity={isBranch ? 0.7 : 0.85}
+                      markerEnd={`url(#${isBranch ? `arrow-branch-${uid}` : `arrow-iris-${uid}`})`}
+                      className="lineage-edge-line"
+                    />
+                  );
+                })}
               </g>
 
               {/* Interactive nodes */}
@@ -791,7 +849,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                     role="button"
                     aria-pressed={lockedVersion === p.version}
                     aria-label={`${p.label}: ${formatPercent(
-                      p.pass_rate != null ? p.pass_rate * 100 : null,
+                      p.pass_rate != null ? p.pass_rate * 100 : null
                     )} pass rate, ${
                       hasPricing
                         ? formatCurrency(xAccessor(p))
@@ -803,14 +861,14 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                     onBlur={() => setHoveredVersion(null)}
                     onClick={() =>
                       setLockedVersion((cur) =>
-                        cur === p.version ? null : p.version,
+                        cur === p.version ? null : p.version
                       )
                     }
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         setLockedVersion((cur) =>
-                          cur === p.version ? null : p.version,
+                          cur === p.version ? null : p.version
                         );
                       }
                     }}
@@ -869,8 +927,8 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
 
           {omittedZeroPassPoints.length > 0 && (
             <p className="lineage-omitted-note">
-              Omitted from Cost / Verified Pass axis (0 verified passes, REP-06):{" "}
-              {omittedZeroPassPoints.map((p) => p.label).join(", ")}
+              Omitted from Cost / Verified Pass axis (0 verified passes,
+              REP-06): {omittedZeroPassPoints.map((p) => p.label).join(", ")}
             </p>
           )}
 
@@ -881,92 +939,97 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
               ariaLive="polite"
               ariaLabel="Selected harness version details"
             >
-              <div className="lineage-readout-body" key={inspectedPoint.version}>
-              <div className="lineage-readout-title">
-                <strong>{inspectedPoint.label}</strong>
-                <div className="lineage-readout-badges">
-                  {paretoSet.has(inspectedPoint.version) && (
-                    <span className="badge badge-green">Pareto optimal</span>
-                  )}
-                  {inspectedPoint.version === "baseline" && (
-                    <span className="badge badge-neutral">Anchor</span>
-                  )}
-                  {isRegression(inspectedPoint) && (
-                    <span className="badge badge-amber">Higher cost</span>
-                  )}
-                </div>
-              </div>
-              <dl className="lineage-readout-grid">
-                <div>
-                  <dt>Pass rate</dt>
-                  <dd className="mono">
-                    {formatPercent(
-                      inspectedPoint.pass_rate != null
-                        ? inspectedPoint.pass_rate * 100
-                        : null,
-                    )}{" "}
-                    ({inspectedPoint.passed_count}/{inspectedPoint.n_runs})
-                  </dd>
-                </div>
-                <div>
-                  <dt>Cost / run</dt>
-                  <dd className="mono">
-                    {formatCurrency(inspectedPoint.mean_cost_usd)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>$/pass</dt>
-                  <dd className="mono">
-                    {formatCurrency(inspectedPoint.cost_per_passing_patch_usd)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Delta vs baseline</dt>
-                  <dd
-                    className={`mono ${
-                      finite(inspectedPoint.cost_delta_vs_baseline_pct)
-                        ? inspectedPoint.cost_delta_vs_baseline_pct <= 0
-                          ? "text-sea"
-                          : "text-rust"
-                        : ""
-                    }`}
-                  >
-                    {formatSignedPercent(
-                      inspectedPoint.cost_delta_vs_baseline_pct,
+              <div
+                className="lineage-readout-body"
+                key={inspectedPoint.version}
+              >
+                <div className="lineage-readout-title">
+                  <strong>{inspectedPoint.label}</strong>
+                  <div className="lineage-readout-badges">
+                    {paretoSet.has(inspectedPoint.version) && (
+                      <span className="badge badge-green">Pareto optimal</span>
                     )}
-                  </dd>
+                    {inspectedPoint.version === "baseline" && (
+                      <span className="badge badge-neutral">Anchor</span>
+                    )}
+                    {isRegression(inspectedPoint) && (
+                      <span className="badge badge-amber">Higher cost</span>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <dt>Avg tools</dt>
-                  <dd className="mono">
-                    {formatDecimal(inspectedPoint.mean_tools)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>LLM calls</dt>
-                  <dd className="mono">
-                    {formatDecimal(inspectedPoint.mean_llm_calls)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Cache hit %</dt>
-                  <dd className="mono">
-                    {inspectedPoint.mean_cache_hit_ratio != null
-                      ? formatPercent(
-                          inspectedPoint.mean_cache_hit_ratio * 100,
-                        )
-                      : "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Cache busts</dt>
-                  <dd className="mono">
-                    {inspectedPoint.total_cache_busts != null
-                      ? String(inspectedPoint.total_cache_busts)
-                      : "—"}
-                  </dd>
-                </div>
-              </dl>
+                <dl className="lineage-readout-grid">
+                  <div>
+                    <dt>Pass rate</dt>
+                    <dd className="mono">
+                      {formatPercent(
+                        inspectedPoint.pass_rate != null
+                          ? inspectedPoint.pass_rate * 100
+                          : null
+                      )}{" "}
+                      ({inspectedPoint.passed_count}/{inspectedPoint.n_runs})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Cost / run</dt>
+                    <dd className="mono">
+                      {formatCurrency(inspectedPoint.mean_cost_usd)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>$/pass</dt>
+                    <dd className="mono">
+                      {formatCurrency(
+                        inspectedPoint.cost_per_passing_patch_usd
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Delta vs baseline</dt>
+                    <dd
+                      className={`mono ${
+                        finite(inspectedPoint.cost_delta_vs_baseline_pct)
+                          ? inspectedPoint.cost_delta_vs_baseline_pct <= 0
+                            ? "text-sea"
+                            : "text-rust"
+                          : ""
+                      }`}
+                    >
+                      {formatSignedPercent(
+                        inspectedPoint.cost_delta_vs_baseline_pct
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Avg tools</dt>
+                    <dd className="mono">
+                      {formatDecimal(inspectedPoint.mean_tools)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>LLM calls</dt>
+                    <dd className="mono">
+                      {formatDecimal(inspectedPoint.mean_llm_calls)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Cache hit %</dt>
+                    <dd className="mono">
+                      {inspectedPoint.mean_cache_hit_ratio != null
+                        ? formatPercent(
+                            inspectedPoint.mean_cache_hit_ratio * 100
+                          )
+                        : "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Cache busts</dt>
+                    <dd className="mono">
+                      {inspectedPoint.total_cache_busts != null
+                        ? String(inspectedPoint.total_cache_busts)
+                        : "—"}
+                    </dd>
+                  </div>
+                </dl>
               </div>
             </LabeledSummaryRegion>
           )}
@@ -1028,7 +1091,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                   onBlur={() => setHoveredVersion(null)}
                   onClick={() =>
                     setLockedVersion((cur) =>
-                      cur === p.version ? null : p.version,
+                      cur === p.version ? null : p.version
                     )
                   }
                 >
@@ -1049,6 +1112,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                   <div
                     className="lineage-bar-track"
                     style={{ width: `${Math.max(4, trackPct)}%` }}
+                    aria-hidden="true"
                   >
                     {hasTokenBars ? (
                       <>
@@ -1082,10 +1146,19 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                       />
                     )}
                   </div>
+                  {hasTokenBars && (
+                    <SrOnly>
+                      {total > 0
+                        ? ` Fresh input ${formatTokens(inp)} (${formatPercent(inpShare)}), Cache read ${formatTokens(cache)} (${formatPercent(cacheShare)}), Output ${formatTokens(out)} (${formatPercent(outShare)}). `
+                        : " No token breakdown available. "}
+                    </SrOnly>
+                  )}
 
                   <div className="lineage-bar-meta mono">
                     <span>{formatDecimal(p.mean_llm_calls)} turns</span>
-                    <span>{formatDecimal(p.mean_tools_per_call)} tools/turn</span>
+                    <span>
+                      {formatDecimal(p.mean_tools_per_call)} tools/turn
+                    </span>
                     <span>
                       {p.mean_cache_hit_ratio != null
                         ? `${formatPercent(p.mean_cache_hit_ratio * 100)} cache hit`
@@ -1120,7 +1193,9 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                 className={`lineage-pill ${active ? "is-active" : ""}`}
                 aria-pressed={active}
                 onClick={() =>
-                  setLockedVersion((cur) => (cur === p.version ? null : p.version))
+                  setLockedVersion((cur) =>
+                    cur === p.version ? null : p.version
+                  )
                 }
               >
                 <span>{p.label}</span>
@@ -1182,7 +1257,9 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
         )}
 
         <details className="lineage-all-versions">
-          <summary>Compare all {activeCohort.points.length} version notes</summary>
+          <summary>
+            Compare all {activeCohort.points.length} version notes
+          </summary>
           <div className="lineage-cards-grid">
             {activeCohort.points.map((p) => {
               const isPareto = paretoSet.has(p.version);
@@ -1203,7 +1280,7 @@ const IterationLineage = memo(function IterationLineage({ data }: { data: Dashbo
                         onBlur={() => setHoveredVersion(null)}
                         onClick={() =>
                           setLockedVersion((cur) =>
-                            cur === p.version ? null : p.version,
+                            cur === p.version ? null : p.version
                           )
                         }
                       >
