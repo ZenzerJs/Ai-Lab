@@ -326,6 +326,40 @@ class TestDashboardBrowserLive:
             "No Refresh button found"
         )
 
+    def test_orbit_motion_toggle_has_stable_name_and_persists(self):
+        from playwright.sync_api import expect
+
+        page = self._page_obj()
+        page.emulate_media(reduced_motion="no-preference")
+        page.goto(f"{BASE_URL}/#overview")
+        page.evaluate("localStorage.removeItem('ai-lab.orbit-motion.v1')")
+        page.reload()
+        toggle = page.get_by_role("button", name="Pause orbit motion", exact=True)
+        orbit = page.locator(".context-orbit")
+        ring = orbit.locator(".orbit-ring-outer")
+
+        try:
+            expect(toggle).to_have_attribute("aria-pressed", "false")
+            expect(ring).to_have_css("animation-play-state", "running")
+            toggle.press("Space")
+            expect(toggle).to_have_attribute("aria-pressed", "true")
+            expect(ring).to_have_css("animation-play-state", "paused")
+            page.reload()
+            expect(toggle).to_have_attribute("aria-pressed", "true")
+            toggle.press("Enter")
+            expect(toggle).to_have_attribute("aria-pressed", "false")
+
+            page.emulate_media(reduced_motion="reduce")
+            expect(toggle).to_be_disabled()
+            expect(toggle).to_have_attribute("aria-pressed", "true")
+            expect(ring).to_have_css("animation-name", "none")
+            page.emulate_media(reduced_motion="no-preference")
+            expect(toggle).to_be_enabled()
+            expect(toggle).to_have_attribute("aria-pressed", "false")
+        finally:
+            page.emulate_media(reduced_motion="no-preference")
+            page.evaluate("localStorage.removeItem('ai-lab.orbit-motion.v1')")
+
     def test_iteration_lineage_and_themed_scrollbars(self):
         page = self._page_obj()
         overview_link = page.locator('a[href="#overview"]')

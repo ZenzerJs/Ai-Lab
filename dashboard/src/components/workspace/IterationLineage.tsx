@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { GitBranch, Layers, Sparkles, TrendingDown } from "lucide-react";
 import { DashboardPayload } from "../../types";
 import {
@@ -85,7 +85,7 @@ function buildTakeaway(
   return `Takeaway for ${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
 }
 
-export default function IterationLineage({ data }: { data: DashboardPayload }) {
+const IterationLineage = memo(function IterationLineage({ data }: { data: DashboardPayload }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const cohorts = useMemo(() => resolveLineageModels(data), [data]);
   const pricedCohorts = useMemo(
@@ -141,8 +141,27 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
     setHoveredVersion(null);
   }, [activeCohort?.model]);
 
+  const hasExplicitParams = useRef(
+    Boolean(
+      readHashParams().get("cohort") ||
+        readHashParams().get("unpriced") ||
+        readHashParams().get("axis"),
+    ),
+  );
+  const initialSelection = useRef({
+    model: activeCohort?.model,
+    unpriced: showUnpricedCohorts,
+    axis: costAxis,
+  });
+
   useEffect(() => {
     if (!activeCohort) return;
+    const changed =
+      activeCohort.model !== initialSelection.current.model ||
+      showUnpricedCohorts !== initialSelection.current.unpriced ||
+      costAxis !== initialSelection.current.axis;
+    if (!hasExplicitParams.current && !changed) return;
+    hasExplicitParams.current = true;
     writeHashParams("overview", {
       cohort: activeCohort.model,
       unpriced: showUnpricedCohorts ? "1" : null,
@@ -1245,4 +1264,6 @@ export default function IterationLineage({ data }: { data: DashboardPayload }) {
       </div>
     </section>
   );
-}
+});
+
+export default IterationLineage;

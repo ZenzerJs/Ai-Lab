@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   ArrowUpRight,
   Braces,
@@ -53,7 +53,7 @@ const sandboxes = [
   },
 ];
 
-export default function Workbench({ active = true }: { active?: boolean }) {
+const Workbench = memo(function Workbench({ active = true }: { active?: boolean }) {
   const [selected, setSelected] = useState(sandboxes[0].id);
   const [arm, setArm] = useState<"governed" | "baseline">("governed");
   const [revision, setRevision] = useState(0);
@@ -177,4 +177,6 @@ export default function Workbench({ active = true }: { active?: boolean }) {
       </section>
     </>
   );
-}
+});
+
+export default Workbench;

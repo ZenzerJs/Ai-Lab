@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -40,7 +40,7 @@ jobs:
           fi
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -65,18 +65,18 @@ jobs:
         id: node
         timeout-minutes: 2
         continue-on-error: true
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Retry Node.js setup without the npm cache
         if: steps.node.outcome == 'failure'
         timeout-minutes: 3
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Run OKF v0.2 Frontmatter Linter
         run: python scripts/lint_frontmatter.py
@@ -101,8 +101,12 @@ jobs:
 
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
+        env:
+          FORMAT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           npm ci --prefer-offline
+          npm run lint
+          npm run format:check
           npm test
 
       - name: Build Dashboard Data & Compile Vite App

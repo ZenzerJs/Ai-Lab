@@ -1,14 +1,17 @@
 import { memo, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronDown, FlaskConical, Search, Sigma } from "lucide-react";
-import { DashboardPayload, RunRecord, TaskSummaryItem } from "../../types";
 import {
-  armNames,
-  experimentNames,
-  finite,
-} from "../../lib/workspace";
+  ArrowUpRight,
+  ChevronDown,
+  FlaskConical,
+  Search,
+  Sigma,
+} from "lucide-react";
+import { DashboardPayload, RunRecord, TaskSummaryItem } from "../../types";
+import { armNames, experimentNames, finite } from "../../lib/workspace";
 import {
   acuTelemetrySummary,
   applyFdrToRows,
+  attachBootstrapCI,
   CostScope,
   isPricedRun,
   matchedArmComparison,
@@ -22,11 +25,18 @@ import {
   scopeRuns,
   suitePairsDetailed,
 } from "../../lib/analytics";
-import { formatArm, formatCurrency, formatSignedPercent, formatTokens } from "../../lib/formatters";
+import {
+  formatArm,
+  formatCurrency,
+  formatSignedPercent,
+  formatTokens,
+} from "../../lib/formatters";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
-const totalTokensMetric = (r: RunRecord) => (finite(r.total_tokens) ? r.total_tokens : null);
-const costMetric = (r: RunRecord) => (isPricedRun(r) ? (r.cost_usd as number) : null);
+const totalTokensMetric = (r: RunRecord) =>
+  finite(r.total_tokens) ? r.total_tokens : null;
+const costMetric = (r: RunRecord) =>
+  isPricedRun(r) ? (r.cost_usd as number) : null;
 
 interface SuiteEffectRow {
   task: TaskSummaryItem;
@@ -44,9 +54,7 @@ function EffectBadges({ stats }: { stats: PairedStats }) {
   return (
     <span className="effect-badges">
       {stats.preliminary ? (
-        <span className="badge badge-amber">
-          preliminary (n={stats.n})
-        </span>
+        <span className="badge badge-amber">preliminary (n={stats.n})</span>
       ) : stats.displayEffectSize ? (
         <span className="badge badge-blue">
           d<sub>z</sub> {dz != null ? Math.abs(dz).toFixed(2) : "—"} ·{" "}
@@ -58,7 +66,9 @@ function EffectBadges({ stats }: { stats: PairedStats }) {
       {fdrSig != null ? (
         <span className={`badge ${fdrSig ? "badge-green" : "badge-amber"}`}>
           {fdrSig ? "FDR significant" : "FDR not significant"}
-          {stats.fdrAdjustedP != null ? ` (q=${stats.fdrAdjustedP.toFixed(3)})` : ""}
+          {stats.fdrAdjustedP != null
+            ? ` (q=${stats.fdrAdjustedP.toFixed(3)})`
+            : ""}
         </span>
       ) : stats.significant === null ? (
         <span className="badge badge-neutral">insufficient pairs</span>
@@ -71,68 +81,107 @@ function EffectBadges({ stats }: { stats: PairedStats }) {
   );
 }
 
-const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) {
+const Analytics = memo(function Analytics({
+  data,
+}: {
+  data: DashboardPayload;
+}) {
   const [scope, setScope] = useState<CostScope>("all");
   const [suiteQuery, setSuiteQuery] = useState("");
   const [showAllEffects, setShowAllEffects] = useState(false);
-  const runs = data.runs || [];
+  const runs = useMemo(() => data.runs || [], [data.runs]);
   const scoped = useMemo(() => scopeRuns(runs, scope), [runs, scope]);
-  const pricedCount = useMemo(
-    () => runs.filter(isPricedRun).length,
-    [runs],
-  );
+  const pricedCount = useMemo(() => runs.filter(isPricedRun).length, [runs]);
   const acuSummary = useMemo(() => acuTelemetrySummary(runs), [runs]);
   const share = useMemo(() => pricedShare(runs), [runs]);
   const primaryMetric = useMemo(() => primaryEffectMetric(share), [share]);
   const families = useMemo(
     () => modelFamilySummaries(runs, scope),
-    [runs, scope],
+    [runs, scope]
   );
   const liteComparison = useMemo(
-    () => matchedArmComparison(data.tasks, "icm_lite", "baseline", scope),
-    [data.tasks, scope],
+    () =>
+      matchedArmComparison(data.tasks, "icm_lite", "baseline", scope, {
+        includeCI: false,
+      }),
+    [data.tasks, scope]
   );
   const { effectRows, totalDroppedPairs, totalHashMismatched } = useMemo(() => {
     const rows: SuiteEffectRow[] = [];
     let dropped = 0;
     let hashMismatched = 0;
     for (const task of data.tasks || []) {
+      const taskArms = armNames(task);
       const rowModel =
         task.model ||
         task.arms.baseline?.model ||
-        armNames(task)
-          .map((n) => task.arms[n]?.model)
-          .find(Boolean) ||
+        taskArms.map((n) => task.arms[n]?.model).find(Boolean) ||
         "";
-      for (const name of armNames(task).filter((n) => n !== "baseline")) {
+      for (const name of taskArms) {
+        if (name === "baseline") continue;
         const cardKey = task.series_id || `${task.task_id}::${rowModel}`;
-        const costMatch = suitePairsDetailed(task, name, costMetric, scope);
-        const tokenMatch = suitePairsDetailed(task, name, totalTokensMetric, scope);
-        const costStats = pairedDiffStats(costMatch.pairs);
-        const tokenStats = pairedDiffStats(tokenMatch.pairs);
-        let chosen: [PairedStats | null, PairMatchResult, "Cost" | "Tokens"];
+        let pairMatch: PairMatchResult;
+        let label: "Cost" | "Tokens";
         if (scope === "priced") {
-          chosen = [costStats, costMatch, "Cost"];
+          pairMatch = suitePairsDetailed(task, name, costMetric, scope);
+          label = "Cost";
         } else if (scope === "unpriced") {
-          chosen = [tokenStats, tokenMatch, "Tokens"];
+          pairMatch = suitePairsDetailed(task, name, totalTokensMetric, scope);
+          label = "Tokens";
         } else if (primaryMetric === "Tokens") {
-          chosen = tokenStats
-            ? [tokenStats, tokenMatch, "Tokens"]
-            : costStats
-              ? [costStats, costMatch, "Cost"]
-              : [null, tokenMatch, "Tokens"];
+          const tokenMatch = suitePairsDetailed(
+            task,
+            name,
+            totalTokensMetric,
+            scope
+          );
+          if (tokenMatch.pairs.length > 0) {
+            pairMatch = tokenMatch;
+            label = "Tokens";
+          } else {
+            const costMatch = suitePairsDetailed(task, name, costMetric, scope);
+            if (costMatch.pairs.length > 0) {
+              pairMatch = costMatch;
+              label = "Cost";
+            } else {
+              pairMatch = tokenMatch;
+              label = "Tokens";
+            }
+          }
         } else {
-          chosen = costStats
-            ? [costStats, costMatch, "Cost"]
-            : tokenStats
-              ? [tokenStats, tokenMatch, "Tokens"]
-              : [null, costMatch, "Cost"];
+          const costMatch = suitePairsDetailed(task, name, costMetric, scope);
+          if (costMatch.pairs.length > 0) {
+            pairMatch = costMatch;
+            label = "Cost";
+          } else {
+            const tokenMatch = suitePairsDetailed(
+              task,
+              name,
+              totalTokensMetric,
+              scope
+            );
+            if (tokenMatch.pairs.length > 0) {
+              pairMatch = tokenMatch;
+              label = "Tokens";
+            } else {
+              pairMatch = costMatch;
+              label = "Cost";
+            }
+          }
         }
-        const [stats, pairMatch, label] = chosen;
         dropped += pairMatch.droppedCount;
         hashMismatched += pairMatch.hashMismatchedCount;
+        const stats = pairedDiffStats(pairMatch.pairs, { includeCI: false });
         if (stats) {
-          rows.push({ task, arm: name, metricLabel: label, stats, pairMatch, cardKey, rowModel });
+          rows.push({
+            task,
+            arm: name,
+            metricLabel: label,
+            stats,
+            pairMatch,
+            cardKey,
+            rowModel,
+          });
         }
       }
     }
@@ -146,21 +195,28 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
       totalHashMismatched: hashMismatched,
     };
   }, [data.tasks, scope, primaryMetric]);
-  const significantCount = effectRows.filter(
-    (r) => r.stats.fdrSignificant === true,
-  ).length;
+  const significantCount = useMemo(
+    () => effectRows.filter((r) => r.stats.fdrSignificant === true).length,
+    [effectRows]
+  );
   const filteredEffects = useMemo(() => {
     const q = suiteQuery.trim().toLowerCase();
     if (!q) return effectRows;
     return effectRows.filter(({ task, arm, rowModel }) =>
       `${task.task_id} ${experimentNames[task.task_id] || ""} ${arm} ${formatArm(arm)} ${rowModel}`
         .toLowerCase()
-        .includes(q),
+        .includes(q)
     );
   }, [effectRows, suiteQuery]);
-  const visibleEffects = showAllEffects
-    ? filteredEffects
-    : filteredEffects.slice(0, 10);
+  const visibleEffects = useMemo(() => {
+    const slice = showAllEffects
+      ? filteredEffects
+      : filteredEffects.slice(0, 10);
+    return slice.map((row) => ({
+      ...row,
+      stats: attachBootstrapCI(row.stats, row.pairMatch.pairs),
+    }));
+  }, [filteredEffects, showAllEffects]);
 
   return (
     <>
@@ -196,11 +252,13 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
             </p>
           </div>
           <div>
-            <strong>Paired Effect Size (d<sub>z</sub>)</strong>
+            <strong>
+              Paired Effect Size (d<sub>z</sub>)
+            </strong>
             <p>
-              Measures how consistent a difference is across matched runs of
-              the same task and repetition, rather than a lucky single run.
-              Suites with fewer than {MIN_PAIRS_FOR_EFFECT} pairs are marked
+              Measures how consistent a difference is across matched runs of the
+              same task and repetition, rather than a lucky single run. Suites
+              with fewer than {MIN_PAIRS_FOR_EFFECT} pairs are marked
               preliminary.
             </p>
           </div>
@@ -236,10 +294,7 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
           {scoped.length} {scoped.length === 1 ? "run" : "runs"} in scope
         </span>
       </div>
-      <section
-        className="ledger-summary"
-        aria-label="Cost coverage summary"
-      >
+      <section className="ledger-summary" aria-label="Cost coverage summary">
         <div>
           <span>Runs in scope</span>
           <strong>{scoped.length}</strong>
@@ -262,9 +317,7 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
         </div>
         <div>
           <span>Priced share</span>
-          <strong>
-            {share != null ? `${share.toFixed(1)}%` : "—"}
-          </strong>
+          <strong>{share != null ? `${share.toFixed(1)}%` : "—"}</strong>
         </div>
       </section>
       <section
@@ -274,19 +327,20 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
         <div className="panel-heading">
           <div>
             <span className="eyebrow">PAIRED EFFECT SIZE</span>
-            <h2 id="suite-effects-title">
-              Per-suite deltas vs baseline
-            </h2>
+            <h2 id="suite-effects-title">Per-suite deltas vs baseline</h2>
             <p>
               Strict pairing on (task_id, model, run_index, evaluator_hash) ·
               primary metric: <strong>{primaryMetric}</strong>
               {primaryMetric === "Tokens" && share != null && share < 100
                 ? ` (priced coverage ${share.toFixed(1)}% < 100%)`
                 : ""}{" "}
-              · Benjamini-Hochberg FDR across suites · unadjusted 95% CIs are exploratory
+              · Benjamini-Hochberg FDR across suites · unadjusted 95% CIs are
+              exploratory
             </p>
           </div>
-          <span className={`badge ${significantCount ? "badge-green" : "badge-neutral"}`}>
+          <span
+            className={`badge ${significantCount ? "badge-green" : "badge-neutral"}`}
+          >
             {effectRows.length} comparisons · {significantCount} FDR significant
             {totalDroppedPairs > 0
               ? ` · ${totalDroppedPairs} dropped (${totalHashMismatched} hash mismatch)`
@@ -334,67 +388,75 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
               </tr>
             </thead>
             <tbody>
-              {visibleEffects.map(({ task, arm, metricLabel: label, stats, pairMatch, cardKey, rowModel }) => (
-                <tr key={`${cardKey}::${arm}`}>
-                  <th scope="row">
-                    {task.task_id}
-                    <span className="cell-subtitle">
-                      {experimentNames[task.task_id] || "Experiment"} ·{" "}
-                      {formatArm(arm)}
-                      {rowModel ? ` · ${rowModel}` : ""}
-                    </span>
-                  </th>
-                  <td>{label}</td>
-                  <td>
-                    n={stats.n}
-                    {pairMatch.droppedCount > 0 && (
+              {visibleEffects.map(
+                ({
+                  task,
+                  arm,
+                  metricLabel: label,
+                  stats,
+                  pairMatch,
+                  cardKey,
+                  rowModel,
+                }) => (
+                  <tr key={`${cardKey}::${arm}`}>
+                    <th scope="row">
+                      {task.task_id}
                       <span className="cell-subtitle">
-                        {pairMatch.droppedCount} dropped
-                        {pairMatch.hashMismatchedCount > 0
-                          ? ` (${pairMatch.hashMismatchedCount} hash mismatch)`
-                          : ""}
+                        {experimentNames[task.task_id] || "Experiment"} ·{" "}
+                        {formatArm(arm)}
+                        {rowModel ? ` · ${rowModel}` : ""}
                       </span>
-                    )}
-                  </td>
-                  <td>
-                    {label === "Cost"
-                      ? `${formatCurrency(stats.meanBaseline)} → ${formatCurrency(stats.meanGoverned)}`
-                      : `${formatTokens(stats.meanBaseline)} → ${formatTokens(stats.meanGoverned)}`}
-                  </td>
-                  <td
-                    className={
-                      stats.meanDeltaPct != null && stats.meanDeltaPct <= 0
-                        ? "text-sea"
-                        : "text-rust"
-                    }
-                  >
-                    {stats.meanDeltaPct != null
-                      ? formatSignedPercent(stats.meanDeltaPct)
-                      : "—"}
-                  </td>
-                  <td>
-                    {stats.ci95
-                      ? `${formatSignedPercent(stats.ci95[0])} to ${formatSignedPercent(stats.ci95[1])}`
-                      : "—"}
-                  </td>
-                  <td>
-                    <EffectBadges stats={stats} />
-                  </td>
-                </tr>
-              ))}
+                    </th>
+                    <td>{label}</td>
+                    <td>
+                      n={stats.n}
+                      {pairMatch.droppedCount > 0 && (
+                        <span className="cell-subtitle">
+                          {pairMatch.droppedCount} dropped
+                          {pairMatch.hashMismatchedCount > 0
+                            ? ` (${pairMatch.hashMismatchedCount} hash mismatch)`
+                            : ""}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {label === "Cost"
+                        ? `${formatCurrency(stats.meanBaseline)} → ${formatCurrency(stats.meanGoverned)}`
+                        : `${formatTokens(stats.meanBaseline)} → ${formatTokens(stats.meanGoverned)}`}
+                    </td>
+                    <td
+                      className={
+                        stats.meanDeltaPct != null && stats.meanDeltaPct <= 0
+                          ? "text-sea"
+                          : "text-rust"
+                      }
+                    >
+                      {stats.meanDeltaPct != null
+                        ? formatSignedPercent(stats.meanDeltaPct)
+                        : "—"}
+                    </td>
+                    <td>
+                      {stats.ci95
+                        ? `${formatSignedPercent(stats.ci95[0])} to ${formatSignedPercent(stats.ci95[1])}`
+                        : "—"}
+                    </td>
+                    <td>
+                      <EffectBadges stats={stats} />
+                    </td>
+                  </tr>
+                )
+              )}
             </tbody>
           </table>
         </div>
         {!effectRows.length && (
-          <p className="empty-inline">
-            No paired runs in this scope.
-          </p>
+          <p className="empty-inline">No paired runs in this scope.</p>
         )}
         <p className="panel-note">
-          Cohen&apos;s d<sub>z</sub> requires n ≥ {MIN_PAIRS_FOR_EFFECT} matched pairs; suites below{" "}
-          {MIN_PAIRS_FOR_EFFECT} pairs are marked preliminary. Significance uses
-          Benjamini-Hochberg FDR across suites; bootstrap 95% CIs are unadjusted
-          and exploratory.
+          Cohen&apos;s d<sub>z</sub> requires n ≥ {MIN_PAIRS_FOR_EFFECT} matched
+          pairs; suites below {MIN_PAIRS_FOR_EFFECT} pairs are marked
+          preliminary. Significance uses Benjamini-Hochberg FDR across suites;
+          bootstrap 95% CIs are unadjusted and exploratory.
         </p>
       </section>
       {liteComparison.sharedTaskIds.length > 0 && (
@@ -409,9 +471,10 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
                 ICM-Lite vs Baseline (matched shared tasks only)
               </h2>
               <p>
-                Restricted to the {liteComparison.sharedTaskIds.length} shared tasks
-                ({liteComparison.sharedTaskIds.join(", ")}) where both arms ran;{" "}
-                {liteComparison.excludedUnsharedTaskCount} unshared baseline tasks excluded.
+                Restricted to the {liteComparison.sharedTaskIds.length} shared
+                tasks ({liteComparison.sharedTaskIds.join(", ")}) where both
+                arms ran; {liteComparison.excludedUnsharedTaskCount} unshared
+                baseline tasks excluded.
               </p>
             </div>
             <span className="badge badge-purple">
@@ -467,17 +530,13 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
         <div className="panel-heading">
           <div>
             <span className="eyebrow">MODEL FAMILIES</span>
-            <h2 id="model-family-title">
-              Breakdown by model family
-            </h2>
+            <h2 id="model-family-title">Breakdown by model family</h2>
             <p>
               Live non-imported runs grouped by vendor prefix; priced totals
               only count cost-complete runs in scope.
             </p>
           </div>
-          <span className="badge badge-purple">
-            {families.length} families
-          </span>
+          <span className="badge badge-purple">{families.length} families</span>
         </div>
         <div
           className="table-scroll"
@@ -504,15 +563,11 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
                 <tr key={f.family}>
                   <th scope="row">{f.family}</th>
                   <td>
-                    <span className="cell-subtitle">
-                      {f.models.join(", ")}
-                    </span>
+                    <span className="cell-subtitle">{f.models.join(", ")}</span>
                   </td>
                   <td>
                     {f.runs}
-                    <span className="cell-subtitle">
-                      {f.pricedRuns} priced
-                    </span>
+                    <span className="cell-subtitle">{f.pricedRuns} priced</span>
                   </td>
                   <td>
                     {f.baselinePassed}/{f.baselineRuns} / {f.governedPassed}/
@@ -560,9 +615,7 @@ const Analytics = memo(function Analytics({ data }: { data: DashboardPayload }) 
           </table>
         </div>
         {!families.length && (
-          <p className="empty-inline">
-            No live runs in this cost scope.
-          </p>
+          <p className="empty-inline">No live runs in this cost scope.</p>
         )}
       </section>
       <p className="panel-note">

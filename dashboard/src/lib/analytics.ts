@@ -50,7 +50,7 @@ export interface AcuTelemetrySummary {
  * ACUs are never converted into synthetic dollar costs.
  */
 export function acuTelemetrySummary(
-  runs: RunRecord[] | undefined,
+  runs: RunRecord[] | undefined
 ): AcuTelemetrySummary {
   const list = runs || [];
   let runsWithAcus = 0;
@@ -69,7 +69,7 @@ export function acuTelemetrySummary(
 
 export function scopeRuns(
   runs: RunRecord[] | undefined,
-  scope: CostScope,
+  scope: CostScope
 ): RunRecord[] {
   const list = runs || [];
   if (scope === "priced") return list.filter(isPricedRun);
@@ -88,7 +88,10 @@ export function pricedShare(runs: RunRecord[] | undefined): number | null {
  * (claude-sonnet-5-5-low → claude, swe-2-max-lightning → swe).
  */
 export function modelFamily(model?: string | null): string {
-  const head = model?.trim().toLowerCase().split(/[-\s_]/)[0];
+  const head = model
+    ?.trim()
+    .toLowerCase()
+    .split(/[-\s_]/)[0];
   return head || "unknown";
 }
 
@@ -121,10 +124,10 @@ const runTokens = (r: RunRecord): number | null =>
 
 export function modelFamilySummaries(
   runs: RunRecord[] | undefined,
-  scope: CostScope = "all",
+  scope: CostScope = "all"
 ): ModelFamilySummary[] {
   const scoped = scopeRuns(runs, scope).filter(
-    (r) => r.source_kind !== "imported",
+    (r) => r.source_kind !== "imported"
   );
   const byFamily = new Map<string, RunRecord[]>();
   for (const run of scoped) {
@@ -146,10 +149,10 @@ export function modelFamilySummaries(
       const base = list.filter((r) => r.arm === "baseline");
       const gov = list.filter((r) => r.arm !== "baseline");
       const meanBaselineTokens = mean(
-        base.map(runTokens).filter((t): t is number => t != null),
+        base.map(runTokens).filter((t): t is number => t != null)
       );
       const meanGovernedTokens = mean(
-        gov.map(runTokens).filter((t): t is number => t != null),
+        gov.map(runTokens).filter((t): t is number => t != null)
       );
       const baselineCostUsd = meanCost(base);
       const governedCostUsd = meanCost(gov);
@@ -235,7 +238,7 @@ export interface MatchedArmComparison {
  */
 export function formatSignedCostChange(
   savingsPct: number | null | undefined,
-  precision = 1,
+  precision = 1
 ): string {
   if (!finite(savingsPct)) return "—";
   if (Math.abs(savingsPct) < 0.05) return `0.${"0".repeat(precision)}% cost`;
@@ -249,7 +252,7 @@ export function formatSignedCostChange(
  * Surface tokens as primary effect metric whenever priced coverage < 100%.
  */
 export function primaryEffectMetric(
-  pricedCoveragePct: number | null,
+  pricedCoveragePct: number | null
 ): "Tokens" | "Cost" {
   if (pricedCoveragePct == null || !Number.isFinite(pricedCoveragePct)) {
     return "Tokens";
@@ -259,14 +262,10 @@ export function primaryEffectMetric(
 
 function logGamma(z: number): number {
   const coeffs = [
-    76.18009172947146,
-    -86.50532032941677,
-    24.01409824083091,
-    -1.231739572450155,
-    0.1208650973866179e-2,
-    -0.5395239384953e-5,
+    76.18009172947146, -86.50532032941678, 24.01409824083091,
+    -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5,
   ];
-  let x = z;
+  const x = z;
   let y = z;
   let tmp = x + 5.5;
   tmp -= (x + 0.5) * Math.log(tmp);
@@ -275,7 +274,7 @@ function logGamma(z: number): number {
     y += 1;
     ser += coeffs[j] / y;
   }
-  return -tmp + Math.log((2.5066282746310005 * ser) / x);
+  return -tmp + Math.log((2.5066282746310007 * ser) / x);
 }
 
 function betacf(a: number, b: number, x: number): number {
@@ -320,7 +319,7 @@ function regularizedIncompleteBeta(a: number, b: number, x: number): number {
       logGamma(a) -
       logGamma(b) +
       a * Math.log(x) +
-      b * Math.log(1 - x),
+      b * Math.log(1 - x)
   );
   if (x < (a + 1) / (a + b + 2)) {
     return (bt * betacf(a, b, x)) / a;
@@ -343,14 +342,15 @@ export function studentTTwoSidedP(tStat: number, df: number): number | null {
  */
 export function benjaminiHochberg(
   pValues: (number | null)[],
-  alpha = 0.05,
+  alpha = 0.05
 ): { qValues: (number | null)[]; significant: (boolean | null)[] } {
   const qValues: (number | null)[] = pValues.map(() => null);
   const significant: (boolean | null)[] = pValues.map(() => null);
   const valid = pValues
     .map((p, idx) => ({ p, idx }))
-    .filter((item): item is { p: number; idx: number } =>
-      item.p != null && Number.isFinite(item.p),
+    .filter(
+      (item): item is { p: number; idx: number } =>
+        item.p != null && Number.isFinite(item.p)
     )
     .sort((a, b) => a.p - b.p);
   const m = valid.length;
@@ -360,7 +360,10 @@ export function benjaminiHochberg(
   for (let i = m - 1; i >= 0; i--) {
     const rank = i + 1;
     const raw = (valid[i].p * m) / rank;
-    adjusted[i] = Math.min(1, i === m - 1 ? raw : Math.min(raw, adjusted[i + 1]));
+    adjusted[i] = Math.min(
+      1,
+      i === m - 1 ? raw : Math.min(raw, adjusted[i + 1])
+    );
   }
   for (let i = 0; i < m; i++) {
     const q = Math.max(0, Math.min(1, adjusted[i]));
@@ -376,11 +379,11 @@ export function benjaminiHochberg(
  */
 export function applyFdrToRows<T extends { stats: PairedStats }>(
   rows: T[],
-  alpha = 0.05,
+  alpha = 0.05
 ): T[] {
   const { qValues, significant } = benjaminiHochberg(
     rows.map((r) => r.stats.pValue),
-    alpha,
+    alpha
   );
   return rows.map((row, idx) => ({
     ...row,
@@ -403,7 +406,7 @@ export function suitePairsDetailed(
   armName: ArmName | string,
   metric: (r: RunRecord) => number | null = (r) =>
     isPricedRun(r) ? (r.cost_usd as number) : null,
-  scope: CostScope = "all",
+  scope: CostScope = "all"
 ): PairMatchResult {
   const pool = (name: string) =>
     scopeRuns(
@@ -411,7 +414,7 @@ export function suitePairsDetailed(
         ...(task.arms[name]?.runs || []),
         ...(task.excluded_runs || []).filter((r) => r.arm === name),
       ].filter((r) => r.source_kind !== "imported"),
-      scope,
+      scope
     );
 
   const normTask = (r: RunRecord) => r.task_id || task.task_id || "";
@@ -496,9 +499,13 @@ export function suitePairs(
   armName: ArmName | string,
   metric: (r: RunRecord) => number | null = (r) =>
     isPricedRun(r) ? (r.cost_usd as number) : null,
-  scope: CostScope = "all",
+  scope: CostScope = "all"
 ): [number, number][] {
   return suitePairsDetailed(task, armName, metric, scope).pairs;
+}
+
+export interface PairedDiffOptions {
+  includeCI?: boolean;
 }
 
 /**
@@ -506,9 +513,11 @@ export function suitePairs(
  * the deterministic bootstrap 95% CI (labeled exploratory unless FDR-adjusted),
  * Cohen's dz on the paired differences (gated at n >= 5 for display via
  * preliminary / displayCohensDz / displayEffectSize), and two-sided paired t p-value.
+ * Pass `{ includeCI: false }` to defer the 2,000-iteration bootstrap until a row is visible.
  */
 export function pairedDiffStats(
   pairs: [number, number][],
+  options: PairedDiffOptions = {}
 ): PairedStats | null {
   const n = pairs.length;
   if (!n) return null;
@@ -537,7 +546,8 @@ export function pairedDiffStats(
       pValue = Math.pow(2, -(n - 1));
     }
   }
-  const ci95 = bootstrapPercentCI(pairs);
+  const includeCI = options.includeCI !== false;
+  const ci95 = includeCI ? bootstrapPercentCI(pairs) : null;
   const significant = ci95 ? ci95[0] > 0 || ci95[1] < 0 : null;
   const abs = cohensDz == null ? null : Math.abs(cohensDz);
   const effectSize: EffectSize | null =
@@ -569,6 +579,24 @@ export function pairedDiffStats(
 }
 
 /**
+ * Lazily computes and attaches the deterministic bootstrap 95% CI and
+ * exploratory significance flag to a PairedStats computed with `includeCI: false`.
+ */
+export function attachBootstrapCI(
+  stats: PairedStats,
+  pairs: [number, number][]
+): PairedStats {
+  if (stats.ci95 !== null || pairs.length < 2) return stats;
+  const ci95 = bootstrapPercentCI(pairs);
+  const significant = ci95 ? ci95[0] > 0 || ci95[1] < 0 : null;
+  return {
+    ...stats,
+    ci95,
+    significant,
+  };
+}
+
+/**
  * Compare targetArm (e.g. icm_lite) against baselineArm ONLY on matched shared
  * (task_id, model) tasks so icm_lite is never pooled against harder multi-file
  * suites that did not run icm_lite.
@@ -578,6 +606,7 @@ export function matchedArmComparison(
   targetArm: ArmName | string = "icm_lite",
   baselineArm: ArmName | string = "baseline",
   scope: CostScope = "all",
+  options: PairedDiffOptions = {}
 ): MatchedArmComparison {
   const list = tasks || [];
   const sharedTasks: TaskSummaryItem[] = [];
@@ -597,11 +626,11 @@ export function matchedArmComparison(
   }
 
   const sharedTaskIds = Array.from(
-    new Set(sharedTasks.map((t) => t.task_id)),
+    new Set(sharedTasks.map((t) => t.task_id))
   ).sort();
   const excludedUnsharedTaskCount = Math.max(
     0,
-    allBaselineTaskIds.size - sharedTaskIds.length,
+    allBaselineTaskIds.size - sharedTaskIds.length
   );
 
   const tokenMetric = (r: RunRecord) => runTokens(r);
@@ -609,7 +638,7 @@ export function matchedArmComparison(
     isPricedRun(r) ? (r.cost_usd as number) : null;
 
   const mergeResults = (
-    metricFn: (r: RunRecord) => number | null,
+    metricFn: (r: RunRecord) => number | null
   ): PairMatchResult => {
     const merged: PairMatchResult = {
       pairs: [],
@@ -640,8 +669,8 @@ export function matchedArmComparison(
     excludedUnsharedTaskCount,
     tokenPairs,
     costPairs,
-    tokenStats: pairedDiffStats(tokenPairs.pairs),
-    costStats: pairedDiffStats(costPairs.pairs),
+    tokenStats: pairedDiffStats(tokenPairs.pairs, options),
+    costStats: pairedDiffStats(costPairs.pairs, options),
   };
 }
 
@@ -652,7 +681,7 @@ export function matchedArmComparison(
 export function crossCheckBenchmarks(
   declaredIds: string[],
   tasks: TaskSummaryItem[] | undefined,
-  runs?: RunRecord[] | undefined,
+  runs?: RunRecord[] | undefined
 ): { task_id: string; measured_runs: number; status: string }[] {
   const counts = new Map<string, number>();
   if (runs && runs.length > 0) {
@@ -728,7 +757,7 @@ const IDEAL_ZONE_ARMS: IdealZoneArm[] = ["icm_lite", "icm_v3", "icm_staged"];
 
 function meanMetric(
   runs: RunRecord[],
-  pick: (run: RunRecord) => number | null | undefined,
+  pick: (run: RunRecord) => number | null | undefined
 ): number | null {
   const vals = runs.map(pick).filter(finite);
   if (vals.length === 0) return null;
@@ -737,13 +766,9 @@ function meanMetric(
 
 function savingsPercent(
   baselineValue: number | null,
-  governedValue: number | null,
+  governedValue: number | null
 ): number | null {
-  if (
-    baselineValue == null ||
-    governedValue == null ||
-    baselineValue <= 0
-  ) {
+  if (baselineValue == null || governedValue == null || baselineValue <= 0) {
     return null;
   }
   return ((baselineValue - governedValue) / baselineValue) * 100;
@@ -754,7 +779,7 @@ function savingsPercent(
  * strictly against Baseline runs in the same series — never across ICM tiers.
  */
 export function computeIdealZoneMetrics(
-  runs: RunRecord[],
+  runs: RunRecord[]
 ): Record<IdealZoneArm, IdealZoneSummary> {
   const bySeries = new Map<string, RunRecord[]>();
   for (const run of runs || []) {
@@ -793,10 +818,10 @@ export function computeIdealZoneMetrics(
     }
 
     const basePassed = baseAll.filter(
-      (r) => r.verification_status === "passed",
+      (r) => r.verification_status === "passed"
     ).length;
     const govPassed = govAll.filter(
-      (r) => r.verification_status === "passed",
+      (r) => r.verification_status === "passed"
     ).length;
     const basePassRate =
       baseAll.length > 0 ? (basePassed / baseAll.length) * 100 : null;
@@ -812,24 +837,27 @@ export function computeIdealZoneMetrics(
     const runCostSavingsPct = savingsPercent(baseMeanCost, govMeanCost);
 
     const pricedBasePassed = pricedBase.filter(
-      (r) => r.verification_status === "passed",
+      (r) => r.verification_status === "passed"
     ).length;
     const pricedGovPassed = pricedGov.filter(
-      (r) => r.verification_status === "passed",
+      (r) => r.verification_status === "passed"
     ).length;
     const baseTotalUsd = pricedBase.reduce(
       (s, r) => s + (finite(r.cost_usd) ? r.cost_usd : 0),
-      0,
+      0
     );
     const govTotalUsd = pricedGov.reduce(
       (s, r) => s + (finite(r.cost_usd) ? r.cost_usd : 0),
-      0,
+      0
     );
     const baseCostPerPass =
       pricedBasePassed > 0 ? baseTotalUsd / pricedBasePassed : null;
     const govCostPerPass =
       pricedGovPassed > 0 ? govTotalUsd / pricedGovPassed : null;
-    const costPerPassSavingsPct = savingsPercent(baseCostPerPass, govCostPerPass);
+    const costPerPassSavingsPct = savingsPercent(
+      baseCostPerPass,
+      govCostPerPass
+    );
 
     const baseMeanTools = meanMetric(baseAll, (r) => r.tool_calls_count);
     const govMeanTools = meanMetric(govAll, (r) => r.tool_calls_count);
@@ -837,7 +865,10 @@ export function computeIdealZoneMetrics(
 
     const baseMeanDuration = meanMetric(baseAll, (r) => r.duration_seconds);
     const govMeanDuration = meanMetric(govAll, (r) => r.duration_seconds);
-    const durationSavingsPct = savingsPercent(baseMeanDuration, govMeanDuration);
+    const durationSavingsPct = savingsPercent(
+      baseMeanDuration,
+      govMeanDuration
+    );
 
     result[arm] = {
       arm,

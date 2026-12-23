@@ -11,6 +11,55 @@ export const destinations: Destination[] = [
   "audit",
 ];
 
+export interface RouteMeta {
+  label: string;
+  titleTemplate: string;
+}
+
+export const DEFAULT_DOCUMENT_TITLE = "AI-Lab — Context, considered.";
+
+export const ROUTE_META: Record<Destination, RouteMeta> = {
+  overview: { label: "Overview", titleTemplate: "{title} — AI-Lab" },
+  tasks: { label: "Experiments", titleTemplate: "{title} — AI-Lab" },
+  analytics: { label: "Deep analytics", titleTemplate: "{title} — AI-Lab" },
+  simulator: { label: "Model simulator", titleTemplate: "{title} — AI-Lab" },
+  sandboxes: { label: "Sandboxes", titleTemplate: "{title} — AI-Lab" },
+  audit: { label: "Evidence ledger", titleTemplate: "{title} — AI-Lab" },
+};
+
+export const HASH_PARAMS_CHANGE_EVENT = "ai-lab:hashparamschange";
+
+export function formatDocumentTitle(
+  destination?: Destination | string,
+  context?: string | null,
+): string {
+  if (!destination || !(destination in ROUTE_META)) {
+    return DEFAULT_DOCUMENT_TITLE;
+  }
+  const meta = ROUTE_META[destination as Destination];
+  const trimmedContext = context?.trim();
+  const viewTitle = trimmedContext
+    ? `${meta.label}: ${trimmedContext}`
+    : meta.label;
+  return meta.titleTemplate.replace("{title}", viewTitle);
+}
+
+export function readRouteContext(
+  destination: Destination,
+  params: URLSearchParams = readHashParams(),
+): string | null {
+  const tab = params.get("tab")?.trim();
+  if (destination === "overview") {
+    const cohort = params.get("cohort")?.trim();
+    if (cohort) return cohort;
+    if (params.get("unpriced") === "1") return "Unpriced cohorts";
+  }
+  if (destination === "audit") {
+    if (params.get("unpriced") === "1") return "Unpriced runs";
+  }
+  return tab || null;
+}
+
 export function readDestination(): Destination {
   if (typeof window === "undefined") return "overview";
   const hash = window.location.hash.slice(1).split("?")[0];
@@ -45,6 +94,13 @@ export function writeHashParams(
   const nextHash = query ? `#${destination}?${query}` : `#${destination}`;
   if (window.location.hash !== nextHash) {
     window.history.replaceState(null, "", nextHash);
+    if (typeof window.dispatchEvent === "function") {
+      const event =
+        typeof CustomEvent === "function"
+          ? new CustomEvent(HASH_PARAMS_CHANGE_EVENT)
+          : ({ type: HASH_PARAMS_CHANGE_EVENT } as Event);
+      window.dispatchEvent(event);
+    }
   }
 }
 
@@ -81,6 +137,13 @@ export function armNames(task: TaskSummaryItem): string[] {
   );
 }
 
+const BOOTSTRAP_CACHE_MAX = 512;
+const bootstrapRefCache = new WeakMap<
+  [number, number][],
+  [number, number] | null
+>();
+const bootstrapValueCache = new Map<string, [number, number] | null>();
+
 // Deterministic paired bootstrap: resamples run pairs (baseline, governed)
 // with a seeded LCG, returning a 95% CI on the percent cost change.
 export function bootstrapPercentCI(
@@ -88,27 +151,59 @@ export function bootstrapPercentCI(
 ): [number, number] | null {
   const n = pairs.length;
   if (n < 2) return null;
-  const baseMean = pairs.reduce((s, [b]) => s + b, 0) / n;
-  if (!baseMean) return null;
+  if (bootstrapRefCache.has(pairs)) {
+    const cached = bootstrapRefCache.get(pairs) ?? null;
+    return cached ? [cached[0], cached[1]] : null;
+  }
+  const bs = new Float64Array(n);
+  const gs = new Float64Array(n);
+  let baseSum = 0;
+  let valueKey = `${n}:`;
+  for (let i = 0; i < n; i++) {
+    const bVal = pairs[i][0];
+    const gVal = pairs[i][1];
+    bs[i] = bVal;
+    gs[i] = gVal;
+    baseSum += bVal;
+    valueKey += `${bVal},${gVal};`;
+  }
+  if (!(baseSum / n)) {
+    bootstrapRefCache.set(pairs, null);
+    return null;
+  }
+  if (bootstrapValueCache.has(valueKey)) {
+    const cached = bootstrapValueCache.get(valueKey) ?? null;
+    bootstrapRefCache.set(pairs, cached);
+    return cached ? [cached[0], cached[1]] : null;
+  }
   let seed = 9 >>> 0;
-  const next = () =>
-    (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
-  const samples: number[] = [];
+  const samples = new Float64Array(2000);
+  let count = 0;
   for (let i = 0; i < 2000; i++) {
     let b = 0,
       g = 0;
     for (let j = 0; j < n; j++) {
-      const k = Math.floor(next() * n);
-      b += pairs[k][0];
-      g += pairs[k][1];
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const k = Math.floor((seed / 4294967296) * n);
+      b += bs[k];
+      g += gs[k];
     }
-    if (b > 0) samples.push(((g / n - b / n) / (b / n)) * 100);
+    if (b > 0) {
+      samples[count++] = ((g / n - b / n) / (b / n)) * 100;
+    }
   }
-  samples.sort((a, b) => a - b);
-  return [
-    samples[Math.floor(0.025 * samples.length)],
-    samples[Math.floor(0.975 * samples.length)],
+  const sorted = samples.subarray(0, count).sort();
+  const result: [number, number] = [
+    sorted[Math.floor(0.025 * count)],
+    sorted[Math.floor(0.975 * count)],
   ];
+  bootstrapRefCache.set(pairs, result);
+  if (bootstrapValueCache.size >= BOOTSTRAP_CACHE_MAX) {
+    const oldestKey = bootstrapValueCache.keys().next().value;
+    if (oldestKey !== undefined) bootstrapValueCache.delete(oldestKey);
+  }
+  bootstrapValueCache.set(valueKey, result);
+  return [result[0], result[1]];
 }
 
 // Strict pairing of comparison-eligible priced runs for one arm vs baseline

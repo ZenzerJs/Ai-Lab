@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { ArrowRight, Layers3 } from "lucide-react";
 import { formatArm, formatCurrency, formatSignedPercent } from "../../lib/formatters";
 import { matchedArmComparison } from "../../lib/analytics";
@@ -6,37 +7,47 @@ import { DashboardPayload } from "../../types";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 /** Routing guidance, deliberately separate from the recorded benchmark results. */
-export default function AdaptiveICM({ data }: { data?: DashboardPayload }) {
-  const liteMatched = data?.tasks
-    ? matchedArmComparison(data.tasks, "icm_lite", "baseline", "all")
-    : null;
-  const armTotals = new Map<string, { runs: number; cost: number; n: number }>();
-  for (const task of data?.tasks || []) {
-    for (const name of armNames(task)) {
-      const arm = task.arms[name];
-      const cur = armTotals.get(name) || { runs: 0, cost: 0, n: 0 };
-      cur.runs +=
-        arm?.scheduled_count ??
-        arm?.evaluated_count ??
-        arm?.n ??
-        arm?.runs?.length ??
-        0;
-      if (finite(arm?.mean_cost_usd) && finite(arm?.cost_complete_n)) {
-        cur.cost += arm.mean_cost_usd * arm.cost_complete_n;
-        cur.n += arm.cost_complete_n;
-      } else if (finite(arm?.mean_cost_usd)) {
-        cur.cost += arm.mean_cost_usd * (arm?.n ?? 0);
-        cur.n += arm?.n ?? 0;
-      }
-      armTotals.set(name, cur);
-    }
-  }
-  const order = ["baseline", "icm", "icm_v2", "icm_v3", "icm_staged", "icm_lite"];
-  const names = Array.from(armTotals.keys()).sort(
-    (a, b) => (order.indexOf(a) === -1 ? 9 : order.indexOf(a)) -
-      (order.indexOf(b) === -1 ? 9 : order.indexOf(b)) ||
-      a.localeCompare(b),
+const AdaptiveICM = memo(function AdaptiveICM({ data }: { data?: DashboardPayload }) {
+  const liteMatched = useMemo(
+    () =>
+      data?.tasks
+        ? matchedArmComparison(data.tasks, "icm_lite", "baseline", "all", {
+            includeCI: false,
+          })
+        : null,
+    [data?.tasks],
   );
+  const { armTotals, names } = useMemo(() => {
+    const totals = new Map<string, { runs: number; cost: number; n: number }>();
+    for (const task of data?.tasks || []) {
+      for (const name of armNames(task)) {
+        const arm = task.arms[name];
+        const cur = totals.get(name) || { runs: 0, cost: 0, n: 0 };
+        cur.runs +=
+          arm?.scheduled_count ??
+          arm?.evaluated_count ??
+          arm?.n ??
+          arm?.runs?.length ??
+          0;
+        if (finite(arm?.mean_cost_usd) && finite(arm?.cost_complete_n)) {
+          cur.cost += arm.mean_cost_usd * arm.cost_complete_n;
+          cur.n += arm.cost_complete_n;
+        } else if (finite(arm?.mean_cost_usd)) {
+          cur.cost += arm.mean_cost_usd * (arm?.n ?? 0);
+          cur.n += arm?.n ?? 0;
+        }
+        totals.set(name, cur);
+      }
+    }
+    const order = ["baseline", "icm", "icm_v2", "icm_v3", "icm_staged", "icm_lite"];
+    const sortedNames = Array.from(totals.keys()).sort(
+      (a, b) =>
+        (order.indexOf(a) === -1 ? 9 : order.indexOf(a)) -
+          (order.indexOf(b) === -1 ? 9 : order.indexOf(b)) ||
+        a.localeCompare(b),
+    );
+    return { armTotals: totals, names: sortedNames };
+  }, [data?.tasks]);
   return (
     <section className="adaptive-icm panel" aria-label="Adaptive ICM routing guidance">
       <div className="adaptive-heading">
@@ -104,4 +115,6 @@ export default function AdaptiveICM({ data }: { data?: DashboardPayload }) {
       )}
     </section>
   );
-}
+});
+
+export default AdaptiveICM;
