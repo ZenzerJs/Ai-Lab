@@ -9,6 +9,7 @@ Gracefully handles empty databases by generating valid schema structures.
 
 import itertools
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -948,6 +949,41 @@ def build_iteration_lineage(
 
 
 _OMITTED_EXPORT_RUN_KEYS = frozenset({"is_eligible", "reporting_category"})
+_JSON_STANDARD_TYPES = frozenset((type(None), bool, int, float, str, list, dict))
+
+
+def _json_values_equal(left: Any, right: Any) -> bool:
+    """Compare JSON-serializable values with exact JSON type semantics."""
+    left_type = type(left)
+    right_type = type(right)
+    if left_type is right_type:
+        if left_type is str or left_type is int or left_type is bool or left is None:
+            return left == right
+        if left_type is float:
+            if left == right:
+                return left != 0.0 or math.copysign(1.0, left) == math.copysign(1.0, right)
+            return math.isnan(left) and math.isnan(right)
+        if left_type is list:
+            return len(left) == len(right) and all(
+                _json_values_equal(a, b) for a, b in zip(left, right)
+            )
+        if left_type is dict:
+            if len(left) != len(right):
+                return False
+            if all(type(k) is str for k in left) and all(type(k) is str for k in right):
+                for key, left_val in left.items():
+                    if key not in right or not _json_values_equal(left_val, right[key]):
+                        return False
+                return True
+            return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
+                right, sort_keys=True, separators=(",", ":")
+            )
+    elif left_type in _JSON_STANDARD_TYPES and right_type in _JSON_STANDARD_TYPES:
+        return False
+
+    return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
+        right, sort_keys=True, separators=(",", ":")
+    )
 
 
 def _normalize_task_run_refs(
@@ -961,10 +997,6 @@ def _normalize_task_run_refs(
         if isinstance(run.get("id"), int) and not isinstance(run["id"], bool)
     }
 
-    def json_value(value: Any) -> str:
-        # Compare JSON values, not Python's equality (which conflates true and 1).
-        return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
     def _to_refs(items: List[Any]) -> List[Any]:
         refs: List[Any] = []
         for item in items:
@@ -976,7 +1008,7 @@ def _normalize_task_run_refs(
                     changed = {
                         key: value
                         for key, value in cleaned.items()
-                        if key not in original or json_value(value) != json_value(original[key])
+                        if key not in original or not _json_values_equal(value, original[key])
                     }
                     removed = [key for key in original if key not in cleaned]
                     refs.append([run_id, changed, removed] if changed or removed else run_id)
