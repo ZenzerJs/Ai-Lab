@@ -1457,15 +1457,17 @@ def _persist_run_lifecycle_events(
     phase1_tool_count: Optional[int] = None,
 ) -> None:
     """Persist start, tool transitions, context_reset, verify, scope telemetry, and rollback events to SQLite."""
+    events: List[Dict[str, Any]] = []
     seq = 1
-    ledger.record_run_event(
-        run_id=run_id,
-        seq=seq,
-        phase="start",
-        status="started",
-        diff_hash=pre_hash,
-        timestamp=start_ts,
-        conn=conn,
+    events.append(
+        {
+            "run_id": run_id,
+            "seq": seq,
+            "phase": "start",
+            "status": "started",
+            "diff_hash": pre_hash,
+            "timestamp": start_ts,
+        }
     )
     split_idx = (
         len(tool_events)
@@ -1474,79 +1476,86 @@ def _persist_run_lifecycle_events(
     )
     for ev in tool_events[:split_idx]:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase=str(ev.get("phase") or "tool"),
-            status=str(ev.get("status") or "DONE"),
-            tool_name=ev.get("tool_name"),
-            target_path=ev.get("target_path"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": str(ev.get("phase") or "tool"),
+                "status": str(ev.get("status") or "DONE"),
+                "tool_name": ev.get("tool_name"),
+                "target_path": ev.get("target_path"),
+            }
         )
     if context_reset is not None:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="context_reset",
-            status=str(context_reset.get("status") or "DONE"),
-            tool_name=str(context_reset.get("tool_name") or "context_reset"),
-            target_path=context_reset.get("target_path"),
-            diff_hash=context_reset.get("diff_hash"),
-            rollback_ref=context_reset.get("rollback_ref"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "context_reset",
+                "status": str(context_reset.get("status") or "DONE"),
+                "tool_name": str(context_reset.get("tool_name") or "context_reset"),
+                "target_path": context_reset.get("target_path"),
+                "diff_hash": context_reset.get("diff_hash"),
+                "rollback_ref": context_reset.get("rollback_ref"),
+            }
         )
     for ev in tool_events[split_idx:]:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase=str(ev.get("phase") or "tool"),
-            status=str(ev.get("status") or "DONE"),
-            tool_name=ev.get("tool_name"),
-            target_path=ev.get("target_path"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": str(ev.get("phase") or "tool"),
+                "status": str(ev.get("status") or "DONE"),
+                "tool_name": ev.get("tool_name"),
+                "target_path": ev.get("target_path"),
+            }
         )
     if verif_status != "not_run":
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="verify",
-            status=verif_status,
-            diff_hash=post_hash,
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "verify",
+                "status": verif_status,
+                "diff_hash": post_hash,
+            }
         )
     if scope is not None:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="scope",
-            status="scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
-            target_path=json.dumps(
-                {
-                    "files_touched": scope.get("files_touched"),
-                    "lines_touched": scope.get("lines_touched"),
-                    "declared_files": scope.get("declared_files"),
-                    "loc_source": scope.get("loc_source"),
-                    "declared_scope": scope.get("declared_scope"),
-                    "actual_scope": scope.get("actual_scope"),
-                }
-            ),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "scope",
+                "status": "scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
+                "target_path": json.dumps(
+                    {
+                        "files_touched": scope.get("files_touched"),
+                        "lines_touched": scope.get("lines_touched"),
+                        "declared_files": scope.get("declared_files"),
+                        "loc_source": scope.get("loc_source"),
+                        "declared_scope": scope.get("declared_scope"),
+                        "actual_scope": scope.get("actual_scope"),
+                    }
+                ),
+            }
         )
     if rolled_back:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="rollback",
-            status="rolled_back",
-            diff_hash=restored_hash,
-            rollback_ref=pre_hash,
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "rollback",
+                "status": "rolled_back",
+                "diff_hash": restored_hash,
+                "rollback_ref": pre_hash,
+            }
         )
+    ledger.record_run_events(events, conn=conn)
 
 
 def execute_run_with_lifecycle(

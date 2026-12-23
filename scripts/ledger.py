@@ -2654,6 +2654,53 @@ def record_run_event(
     return event_id
 
 
+def record_run_events(
+    events: Iterable[Mapping[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+) -> int:
+    """Persist multiple provenance / state-transition events for a run in a single SQLite transaction."""
+    event_list = list(events)
+    if not event_list:
+        return 0
+
+    should_close = False
+    if conn is None:
+        conn = get_connection(db_path)
+        should_close = True
+
+    try:
+        default_ts = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (
+                int(ev["run_id"]),
+                int(ev["seq"]),
+                str(ev["phase"]) if ev["phase"] is not None else None,
+                ev.get("tool_name"),
+                ev.get("target_path"),
+                str(ev["status"]) if ev["status"] is not None else None,
+                ev.get("diff_hash"),
+                ev.get("rollback_ref"),
+                ev.get("timestamp") or default_ts,
+            )
+            for ev in event_list
+        ]
+        with conn:
+            conn.executemany(
+                """
+                INSERT INTO run_events (
+                    run_id, seq, phase, tool_name, target_path,
+                    status, diff_hash, rollback_ref, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        return len(rows)
+    finally:
+        if should_close:
+            conn.close()
+
+
 def get_run_events(
     run_id: int,
     conn: Optional[sqlite3.Connection] = None,
