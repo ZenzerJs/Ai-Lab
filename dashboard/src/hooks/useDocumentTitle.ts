@@ -5,7 +5,7 @@ export { formatDocumentTitle };
 
 export function useDocumentTitle(
   destination?: Destination | string,
-  context?: string | null,
+  context?: string | null
 ): string {
   const title = formatDocumentTitle(destination, context);
 

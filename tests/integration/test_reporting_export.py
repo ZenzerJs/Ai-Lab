@@ -110,17 +110,36 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 
     # Verify counts agreement
     assert payload["cumulative"]["total_runs"] == cum_ledger["total_runs"] == 2
-    assert payload["cumulative"]["fixture_runs_count"] == cum_ledger["fixture_runs_count"] == 1
-    assert payload["cumulative"]["historical_runs_count"] == cum_ledger["historical_runs_count"] == 2  # legacy + incomplete
+    assert (
+        payload["cumulative"]["fixture_runs_count"]
+        == cum_ledger["fixture_runs_count"]
+        == 1
+    )
+    assert (
+        payload["cumulative"]["historical_runs_count"]
+        == cum_ledger["historical_runs_count"]
+        == 2
+    )  # legacy + incomplete
     assert len(payload["runs"]) == 5
 
     # Verify cumulative financial metrics agreement
     assert payload["cumulative"]["has_measured_data"] is True
     assert cum_ledger["has_measured_data"] is True
-    assert payload["cumulative"]["total_baseline_cost_usd"] == cum_ledger["total_baseline_cost_usd"]
-    assert payload["cumulative"]["total_icm_cost_usd"] == cum_ledger["total_icm_cost_usd"]
-    assert payload["cumulative"]["cumulative_savings_usd"] == cum_ledger["cumulative_savings_usd"]
-    assert payload["cumulative"]["cumulative_savings_percent"] == cum_ledger["cumulative_savings_percent"]
+    assert (
+        payload["cumulative"]["total_baseline_cost_usd"]
+        == cum_ledger["total_baseline_cost_usd"]
+    )
+    assert (
+        payload["cumulative"]["total_icm_cost_usd"] == cum_ledger["total_icm_cost_usd"]
+    )
+    assert (
+        payload["cumulative"]["cumulative_savings_usd"]
+        == cum_ledger["cumulative_savings_usd"]
+    )
+    assert (
+        payload["cumulative"]["cumulative_savings_percent"]
+        == cum_ledger["cumulative_savings_percent"]
+    )
 
     # Verify individual run eligibility & classification in export
     runs_by_task = {r["task_id"]: r for r in payload["runs"]}
@@ -210,7 +229,9 @@ def test_exp_02_export_redacts_private_paths_and_secrets(tmp_path: Path):
     nested_input = {
         "unchanged": unchanged_child,
         f"/home/bobjones/key_{github_token}": [
-            {f"api_key={generic_kv_secret}": f"{macos_path} {google_key} {anthropic_key} {openai_proj_key} {github_pat}"},
+            {
+                f"api_key={generic_kv_secret}": f"{macos_path} {google_key} {anthropic_key} {openai_proj_key} {github_pat}"
+            },
             win_path,
         ],
     }
@@ -244,7 +265,9 @@ def test_exp_02_export_redacts_private_paths_and_secrets(tmp_path: Path):
     conn.close()
 
 
-def test_export_data_skips_full_json_rescan_and_memoizes_strings(tmp_path: Path, monkeypatch):
+def test_export_data_skips_full_json_rescan_and_memoizes_strings(
+    tmp_path: Path, monkeypatch
+):
     """
     Regression test: export_data must not pass raw_json to sanitize_export_text,
     sanitize_export_payload must scan each distinct string at most once, and
@@ -309,7 +332,9 @@ def test_export_data_skips_full_json_rescan_and_memoizes_strings(tmp_path: Path,
 
     # raw_json must never be passed to sanitize_export_text
     assert exported_json not in payload_calls
-    assert not any(isinstance(s, str) and s.startswith('{"schema_version":') for s in payload_calls)
+    assert not any(
+        isinstance(s, str) and s.startswith('{"schema_version":') for s in payload_calls
+    )
     # Within export_data's sanitize_export_payload pass, every distinct string is scanned once
     assert len(payload_calls) == len(set(payload_calls))
     # Every run in build_data_payload reused LedgerSnapshot pre-sanitized fields
@@ -412,7 +437,9 @@ def test_exp_icm_subagents_governed_arm_in_timeline_and_cumulative(tmp_path: Pat
     cum = ledger.cumulative_savings(conn=conn)
     assert cum["has_measured_data"] is True
     assert cum["total_runs"] == 2
-    assert cum["cumulative_savings_usd"] is not None and cum["cumulative_savings_usd"] > 0
+    assert (
+        cum["cumulative_savings_usd"] is not None and cum["cumulative_savings_usd"] > 0
+    )
 
     payload = build_data.build_data_payload(db_path=db_file)
     assert payload["has_data"] is True
@@ -855,7 +882,9 @@ def test_ui_05_pricing_simulator_separation_and_accuracy(tmp_path: Path):
     assert "claude-sonnet-5-5" in cascade_models
     assert "gemini-2.5-pro" in cascade_models
 
-    claude_cascade = next(c for c in payload["cascade"] if c["model"] == "claude-sonnet-5-5")
+    claude_cascade = next(
+        c for c in payload["cascade"] if c["model"] == "claude-sonnet-5-5"
+    )
     assert abs(claude_cascade["total_baseline_cost_usd"] - expected_b_cost) < 1e-4
 
     conn.close()
@@ -917,7 +946,9 @@ def test_unmigrated_legacy_database_export_safe_handling(tmp_path: Path):
     assert payload["runs"][0]["is_eligible"] is False
 
 
-def test_processed_runs_and_arm_stats_expose_cache_diagnostics(tmp_path: Path, monkeypatch):
+def test_processed_runs_and_arm_stats_expose_cache_diagnostics(
+    tmp_path: Path, monkeypatch
+):
     """processed_runs and ArmStats expose cache diagnostics and contract metadata cleanly (None when absent)."""
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
     db_file = tmp_path / "cache_diag.db"
@@ -1026,7 +1057,9 @@ def test_processed_runs_and_arm_stats_expose_cache_diagnostics(tmp_path: Path, m
     assert absent_arm_stats["total_cache_busts"] is None
 
 
-def test_iteration_lineage_rep06_zero_passes_and_rep05_zero_baseline(tmp_path: Path, monkeypatch):
+def test_iteration_lineage_rep06_zero_passes_and_rep05_zero_baseline(
+    tmp_path: Path, monkeypatch
+):
     """REP-06: cost_per_passing_patch_usd is None on 0 passes; REP-05: delta is None when baseline cost is 0."""
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
     db_file = tmp_path / "rep_edge.db"
@@ -1110,14 +1143,20 @@ def test_iteration_lineage_rep06_zero_passes_and_rep05_zero_baseline(tmp_path: P
     assert v2["cost_per_passing_patch_usd"] is None
 
 
-def test_iteration_lineage_empty_placeholder_and_secret_redaction(tmp_path: Path, monkeypatch):
+def test_iteration_lineage_empty_placeholder_and_secret_redaction(
+    tmp_path: Path, monkeypatch
+):
     """Empty DB placeholder includes iteration_lineage and payload sanitization redacts secrets."""
     out_file = tmp_path / "placeholder.json"
     monkeypatch.setenv("AI_LAB_DB_PATH", str(tmp_path / "missing.db"))
     monkeypatch.setenv("AI_LAB_OUTPUT_PATH", str(out_file))
     build_data.main()
     placeholder = json.loads(out_file.read_text(encoding="utf-8"))
-    assert placeholder["iteration_lineage"] == {"has_data": False, "versions": [], "contracts": []}
+    assert placeholder["iteration_lineage"] == {
+        "has_data": False,
+        "versions": [],
+        "contracts": [],
+    }
 
     # Secret/private-path redaction across iteration_lineage contracts and run payload
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing_ops.db")
@@ -1223,7 +1262,11 @@ def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
         if isinstance(ref, int):
             return top_runs[ref]
         run_id, overrides, removed = ref
-        return {k: v for k, v in {**top_runs[run_id], **overrides}.items() if k not in removed}
+        return {
+            k: v
+            for k, v in {**top_runs[run_id], **overrides}.items()
+            if k not in removed
+        }
 
     task_entry = exported["tasks"][0]
     for arm_stats in task_entry["arms"].values():

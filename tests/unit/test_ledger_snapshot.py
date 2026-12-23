@@ -34,82 +34,204 @@ def _seed_sample_db(tmp_path: Path) -> Path:
     try:
         ledger.seed_pricing(conn=conn)
 
-        ev1_path, ev1_hash = _write_evidence(tmp_path, "live_t1_base.ndjson", '{"event":"done","arm":"baseline"}\n')
-        ev2_path, ev2_hash = _write_evidence(tmp_path, "live_t1_icm.ndjson", '{"event":"done","arm":"icm"}\n')
-        ev3_path, ev3_hash = _write_evidence(tmp_path, "live_t2_shared.ndjson", '{"event":"done","shared":true}\n')
-        ev_bad_path, _ = _write_evidence(tmp_path, "live_t3_bad.ndjson", '{"event":"tampered"}\n')
+        ev1_path, ev1_hash = _write_evidence(
+            tmp_path, "live_t1_base.ndjson", '{"event":"done","arm":"baseline"}\n'
+        )
+        ev2_path, ev2_hash = _write_evidence(
+            tmp_path, "live_t1_icm.ndjson", '{"event":"done","arm":"icm"}\n'
+        )
+        ev3_path, ev3_hash = _write_evidence(
+            tmp_path, "live_t2_shared.ndjson", '{"event":"done","shared":true}\n'
+        )
+        ev_bad_path, _ = _write_evidence(
+            tmp_path, "live_t3_bad.ndjson", '{"event":"tampered"}\n'
+        )
 
         rows = [
             # Live verified pair with effort-suffixed model (fallback to base_model_id)
             dict(
-                task_id="SNAP-001", arm="baseline", model="claude-sonnet-5-5-high", run_index=1,
-                input_tokens=10000, cache_read_tokens=2000, output_tokens=1500, thinking_tokens=0,
-                total_tokens=13500, num_turns=3, duration_seconds=12.0,
-                source_kind="live", evidence_status="verified", evidence_ref=ev1_path, evidence_hash=ev1_hash,
-                execution_status="completed", verification_status="passed",
-                cost_status="usage_estimate", cost_usd=None, is_simulation=0,
+                task_id="SNAP-001",
+                arm="baseline",
+                model="claude-sonnet-5-5-high",
+                run_index=1,
+                input_tokens=10000,
+                cache_read_tokens=2000,
+                output_tokens=1500,
+                thinking_tokens=0,
+                total_tokens=13500,
+                num_turns=3,
+                duration_seconds=12.0,
+                source_kind="live",
+                evidence_status="verified",
+                evidence_ref=ev1_path,
+                evidence_hash=ev1_hash,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="usage_estimate",
+                cost_usd=None,
+                is_simulation=0,
             ),
             dict(
-                task_id="SNAP-001", arm="icm", model="claude-sonnet-5-5-high", run_index=1,
-                input_tokens=5000, cache_read_tokens=4000, output_tokens=1000, thinking_tokens=0,
-                total_tokens=10000, num_turns=2, duration_seconds=8.0,
-                source_kind="live", evidence_status="verified", evidence_ref=ev2_path, evidence_hash=ev2_hash,
-                execution_status="completed", verification_status="passed",
-                cost_status="usage_estimate", cost_usd=None, is_simulation=0,
+                task_id="SNAP-001",
+                arm="icm",
+                model="claude-sonnet-5-5-high",
+                run_index=1,
+                input_tokens=5000,
+                cache_read_tokens=4000,
+                output_tokens=1000,
+                thinking_tokens=0,
+                total_tokens=10000,
+                num_turns=2,
+                duration_seconds=8.0,
+                source_kind="live",
+                evidence_status="verified",
+                evidence_ref=ev2_path,
+                evidence_hash=ev2_hash,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="usage_estimate",
+                cost_usd=None,
+                is_simulation=0,
             ),
             # Shared evidence file across two runs (should only hash once)
             dict(
-                task_id="SNAP-002", arm="baseline", model="gpt-6.2-sol", run_index=1,
-                input_tokens=8000, cache_read_tokens=1000, output_tokens=1200, thinking_tokens=0,
-                total_tokens=10200, num_turns=2, duration_seconds=9.5,
-                source_kind="live", evidence_status="verified", evidence_ref=ev3_path, evidence_hash=ev3_hash,
-                execution_status="completed", verification_status="passed",
-                cost_status="usage_estimate", cost_usd=None, is_simulation=0,
+                task_id="SNAP-002",
+                arm="baseline",
+                model="gpt-6.2-sol",
+                run_index=1,
+                input_tokens=8000,
+                cache_read_tokens=1000,
+                output_tokens=1200,
+                thinking_tokens=0,
+                total_tokens=10200,
+                num_turns=2,
+                duration_seconds=9.5,
+                source_kind="live",
+                evidence_status="verified",
+                evidence_ref=ev3_path,
+                evidence_hash=ev3_hash,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="usage_estimate",
+                cost_usd=None,
+                is_simulation=0,
             ),
             dict(
-                task_id="SNAP-002", arm="icm", model="gpt-6.2-sol", run_index=1,
-                input_tokens=4000, cache_read_tokens=2000, output_tokens=800, thinking_tokens=0,
-                total_tokens=6800, num_turns=2, duration_seconds=6.5,
-                source_kind="live", evidence_status="verified", evidence_ref=ev3_path, evidence_hash=ev3_hash,
-                execution_status="completed", verification_status="passed",
-                cost_status="usage_estimate", cost_usd=None, is_simulation=0,
+                task_id="SNAP-002",
+                arm="icm",
+                model="gpt-6.2-sol",
+                run_index=1,
+                input_tokens=4000,
+                cache_read_tokens=2000,
+                output_tokens=800,
+                thinking_tokens=0,
+                total_tokens=6800,
+                num_turns=2,
+                duration_seconds=6.5,
+                source_kind="live",
+                evidence_status="verified",
+                evidence_ref=ev3_path,
+                evidence_hash=ev3_hash,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="usage_estimate",
+                cost_usd=None,
+                is_simulation=0,
             ),
             # Partial / incomplete cost run + mismatched evidence hash run
             dict(
-                task_id="SNAP-003", arm="baseline", model="gpt-6.2-sol", run_index=1,
-                input_tokens=6000, cache_read_tokens=0, output_tokens=500, thinking_tokens=0,
-                total_tokens=6500, num_turns=1, duration_seconds=5.0,
-                source_kind="live", evidence_status="verified", evidence_ref=ev1_path, evidence_hash=ev1_hash,
-                execution_status="completed", verification_status="passed",
-                cost_status="incomplete", cost_usd=None, is_simulation=0,
+                task_id="SNAP-003",
+                arm="baseline",
+                model="gpt-6.2-sol",
+                run_index=1,
+                input_tokens=6000,
+                cache_read_tokens=0,
+                output_tokens=500,
+                thinking_tokens=0,
+                total_tokens=6500,
+                num_turns=1,
+                duration_seconds=5.0,
+                source_kind="live",
+                evidence_status="verified",
+                evidence_ref=ev1_path,
+                evidence_hash=ev1_hash,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="incomplete",
+                cost_usd=None,
+                is_simulation=0,
                 exclusion_reasons=json.dumps(["partial_telemetry"]),
             ),
             dict(
-                task_id="SNAP-003", arm="icm", model="gpt-6.2-sol", run_index=1,
-                input_tokens=3000, cache_read_tokens=0, output_tokens=400, thinking_tokens=0,
-                total_tokens=3400, num_turns=1, duration_seconds=4.0,
-                source_kind="live", evidence_status="verified", evidence_ref=ev_bad_path, evidence_hash="0" * 64,
-                execution_status="completed", verification_status="passed",
-                cost_status="usage_estimate", cost_usd=None, is_simulation=0,
+                task_id="SNAP-003",
+                arm="icm",
+                model="gpt-6.2-sol",
+                run_index=1,
+                input_tokens=3000,
+                cache_read_tokens=0,
+                output_tokens=400,
+                thinking_tokens=0,
+                total_tokens=3400,
+                num_turns=1,
+                duration_seconds=4.0,
+                source_kind="live",
+                evidence_status="verified",
+                evidence_ref=ev_bad_path,
+                evidence_hash="0" * 64,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="usage_estimate",
+                cost_usd=None,
+                is_simulation=0,
             ),
             # Fixture run (non-live)
             dict(
-                task_id="SNAP-004", arm="baseline", model="gpt-6.2-sol", run_index=1,
-                input_tokens=1000, cache_read_tokens=0, output_tokens=200, thinking_tokens=0,
-                total_tokens=1200, num_turns=1, duration_seconds=1.0,
-                source_kind="fixture", evidence_status="unverified", evidence_ref=None, evidence_hash=None,
-                execution_status="completed", verification_status="passed",
-                cost_status="usage_estimate", cost_usd=0.01, is_simulation=0,
+                task_id="SNAP-004",
+                arm="baseline",
+                model="gpt-6.2-sol",
+                run_index=1,
+                input_tokens=1000,
+                cache_read_tokens=0,
+                output_tokens=200,
+                thinking_tokens=0,
+                total_tokens=1200,
+                num_turns=1,
+                duration_seconds=1.0,
+                source_kind="fixture",
+                evidence_status="unverified",
+                evidence_ref=None,
+                evidence_hash=None,
+                execution_status="completed",
+                verification_status="passed",
+                cost_status="usage_estimate",
+                cost_usd=0.01,
+                is_simulation=0,
             ),
         ]
 
         cols = [
-            "task_id", "arm", "model", "run_index", "timestamp",
-            "input_tokens", "cache_read_tokens", "output_tokens", "thinking_tokens",
-            "total_tokens", "num_turns", "duration_seconds",
-            "source_kind", "evidence_status", "evidence_ref", "evidence_hash",
-            "execution_status", "verification_status",
-            "cost_status", "cost_usd", "is_simulation", "exclusion_reasons",
+            "task_id",
+            "arm",
+            "model",
+            "run_index",
+            "timestamp",
+            "input_tokens",
+            "cache_read_tokens",
+            "output_tokens",
+            "thinking_tokens",
+            "total_tokens",
+            "num_turns",
+            "duration_seconds",
+            "source_kind",
+            "evidence_status",
+            "evidence_ref",
+            "evidence_hash",
+            "execution_status",
+            "verification_status",
+            "cost_status",
+            "cost_usd",
+            "is_simulation",
+            "exclusion_reasons",
         ]
         placeholders = ",".join("?" for _ in cols)
         for idx, r in enumerate(rows, start=1):
@@ -168,7 +290,9 @@ def test_ledger_snapshot_immutability(tmp_path: Path):
     assert [r.get("is_simulation") for r in snap.runs] == before_sims
 
 
-def test_build_data_payload_sql_query_limit_and_evidence_dedup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_build_data_payload_sql_query_limit_and_evidence_dedup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """build_data_payload must execute only 2 SELECT queries and hash each live evidence file at most once."""
     db_path = _seed_sample_db(tmp_path)
 
@@ -192,8 +316,12 @@ def test_build_data_payload_sql_query_limit_and_evidence_dedup(tmp_path: Path, m
 
     payload = build_data.build_data_payload(db_path=db_path)
 
-    selects = [s.strip() for s in sql_statements if s.strip().upper().startswith("SELECT")]
-    assert len(selects) == 2, f"Expected strictly 2 SELECT queries, got {len(selects)}: {selects}"
+    selects = [
+        s.strip() for s in sql_statements if s.strip().upper().startswith("SELECT")
+    ]
+    assert len(selects) == 2, (
+        f"Expected strictly 2 SELECT queries, got {len(selects)}: {selects}"
+    )
     assert any("FROM pricing" in s for s in selects)
     assert any("FROM runs" in s for s in selects)
 
@@ -210,10 +338,13 @@ def test_snapshot_cascade_parity_all_simulator_models(tmp_path: Path):
     conn = ledger.get_connection(db_path)
     try:
         snap = ledger.LedgerSnapshot.from_connection(conn)
-        ordered_models, hidden_models, show_if_recorded = build_data._load_pricing_display_config()
+        ordered_models, hidden_models, show_if_recorded = (
+            build_data._load_pricing_display_config()
+        )
         recorded_models = {r["model"] for r in snap.runs if r.get("model")}
         sim_models = [
-            p["model"] for p in snap.pricing_rows
+            p["model"]
+            for p in snap.pricing_rows
             if p["model"] not in hidden_models
             or (p["model"] in show_if_recorded and p["model"] in recorded_models)
         ]
@@ -243,8 +374,12 @@ def test_snapshot_cascade_parity_all_simulator_models(tmp_path: Path):
             "projected_savings_100m",
         )
         for model_id in sim_models:
-            standalone_sim = ledger.cumulative_savings(conn=conn, model_override=model_id)
-            snapshot_sim_full = ledger.cumulative_savings(snapshot=snap, model_override=model_id)
+            standalone_sim = ledger.cumulative_savings(
+                conn=conn, model_override=model_id
+            )
+            snapshot_sim_full = ledger.cumulative_savings(
+                snapshot=snap, model_override=model_id
+            )
             snapshot_sim_lite = ledger.cumulative_savings(
                 snapshot=snap,
                 model_override=model_id,
@@ -252,18 +387,24 @@ def test_snapshot_cascade_parity_all_simulator_models(tmp_path: Path):
             )
             assert snapshot_sim_full == standalone_sim
             for key in cascade_keys:
-                assert snapshot_sim_lite[key] == standalone_sim[key], f"Mismatch on {model_id}.{key}"
+                assert snapshot_sim_lite[key] == standalone_sim[key], (
+                    f"Mismatch on {model_id}.{key}"
+                )
     finally:
         conn.close()
 
 
-def test_campaign_report_snapshot_parity_and_zero_rehash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_campaign_report_snapshot_parity_and_zero_rehash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """generate_campaign_report with snapshot must match conn-backed report with 0 SQL and 0 disk hashes."""
     db_path = _seed_sample_db(tmp_path)
     conn = ledger.get_connection(db_path)
     try:
         snap = ledger.LedgerSnapshot.from_connection(conn)
-        baseline_report = campaign.generate_campaign_report(conn=conn, strict_manifest=False)
+        baseline_report = campaign.generate_campaign_report(
+            conn=conn, strict_manifest=False
+        )
 
         val_calls = 0
         orig_validate = ledger.validate_evidence_file
@@ -275,7 +416,9 @@ def test_campaign_report_snapshot_parity_and_zero_rehash(tmp_path: Path, monkeyp
 
         monkeypatch.setattr(ledger, "validate_evidence_file", counted_validate)
 
-        snap_report = campaign.generate_campaign_report(snapshot=snap, strict_manifest=False)
+        snap_report = campaign.generate_campaign_report(
+            snapshot=snap, strict_manifest=False
+        )
         assert val_calls == 0
         assert snap_report == baseline_report
     finally:
@@ -303,53 +446,97 @@ def test_snapshot_reuse_zero_sql_queries(tmp_path: Path):
         conn.close()
 
 
-def test_ledger_snapshot_parallel_validation_parity_and_dedup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_ledger_snapshot_parallel_validation_parity_and_dedup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """Parallel LedgerSnapshot construction must match sequential evaluate_run_provenance and deduplicate by (path, hash)."""
     import threading
 
     runs: List[Dict[str, Any]] = []
     # Create 20 unique valid live evidence files to exercise the parallel ThreadPoolExecutor path
     for i in range(20):
-        ev_path, ev_hash = _write_evidence(tmp_path, f"par_{i:02d}.ndjson", f'{{"event":"done","i":{i}}}\n')
-        runs.append({
-            "id": i + 1,
-            "task_id": f"PAR-{i:03d}",
-            "arm": "baseline" if i % 2 == 0 else "icm",
-            "model": "gpt-6.2-sol",
-            "run_index": 1,
-            "source_kind": "live",
-            "evidence_status": "verified",
-            "evidence_ref": ev_path,
-            "evidence_hash": ev_hash,
-            "is_simulation": 0,
-        })
+        ev_path, ev_hash = _write_evidence(
+            tmp_path, f"par_{i:02d}.ndjson", f'{{"event":"done","i":{i}}}\n'
+        )
+        runs.append(
+            {
+                "id": i + 1,
+                "task_id": f"PAR-{i:03d}",
+                "arm": "baseline" if i % 2 == 0 else "icm",
+                "model": "gpt-6.2-sol",
+                "run_index": 1,
+                "source_kind": "live",
+                "evidence_status": "verified",
+                "evidence_ref": ev_path,
+                "evidence_hash": ev_hash,
+                "is_simulation": 0,
+            }
+        )
 
     # Add duplicate (same path, same hash) -> must NOT trigger an extra validate_evidence_file call
     runs.append({**runs[0], "id": 21, "task_id": "PAR-DUP-SAME-HASH"})
 
     # Add same path with DIFFERENT (tampered) hash -> must validate separately and flag mismatch
-    runs.append({**runs[0], "id": 22, "task_id": "PAR-SAME-PATH-BAD-HASH", "evidence_hash": "0" * 64})
+    runs.append(
+        {
+            **runs[0],
+            "id": 22,
+            "task_id": "PAR-SAME-PATH-BAD-HASH",
+            "evidence_hash": "0" * 64,
+        }
+    )
 
     # Add missing file, missing hash, and fixture runs
-    runs.append({
-        "id": 23, "task_id": "PAR-MISSING-FILE", "arm": "baseline", "model": "gpt-6.2-sol", "run_index": 1,
-        "source_kind": "live", "evidence_status": "verified",
-        "evidence_ref": str(tmp_path / "missing.ndjson"), "evidence_hash": "a" * 64, "is_simulation": 0,
-    })
-    runs.append({
-        "id": 24, "task_id": "PAR-MISSING-HASH", "arm": "baseline", "model": "gpt-6.2-sol", "run_index": 1,
-        "source_kind": "live", "evidence_status": "verified",
-        "evidence_ref": runs[0]["evidence_ref"], "evidence_hash": None, "is_simulation": 0,
-    })
-    runs.append({
-        "id": 25, "task_id": "PAR-FIXTURE", "arm": "baseline", "model": "gpt-6.2-sol", "run_index": 1,
-        "source_kind": "fixture", "evidence_status": "unverified",
-        "evidence_ref": None, "evidence_hash": None, "is_simulation": 0,
-    })
+    runs.append(
+        {
+            "id": 23,
+            "task_id": "PAR-MISSING-FILE",
+            "arm": "baseline",
+            "model": "gpt-6.2-sol",
+            "run_index": 1,
+            "source_kind": "live",
+            "evidence_status": "verified",
+            "evidence_ref": str(tmp_path / "missing.ndjson"),
+            "evidence_hash": "a" * 64,
+            "is_simulation": 0,
+        }
+    )
+    runs.append(
+        {
+            "id": 24,
+            "task_id": "PAR-MISSING-HASH",
+            "arm": "baseline",
+            "model": "gpt-6.2-sol",
+            "run_index": 1,
+            "source_kind": "live",
+            "evidence_status": "verified",
+            "evidence_ref": runs[0]["evidence_ref"],
+            "evidence_hash": None,
+            "is_simulation": 0,
+        }
+    )
+    runs.append(
+        {
+            "id": 25,
+            "task_id": "PAR-FIXTURE",
+            "arm": "baseline",
+            "model": "gpt-6.2-sol",
+            "run_index": 1,
+            "source_kind": "fixture",
+            "evidence_status": "unverified",
+            "evidence_ref": None,
+            "evidence_hash": None,
+            "is_simulation": 0,
+        }
+    )
 
     # Compute sequential reference provenance before monkeypatching
-    expected_approved = [ledger.evaluate_run_provenance(r, capture_policy="approved") for r in runs]
-    expected_permissive = [ledger.evaluate_run_provenance(r, capture_policy="permissive") for r in runs]
+    expected_approved = [
+        ledger.evaluate_run_provenance(r, capture_policy="approved") for r in runs
+    ]
+    expected_permissive = [
+        ledger.evaluate_run_provenance(r, capture_policy="permissive") for r in runs
+    ]
 
     call_lock = threading.Lock()
     val_calls: List[tuple[str, Any]] = []
@@ -377,12 +564,13 @@ def test_ledger_snapshot_parallel_validation_parity_and_dedup(tmp_path: Path, mo
             prov["provenance_valid"] = False  # type: ignore[index]
 
     # Permissive capture_policy parity
-    snap_perm = ledger.LedgerSnapshot(runs=runs, pricing_rows=(), capture_policy="permissive")
+    snap_perm = ledger.LedgerSnapshot(
+        runs=runs, pricing_rows=(), capture_policy="permissive"
+    )
     for run_proxy, expected in zip(snap_perm.runs, expected_permissive):
         prov = snap_perm.get_provenance(run_proxy)
         assert prov is not None
         assert dict(prov) == expected
-
 
 
 def test_validate_evidence_reads_only_bounded_chunks(tmp_path, monkeypatch):

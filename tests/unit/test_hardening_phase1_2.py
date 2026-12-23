@@ -14,6 +14,7 @@ import run_experiment
 # Finding 1: Live paths assert verified evidence without references/hashes
 # ---------------------------------------------------------------------------
 
+
 def test_finding1_live_run_requires_evidence_under_approved_policy(tmp_path: Path):
     """Under approved capture policy, live runs must provide valid evidence references and hashes."""
     db_file = tmp_path / "f1.db"
@@ -37,7 +38,9 @@ def test_finding1_live_run_requires_evidence_under_approved_policy(tmp_path: Pat
 
     # 2. Live run with evidence_ref but missing hash
     evidence_file = tmp_path / "live_evidence.ndjson"
-    evidence_file.write_text('{"event": "start"}\n{"event": "complete"}\n', encoding="utf-8")
+    evidence_file.write_text(
+        '{"event": "start"}\n{"event": "complete"}\n', encoding="utf-8"
+    )
     actual_hash = hashlib.sha256(evidence_file.read_bytes()).hexdigest()
 
     rid2 = ledger.record_run(
@@ -125,7 +128,9 @@ def test_finding1_live_run_requires_evidence_under_approved_policy(tmp_path: Pat
     assert sum_valid["has_measured_data"] is True
 
     # Under legacy permissive policy (if explicitly requested), row1 would be measured:
-    elig1_permissive = ledger.evaluate_run_eligibility(row1, capture_policy="permissive")
+    elig1_permissive = ledger.evaluate_run_eligibility(
+        row1, capture_policy="permissive"
+    )
     assert elig1_permissive["is_eligible"] is True
     assert elig1_permissive["category"] == "measured"
 
@@ -135,6 +140,7 @@ def test_finding1_live_run_requires_evidence_under_approved_policy(tmp_path: Pat
 # ---------------------------------------------------------------------------
 # Finding 2: Workspace preparation deletes paths without ownership checks
 # ---------------------------------------------------------------------------
+
 
 def test_finding2_workspace_manager_and_reset_enforce_ownership(tmp_path: Path):
     """WorkspaceManager and run_experiment.reset_workspace_state must enforce ownership markers."""
@@ -219,6 +225,7 @@ def test_finding2_workspace_manager_and_reset_enforce_ownership(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # Finding 3: Nested cumulative/task run exports bypass top-level sanitization
 # ---------------------------------------------------------------------------
+
 
 def test_finding3_nested_exports_sanitized(tmp_path: Path):
     """Task summaries, cumulative metrics, and exported payloads must sanitize all nested strings."""
@@ -310,29 +317,38 @@ def test_finding3_nested_exports_sanitized(tmp_path: Path):
 # Finding 4: Missing/partial telemetry becomes zero or complete-looking totals
 # ---------------------------------------------------------------------------
 
+
 def test_finding4_telemetry_partial_preservation_and_non_finite_rejection():
     """validate_and_parse_telemetry must reject non-finite numbers, preserve missing fields, and enforce explicit schemas."""
     # 1. Reject NaN / Inf
-    nan_event = json.dumps({
-        "event": "turn",
-        "usage": {"input_tokens": float("nan"), "output_tokens": 100},
-    })
+    nan_event = json.dumps(
+        {
+            "event": "turn",
+            "usage": {"input_tokens": float("nan"), "output_tokens": 100},
+        }
+    )
     with pytest.raises(ValueError, match="cannot be non-finite float"):
         ledger.validate_and_parse_telemetry([nan_event])
 
-    inf_event = json.dumps({
-        "event": "turn",
-        "usage": {"input_tokens": 100, "output_tokens": float("inf")},
-    })
+    inf_event = json.dumps(
+        {
+            "event": "turn",
+            "usage": {"input_tokens": 100, "output_tokens": float("inf")},
+        }
+    )
     with pytest.raises(ValueError, match="cannot be non-finite float"):
         ledger.validate_and_parse_telemetry([inf_event])
 
     # 2. Missing fields remain None, not coerced to 0; adapter_name retained; field_completeness tracked
-    simple_event = json.dumps({
-        "event": "turn",
-        "usage": {"input_tokens": 500, "output_tokens": 50},
-    })
-    parsed = ledger.validate_and_parse_telemetry([simple_event], adapter_name="custom_adapter")
+    simple_event = json.dumps(
+        {
+            "event": "turn",
+            "usage": {"input_tokens": 500, "output_tokens": 50},
+        }
+    )
+    parsed = ledger.validate_and_parse_telemetry(
+        [simple_event], adapter_name="custom_adapter"
+    )
     assert parsed["adapter_name"] == "custom_adapter"
     assert parsed["usage"]["input_tokens"] == 500
     assert parsed["usage"]["output_tokens"] == 50
@@ -345,39 +361,48 @@ def test_finding4_telemetry_partial_preservation_and_non_finite_rejection():
     assert parsed["field_completeness"]["cache_read_tokens"] is False
 
     # 3. Adapter reporting subset does not double count
-    subset_event = json.dumps({
-        "event": "turn",
-        "adapter_name": "subset_adapter",
-        "usage": {
-            "input_tokens": 1000,  # includes cache read
-            "cache_read_tokens": 300,
-            "output_tokens": 100,
-            "cache_accounting": "subset",
-        },
-    })
+    subset_event = json.dumps(
+        {
+            "event": "turn",
+            "adapter_name": "subset_adapter",
+            "usage": {
+                "input_tokens": 1000,  # includes cache read
+                "cache_read_tokens": 300,
+                "output_tokens": 100,
+                "cache_accounting": "subset",
+            },
+        }
+    )
     parsed_subset = ledger.validate_and_parse_telemetry([subset_event])
-    assert parsed_subset["usage"]["total_tokens"] == 1100  # 1000 + 100, not 1000 + 300 + 100
+    assert (
+        parsed_subset["usage"]["total_tokens"] == 1100
+    )  # 1000 + 100, not 1000 + 300 + 100
 
     # 4. Extra counters without explicit schema return None for total tokens
-    extra_event = json.dumps({
-        "event": "turn",
-        "usage": {
-            "input_tokens": 1000,
-            "output_tokens": 100,
-            "cache_read_tokens": 300,
-        },
-    })
+    extra_event = json.dumps(
+        {
+            "event": "turn",
+            "usage": {
+                "input_tokens": 1000,
+                "output_tokens": 100,
+                "cache_read_tokens": 300,
+            },
+        }
+    )
     parsed_no_schema = ledger.validate_and_parse_telemetry([extra_event])
     assert parsed_no_schema["usage"]["total_tokens"] is None
 
     # 5. Extra counters with explicit separate schema are summed properly
-    parsed_separate = ledger.validate_and_parse_telemetry([extra_event], adapter_name="gemini_separate")
+    parsed_separate = ledger.validate_and_parse_telemetry(
+        [extra_event], adapter_name="gemini_separate"
+    )
     assert parsed_separate["usage"]["total_tokens"] == 1400  # 1000 + 100 + 300
 
 
 # ---------------------------------------------------------------------------
 # Finding 5: Measurement and correctness are coupled in evaluate_run_eligibility
 # ---------------------------------------------------------------------------
+
 
 def test_finding5_decoupled_measurement_and_correctness(tmp_path: Path):
     """Failed runs must remain measurable while tracking correctness status independently."""
@@ -436,15 +461,21 @@ def test_finding5_decoupled_measurement_and_correctness(tmp_path: Path):
 # Finding 6: Offline-call counters do not independently enforce no-network invariant
 # ---------------------------------------------------------------------------
 
+
 def test_finding6_network_blocking_in_offline_execution(monkeypatch):
     """Offline execution must actively block network/socket connect calls."""
     adapter = runner.OfflineExecutionAdapter()
 
     # Verify NetworkAccessBlockedError is a subclass of OfflineModeViolationError
-    assert issubclass(runner.NetworkAccessBlockedError, runner.OfflineModeViolationError)
+    assert issubclass(
+        runner.NetworkAccessBlockedError, runner.OfflineModeViolationError
+    )
 
     # 1. Direct block_network test
-    with pytest.raises(runner.NetworkAccessBlockedError, match="Network access is blocked in offline mode"):
+    with pytest.raises(
+        runner.NetworkAccessBlockedError,
+        match="Network access is blocked in offline mode",
+    ):
         with runner.block_network():
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.connect(("8.8.8.8", 53))
@@ -459,13 +490,17 @@ def test_finding6_network_blocking_in_offline_execution(monkeypatch):
         sock.connect(("8.8.8.8", 53))
 
     monkeypatch.setattr(adapter, "assert_zero_provider_calls", connect_during_execution)
-    with pytest.raises(runner.NetworkAccessBlockedError, match="Network access is blocked in offline mode"):
+    with pytest.raises(
+        runner.NetworkAccessBlockedError,
+        match="Network access is blocked in offline mode",
+    ):
         adapter.execute_mock("EXP-001", "baseline")
 
 
 # ---------------------------------------------------------------------------
 # Finding 7: Default pytest discovery excludes tests/exp007 and tests/exp008
 # ---------------------------------------------------------------------------
+
 
 def test_finding7_pytest_ini_and_readme_documentation():
     """pytest.ini and tests/README.md must document the two-tier test suite architecture."""

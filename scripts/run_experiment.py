@@ -47,7 +47,9 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
-DEFAULT_FIXTURES_PATH = WORKSPACE_ROOT / "experiments" / "fixtures" / "mock_stream.ndjson"
+DEFAULT_FIXTURES_PATH = (
+    WORKSPACE_ROOT / "experiments" / "fixtures" / "mock_stream.ndjson"
+)
 DEFAULT_TASKS_DIR = WORKSPACE_ROOT / "experiments" / "tasks"
 
 
@@ -115,13 +117,19 @@ def verify_fairness_invariants(
     errors = []
 
     if model_baseline != model_icm:
-        errors.append(f"Model mismatch invariant failed: baseline='{model_baseline}' vs icm='{model_icm}'")
+        errors.append(
+            f"Model mismatch invariant failed: baseline='{model_baseline}' vs icm='{model_icm}'"
+        )
 
     if prompt_baseline.encode("utf-8") != prompt_icm.encode("utf-8"):
-        errors.append("Exact prompt bytes parity invariant failed between baseline and ICM arms.")
+        errors.append(
+            "Exact prompt bytes parity invariant failed between baseline and ICM arms."
+        )
 
     if runs_per_arm < 1:
-        errors.append(f"Minimum runs per arm violation: required >= 1, requested {runs_per_arm}.")
+        errors.append(
+            f"Minimum runs per arm violation: required >= 1, requested {runs_per_arm}."
+        )
 
     if errors:
         sys.stderr.write("✗ Fairness Invariant Violation(s):\n")
@@ -146,13 +154,21 @@ def reset_workspace_state(target_repo_path: Path) -> None:
     except ValueError:
         is_in_host = False
 
-    if resolved_target == resolved_root or str(resolved_target) == str(resolved_root) or is_in_host:
+    if (
+        resolved_target == resolved_root
+        or str(resolved_target) == str(resolved_root)
+        or is_in_host
+    ):
         # RUN-03: Never run destructive git reset on host checkout or inside host repository
-        print(f"[*] Preserving host checkout in '{target_repo_path}'; destructive git reset barred (RUN-03).")
+        print(
+            f"[*] Preserving host checkout in '{target_repo_path}'; destructive git reset barred (RUN-03)."
+        )
         return
 
     # Finding 2: Arbitrary external-repository cleanup is barred to protect disposable and host isolation
-    print(f"[*] Preserving external repository in '{target_repo_path}'; arbitrary external-repository cleanup barred.")
+    print(
+        f"[*] Preserving external repository in '{target_repo_path}'; arbitrary external-repository cleanup barred."
+    )
     return
 
 
@@ -210,7 +226,9 @@ def execute_dry_run(
                 "arm": arm,
                 "run_index": run_idx,
                 "model": event.get("model", "gemini-2.5-pro"),
-                "timestamp": event.get("timestamp", datetime.now(timezone.utc).isoformat()),
+                "timestamp": event.get(
+                    "timestamp", datetime.now(timezone.utc).isoformat()
+                ),
                 "prompt": event.get("prompt", ""),
             }
 
@@ -223,7 +241,9 @@ def execute_dry_run(
             run_metadata[key]["prompt"] = event["prompt"]
 
     if not runs_events:
-        sys.stderr.write(f"✗ No fixture events matched task ID '{task_id}' in {fixtures_path}\n")
+        sys.stderr.write(
+            f"✗ No fixture events matched task ID '{task_id}' in {fixtures_path}\n"
+        )
         sys.exit(1)
 
     selected_arms = ("baseline", "icm")
@@ -244,7 +264,9 @@ def execute_dry_run(
         icm_runs = [k for k in runs_events if k[0] == "icm"]
 
         if not baseline_runs or not icm_runs:
-            sys.stderr.write("✗ Fixtures must contain both 'baseline' and 'icm' arms.\n")
+            sys.stderr.write(
+                "✗ Fixtures must contain both 'baseline' and 'icm' arms.\n"
+            )
             sys.exit(1)
 
         avail_runs = min(len(baseline_runs), len(icm_runs))
@@ -268,9 +290,13 @@ def execute_dry_run(
             runs_per_arm=runs_per_arm,
         )
 
-    filtered_keys = [k for k in sorted(runs_events) if k[0] in selected_arms and k[1] <= runs_per_arm]
+    filtered_keys = [
+        k for k in sorted(runs_events) if k[0] in selected_arms and k[1] <= runs_per_arm
+    ]
     recorded_run_ids = []
-    print(f"[*] Parsing and storing {len(filtered_keys)} simulated run(s) for task '{task_id}' ({runs_per_arm} per arm)...")
+    print(
+        f"[*] Parsing and storing {len(filtered_keys)} simulated run(s) for task '{task_id}' ({runs_per_arm} per arm)..."
+    )
     for arm in selected_arms:
         ledger.clear_task_runs(task_id, db_path=db_path, arm=arm)
 
@@ -397,7 +423,9 @@ def execute_live_run(
     Captures NDJSON output stream, duration, prompt hash, and verification status.
     """
     # Invariant: starting workspace state reset
-    print(f"[*] Resetting workspace state in '{target_repo_path}' before {arm} run {run_index}...")
+    print(
+        f"[*] Resetting workspace state in '{target_repo_path}' before {arm} run {run_index}..."
+    )
     reset_workspace_state(target_repo_path)
 
     prompt = task["prompt"]
@@ -406,9 +434,13 @@ def execute_live_run(
     if use_mode_contract:
         effective_prompt = build_mode_prompt(prompt, arm, workspace=target_repo_path)
     else:
-        effective_prompt = prompt if arm == "baseline" else (
-            f"Execute the following task strictly conforming to the workspace ICM pipeline "
-            f"(01_intake -> 02_plan -> 03_exec -> 04_verify):\n\n{prompt}"
+        effective_prompt = (
+            prompt
+            if arm == "baseline"
+            else (
+                f"Execute the following task strictly conforming to the workspace ICM pipeline "
+                f"(01_intake -> 02_plan -> 03_exec -> 04_verify):\n\n{prompt}"
+            )
         )
     prompt_hash = hashlib.sha256(effective_prompt.encode("utf-8")).hexdigest()
 
@@ -445,8 +477,12 @@ def execute_live_run(
     duration_seconds = time.time() - start_time
 
     if proc.returncode != 0:
-        err_msg = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-        raise RuntimeError(f"CLI invocation failed with exit code {proc.returncode}: {err_msg}")
+        err_msg = (
+            proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+        )
+        raise RuntimeError(
+            f"CLI invocation failed with exit code {proc.returncode}: {err_msg}"
+        )
 
     raw_bytes = b"".join(stdout_bytes)
     stdout_text = raw_bytes.decode("utf-8", errors="replace")
@@ -484,7 +520,9 @@ def execute_live_run(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="A/B Experiment Runner for Token Usage Benchmarking")
+    parser = argparse.ArgumentParser(
+        description="A/B Experiment Runner for Token Usage Benchmarking"
+    )
     parser.add_argument(
         "--task",
         "-t",
@@ -613,15 +651,27 @@ def main():
     if args.subagents:
         print(f"  Subagents:      {args.subagents}")
     print(f"  Runs Per Arm:   {runs_per_arm}")
-    print(f"  Dry-Run Mode:   {'YES (fixtures only)' if args.dry_run else 'NO (live headless CLI)'}")
+    print(
+        f"  Dry-Run Mode:   {'YES (fixtures only)' if args.dry_run else 'NO (live headless CLI)'}"
+    )
     print("=" * 72)
 
     default_agy = os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe")
-    cli_executable = None if args.dry_run else (shutil.which(args.cli) or shutil.which("agy") or (default_agy if os.path.exists(default_agy) else None))
+    cli_executable = (
+        None
+        if args.dry_run
+        else (
+            shutil.which(args.cli)
+            or shutil.which("agy")
+            or (default_agy if os.path.exists(default_agy) else None)
+        )
+    )
 
     if args.dry_run or not cli_executable:
         if not args.dry_run and not cli_executable:
-            print(f"[*] Live CLI not detected on PATH. Executing simulated telemetry runner for task '{task_id}'...")
+            print(
+                f"[*] Live CLI not detected on PATH. Executing simulated telemetry runner for task '{task_id}'..."
+            )
         if args.clear and arm_to_run == "both":
             ledger.clear_task_runs(task_id, db_path=db_path)
         execute_dry_run(
@@ -635,11 +685,17 @@ def main():
         if arm_to_run in ("baseline", "both"):
             print(f"\n[*] Starting Baseline Arm ({runs_per_arm} runs)...")
             if args.clear:
-                ledger.clear_task_runs(task_id, db_path=db_path, arm="baseline" if arm_to_run != "both" else None)
+                ledger.clear_task_runs(
+                    task_id,
+                    db_path=db_path,
+                    arm="baseline" if arm_to_run != "both" else None,
+                )
             for i in range(1, runs_per_arm + 1):
                 run_idx = get_next_run_index(task_id, "baseline", db_path=db_path)
                 print(f"  → Running Baseline Arm #{run_idx}...")
-                res = execute_live_run(task, "baseline", run_idx, cli_executable, target_repo_path)
+                res = execute_live_run(
+                    task, "baseline", run_idx, cli_executable, target_repo_path
+                )
                 u = res["parsed"]["usage"]
                 ledger.record_run(
                     task_id=task_id,
@@ -665,14 +721,20 @@ def main():
 
         if arm_to_run in ("icm", "icm-subagents", ICM_LITE, ICM_V2, "both"):
             target_gov_arm = "icm" if arm_to_run == "both" else arm_to_run
-            print(f"\n[*] Starting {target_gov_arm.upper()} Arm ({runs_per_arm} runs)...")
+            print(
+                f"\n[*] Starting {target_gov_arm.upper()} Arm ({runs_per_arm} runs)..."
+            )
             if args.clear:
                 ledger.clear_task_runs(task_id, db_path=db_path, arm=target_gov_arm)
             for i in range(1, runs_per_arm + 1):
                 run_idx = get_next_run_index(task_id, target_gov_arm, db_path=db_path)
                 print(f"  → Running {target_gov_arm.upper()} Arm #{run_idx}...")
                 res = execute_live_run(
-                    task, target_gov_arm, run_idx, cli_executable, target_repo_path,
+                    task,
+                    target_gov_arm,
+                    run_idx,
+                    cli_executable,
+                    target_repo_path,
                     use_mode_contract=args.mode is not None,
                 )
                 u = res["parsed"]["usage"]

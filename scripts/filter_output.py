@@ -72,9 +72,9 @@ def extract_failure_context(stdout: str, stderr: str) -> str:
         if in_traceback:
             traceback_lines.append(line)
             # If line is non-indented error name after File lines, traceback ends
-            if re.match(r"^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt):", line) or (
-                line and not line.startswith(" ") and not line.startswith("\t")
-            ):
+            if re.match(
+                r"^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt):", line
+            ) or (line and not line.startswith(" ") and not line.startswith("\t")):
                 in_traceback = False
                 failure_blocks.append("\n".join(traceback_lines))
                 traceback_lines = []
@@ -93,13 +93,21 @@ def extract_failure_context(stdout: str, stderr: str) -> str:
             continue
 
         # Direct assertions, errors, and file/line references
-        if re.search(r"(?:AssertionError|Error|Exception|FAILED|FAILURE|fatal):?", line, re.IGNORECASE):
+        if re.search(
+            r"(?:AssertionError|Error|Exception|FAILED|FAILURE|fatal):?",
+            line,
+            re.IGNORECASE,
+        ):
             failure_blocks.append(line)
         elif re.search(r'File ".*", line \d+', line):
             failure_blocks.append(line)
         elif line.strip().startswith("E   ") or line.strip().startswith(">   "):
             failure_blocks.append(line)
-        elif "fatal error" in line.lower() or "error:" in line.lower() or "err!" in line.lower():
+        elif (
+            "fatal error" in line.lower()
+            or "error:" in line.lower()
+            or "err!" in line.lower()
+        ):
             failure_blocks.append(line)
 
     if traceback_lines:
@@ -126,7 +134,7 @@ def main():
         cmd_args = raw_args[1:]
     elif "--" in raw_args:
         dash_idx = raw_args.index("--")
-        cmd_args = raw_args[dash_idx + 1:]
+        cmd_args = raw_args[dash_idx + 1 :]
     else:
         cmd_args = raw_args
 
@@ -160,7 +168,9 @@ def main():
         sys.exit(0)
     else:
         failure_summary = extract_failure_context(proc.stdout, proc.stderr)
-        sys.stderr.write(f"✗ Command failed with exit code {proc.returncode}: {cmd_display}\n")
+        sys.stderr.write(
+            f"✗ Command failed with exit code {proc.returncode}: {cmd_display}\n"
+        )
         sys.stderr.write(failure_summary + "\n")
         sys.exit(proc.returncode)
 

@@ -18,7 +18,7 @@ export function ThemeToggle() {
     typeof document !== "undefined" &&
     document.documentElement.dataset.theme === "dark"
       ? "dark"
-      : "light",
+      : "light"
   );
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export function ThemeToggle() {
           ? next
           : systemTheme.matches
             ? "dark"
-            : "light",
+            : "light"
       );
     };
     systemTheme.addEventListener("change", onSystemChange);

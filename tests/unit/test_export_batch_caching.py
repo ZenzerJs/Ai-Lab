@@ -53,13 +53,17 @@ def _seed_sample_db(tmp_path: Path):
         ("TASK-D", "baseline", 1, "gemini-2.5-pro", "fixture", 5000, 500, 500),
     ]
 
-    for idx, (tid, arm, ridx, model, source_kind, inp, cache, out) in enumerate(run_specs, start=1):
+    for idx, (tid, arm, ridx, model, source_kind, inp, cache, out) in enumerate(
+        run_specs, start=1
+    ):
         ev_ref = None
         ev_hash = None
         ev_status = "unverified"
         if source_kind == "live":
             ev_file = ev_dir / f"run_{idx}_{tid}_{arm}.json"
-            ev_hash = _write_evidence(ev_file, json.dumps({"run": idx, "task": tid, "arm": arm}))
+            ev_hash = _write_evidence(
+                ev_file, json.dumps({"run": idx, "task": tid, "arm": arm})
+            )
             ev_ref = str(ev_file)
             ev_status = "verified"
             unique_live_evidence.add(ev_ref)
@@ -105,7 +109,9 @@ def test_build_data_payload_bounded_sql_and_single_pass_hashing(tmp_path):
 
     def counted_validate(file_path, expected_hash=None, evidence_cache=None):
         validate_calls.append(str(file_path))
-        return orig_validate(file_path, expected_hash=expected_hash, evidence_cache=evidence_cache)
+        return orig_validate(
+            file_path, expected_hash=expected_hash, evidence_cache=evidence_cache
+        )
 
     sha_calls = []
     orig_sha = hashlib.sha256
@@ -114,12 +120,16 @@ def test_build_data_payload_bounded_sql_and_single_pass_hashing(tmp_path):
         sha_calls.append(1)
         return orig_sha(*args, **kwargs)
 
-    with patch.object(ledger, "get_connection", side_effect=traced_get_conn), \
-         patch.object(ledger, "validate_evidence_file", side_effect=counted_validate), \
-         patch.object(hashlib, "sha256", side_effect=counted_sha):
+    with (
+        patch.object(ledger, "get_connection", side_effect=traced_get_conn),
+        patch.object(ledger, "validate_evidence_file", side_effect=counted_validate),
+        patch.object(hashlib, "sha256", side_effect=counted_sha),
+    ):
         payload = build_data.build_data_payload(db_path=db_path)
 
-    assert len(sql_queries) < 10, f"Expected <10 SQL queries, got {len(sql_queries)}: {sql_queries}"
+    assert len(sql_queries) < 10, (
+        f"Expected <10 SQL queries, got {len(sql_queries)}: {sql_queries}"
+    )
     assert len(validate_calls) == len(unique_live_evidence), (
         f"Expected {len(unique_live_evidence)} validate_evidence_file calls, got {len(validate_calls)}"
     )
@@ -136,7 +146,9 @@ def test_build_data_payload_bounded_sql_and_single_pass_hashing(tmp_path):
     assert payload["campaign"]["has_measured_data"] is True
 
 
-def test_cumulative_savings_does_not_mutate_preloaded_runs_across_simulator_passes(tmp_path):
+def test_cumulative_savings_does_not_mutate_preloaded_runs_across_simulator_passes(
+    tmp_path,
+):
     """Simulator overrides must never mutate preloaded_runs or leak across model passes."""
     db_path, _ = _seed_sample_db(tmp_path)
     conn = ledger.get_connection(db_path)
@@ -178,7 +190,9 @@ def test_cumulative_savings_does_not_mutate_preloaded_runs_across_simulator_pass
     finally:
         conn.close()
 
-    assert raw_runs == snapshot, "preloaded_runs was mutated during cumulative_savings passes"
+    assert raw_runs == snapshot, (
+        "preloaded_runs was mutated during cumulative_savings passes"
+    )
     assert actual["is_simulation"] is False
     assert sim_a["is_simulation"] is True
     assert sim_b["is_simulation"] is True
@@ -200,22 +214,32 @@ def test_pricing_cache_exact_base_fallback_and_declared_autoseed(tmp_path):
         conn.set_trace_callback(queries.append)
 
         # Exact match -> 0 SQL
-        exact = ledger.get_pricing("gemini-2.5-pro", conn=conn, pricing_cache=pricing_cache)
+        exact = ledger.get_pricing(
+            "gemini-2.5-pro", conn=conn, pricing_cache=pricing_cache
+        )
         assert exact["model"] == "gemini-2.5-pro"
 
         # Effort-suffixed fallback -> 0 SQL
-        fallback = ledger.get_pricing("claude-sonnet-5-5-low", conn=conn, pricing_cache=pricing_cache)
+        fallback = ledger.get_pricing(
+            "claude-sonnet-5-5-low", conn=conn, pricing_cache=pricing_cache
+        )
         assert fallback["model"] == "claude-sonnet-5-5"
 
         # Undeclared unknown model -> ValueError with 0 SQL
         with pytest.raises(ValueError):
-            ledger.get_pricing("undeclared-nonexistent-model", conn=conn, pricing_cache=pricing_cache)
+            ledger.get_pricing(
+                "undeclared-nonexistent-model", conn=conn, pricing_cache=pricing_cache
+            )
 
-        assert queries == [], f"Expected 0 SQL queries for cached/undeclared lookups, got {queries}"
+        assert queries == [], (
+            f"Expected 0 SQL queries for cached/undeclared lookups, got {queries}"
+        )
 
         # Missing declared model -> triggers auto-seed and populates cache
         removed = pricing_cache.pop("gemini-2.5-pro")
-        seeded = ledger.get_pricing("gemini-2.5-pro", conn=conn, pricing_cache=pricing_cache)
+        seeded = ledger.get_pricing(
+            "gemini-2.5-pro", conn=conn, pricing_cache=pricing_cache
+        )
         assert seeded["model"] == removed["model"]
         assert "gemini-2.5-pro" in pricing_cache
     finally:
@@ -250,10 +274,18 @@ def test_validate_evidence_file_and_eligibility_cache_hits(tmp_path):
     }
 
     with patch.object(hashlib, "sha256", side_effect=counted_sha):
-        r1 = ledger.validate_evidence_file(ev_file, ev_hash, evidence_cache=evidence_cache)
-        r2 = ledger.validate_evidence_file(ev_file, ev_hash, evidence_cache=evidence_cache)
-        e1 = ledger.evaluate_run_eligibility(run, capture_policy="approved", evidence_cache=evidence_cache)
-        e2 = ledger.evaluate_run_eligibility(run, capture_policy="approved", evidence_cache=evidence_cache)
+        r1 = ledger.validate_evidence_file(
+            ev_file, ev_hash, evidence_cache=evidence_cache
+        )
+        r2 = ledger.validate_evidence_file(
+            ev_file, ev_hash, evidence_cache=evidence_cache
+        )
+        e1 = ledger.evaluate_run_eligibility(
+            run, capture_policy="approved", evidence_cache=evidence_cache
+        )
+        e2 = ledger.evaluate_run_eligibility(
+            run, capture_policy="approved", evidence_cache=evidence_cache
+        )
 
     assert sha_calls == 1
     assert r1 == r2
@@ -263,8 +295,12 @@ def test_validate_evidence_file_and_eligibility_cache_hits(tmp_path):
 
     # Missing file behavior differs between approved and permissive policies
     missing_run = dict(run, evidence_ref=str(tmp_path / "does_not_exist.json"))
-    approved_missing = ledger.evaluate_run_eligibility(missing_run, capture_policy="approved", evidence_cache=evidence_cache)
-    permissive_missing = ledger.evaluate_run_eligibility(missing_run, capture_policy="permissive", evidence_cache=evidence_cache)
+    approved_missing = ledger.evaluate_run_eligibility(
+        missing_run, capture_policy="approved", evidence_cache=evidence_cache
+    )
+    permissive_missing = ledger.evaluate_run_eligibility(
+        missing_run, capture_policy="permissive", evidence_cache=evidence_cache
+    )
     assert approved_missing["provenance_valid"] is False
     assert "evidence_file_missing" in approved_missing["exclusion_reasons"]
     assert permissive_missing["provenance_valid"] is True
@@ -291,7 +327,9 @@ def test_campaign_report_single_pass_empirical_check_and_reused_runs(tmp_path):
             return orig_emp(*args, **kwargs)
 
         evidence_cache = {}
-        with patch.object(campaign, "_is_slot_empirical_measured", side_effect=counted_emp):
+        with patch.object(
+            campaign, "_is_slot_empirical_measured", side_effect=counted_emp
+        ):
             rep = campaign.generate_campaign_report(
                 runs=raw_runs,
                 conn=conn,
@@ -302,7 +340,9 @@ def test_campaign_report_single_pass_empirical_check_and_reused_runs(tmp_path):
     finally:
         conn.close()
 
-    assert queries == [], f"Expected 0 SQL queries when preloaded runs passed, got {queries}"
+    assert queries == [], (
+        f"Expected 0 SQL queries when preloaded runs passed, got {queries}"
+    )
     assert emp_calls <= len(raw_runs), (
         f"Expected at most {len(raw_runs)} _is_slot_empirical_measured calls, got {emp_calls}"
     )

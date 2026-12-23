@@ -18,7 +18,12 @@ import {
   writeHashParams,
 } from "../../lib/workspace";
 import { isPricedRun, pricingSplit } from "../../lib/analytics";
-import { formatArm, formatCurrency, formatPercent, formatTokens } from "../../lib/formatters";
+import {
+  formatArm,
+  formatCurrency,
+  formatPercent,
+  formatTokens,
+} from "../../lib/formatters";
 import { ProviderIcon } from "./ProviderIcon";
 import { AccessibleLabel } from "./SrOnly";
 
@@ -72,7 +77,10 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
   const [source, setSource] = useState("all");
   const [evidence, setEvidence] = useState("all");
   const [cost, setCost] = useState(() => {
-    if (readDestination() === "audit" && readHashParams().get("unpriced") === "1") {
+    if (
+      readDestination() === "audit" &&
+      readHashParams().get("unpriced") === "1"
+    ) {
       return "all";
     }
     return defaultCost;
@@ -98,10 +106,10 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
               (cost === "priced" ? isPricedRun(run) : !isPricedRun(run))) &&
             `${run.id} ${run.task_id} ${run.model} ${run.arm} ${formatArm(run.arm)} ${run.evidence_ref || ""} ${run.notes || ""}`
               .toLowerCase()
-              .includes(query.toLowerCase()),
+              .includes(query.toLowerCase())
         )
         .sort((a, b) => (ascending ? a.id - b.id : b.id - a.id)),
-    [runs, query, task, model, arm, source, evidence, cost, ascending],
+    [runs, query, task, model, arm, source, evidence, cost, ascending]
   );
   const pages = Math.max(1, Math.ceil(filtered.length / 10));
   const currentPage = Math.min(page, pages);
@@ -189,10 +197,18 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                   {
                     generated_at: data.generated_at,
                     build_identity: data.build_identity,
-                    filters: { query, task, model, arm, source, evidence, cost },
+                    filters: {
+                      query,
+                      task,
+                      model,
+                      arm,
+                      source,
+                      evidence,
+                      cost,
+                    },
                     runs: filtered,
                   },
-                  "ai-lab-evidence.json",
+                  "ai-lab-evidence.json"
                 );
                 setExported(true);
               }}
@@ -299,11 +315,21 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                 <th scope="col">Experiment / model</th>
                 <th scope="col">Arm / source</th>
                 <th scope="col">Contract</th>
-                <th scope="col" className="num-col">Input tokens</th>
-                <th scope="col" className="num-col">LLM Calls</th>
-                <th scope="col" className="num-col">Cache Hit %</th>
-                <th scope="col" className="num-col">Cache Busts</th>
-                <th scope="col" className="num-col">Cost</th>
+                <th scope="col" className="num-col">
+                  Input tokens
+                </th>
+                <th scope="col" className="num-col">
+                  LLM Calls
+                </th>
+                <th scope="col" className="num-col">
+                  Cache Hit %
+                </th>
+                <th scope="col" className="num-col">
+                  Cache Busts
+                </th>
+                <th scope="col" className="num-col">
+                  Cost
+                </th>
                 <th scope="col">Evidence</th>
                 <th scope="col">Details</th>
               </tr>
@@ -314,137 +340,160 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                   finite(run.input_tokens) &&
                   finite(run.cache_read_tokens) &&
                   run.input_tokens + run.cache_read_tokens > 0
-                    ? (run.cache_read_tokens / (run.input_tokens + run.cache_read_tokens)) * 100
+                    ? (run.cache_read_tokens /
+                        (run.input_tokens + run.cache_read_tokens)) *
+                      100
                     : null;
                 return (
-                <tr key={run.id}>
-                  <th scope="row" className="mono">
-                    #{run.id}
-                  </th>
-                  <td>
-                    <div className="ledger-record">
-                      <ProviderIcon model={run.model} />
-                      <span className="ledger-record-text">
-                        <strong>{run.task_id}</strong>
-                        <span className="cell-subtitle">{run.model}</span>
+                  <tr key={run.id}>
+                    <th scope="row" className="mono">
+                      #{run.id}
+                    </th>
+                    <td>
+                      <div className="ledger-record">
+                        <ProviderIcon model={run.model} />
+                        <span className="ledger-record-text">
+                          <strong>{run.task_id}</strong>
+                          <span className="cell-subtitle">{run.model}</span>
+                        </span>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        className={`badge ${run.arm === "baseline" ? "badge-neutral" : "badge-purple"}`}
+                      >
+                        {formatArm(run.arm)}
                       </span>
-                    </div>
-                  </td>
-                  <td>
-                    <span
-                      className={`badge ${run.arm === "baseline" ? "badge-neutral" : "badge-purple"}`}
-                    >
-                      {formatArm(run.arm)}
-                    </span>
-                    <span className="cell-subtitle">
-                      {run.source_kind || "unknown"}
-                      {run.is_simulation ? " · simulation" : ""}
-                    </span>
-                  </td>
-                  <td>
-                    {run.contract_version ? formatArm(run.contract_version) : "—"}
-                    {run.contract_hash && (
-                      <span className="cell-subtitle mono">{run.contract_hash.slice(0, 7)}</span>
-                    )}
-                  </td>
-                  <td className="num-col">{formatTokens(run.input_tokens)}</td>
-                  <td className="num-col">
-                    {run.llm_calls_count != null ? String(run.llm_calls_count) : "—"}
-                  </td>
-                  <td className="num-col">{formatPercent(cacheHitPct)}</td>
-                  <td className="num-col">
-                    {run.cache_bust_count != null ? String(run.cache_bust_count) : "—"}
-                  </td>
-                  <td className="num-col">
-                    {formatCurrency(run.cost_usd)}
-                    <span className="cell-subtitle">
-                      {run.cost_status || "unknown"}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      className={`evidence-status ${run.evidence_status === "verified" ? "is-verified" : ""}`}
-                    >
-                      {run.evidence_status === "verified" ? (
-                        <ShieldCheck size={14} />
-                      ) : (
-                        <ShieldAlert size={14} />
+                      <span className="cell-subtitle">
+                        {run.source_kind || "unknown"}
+                        {run.is_simulation ? " · simulation" : ""}
+                      </span>
+                    </td>
+                    <td>
+                      {run.contract_version
+                        ? formatArm(run.contract_version)
+                        : "—"}
+                      {run.contract_hash && (
+                        <span className="cell-subtitle mono">
+                          {run.contract_hash.slice(0, 7)}
+                        </span>
                       )}
-                      {run.evidence_status || "missing"}
-                    </span>
-                  </td>
-                  <td>
-                    <details className="run-details">
-                      <summary>
-                        <AccessibleLabel
-                          visible="Inspect"
-                          srSuffix={`run ${run.id}`}
-                        />
-                      </summary>
-                      <dl>
-                        <dt>Evidence reference</dt>
-                        <dd>{run.evidence_ref || "Not supplied"}</dd>
-                        <dt>Execution / verification</dt>
-                        <dd>
-                          {run.execution_status || "unknown"} /{" "}
-                          {run.verification_status || "not_run"}
-                        </dd>
-                        <dt>Comparison eligible</dt>
-                        <dd>{run.is_comparison_eligible ? "Yes" : "No"}</dd>
-                        {(run.contract_version || run.contract_hash) && (
-                          <>
-                            <dt>Contract</dt>
-                            <dd>
-                              {run.contract_version ? formatArm(run.contract_version) : "—"}
-                              {run.contract_hash ? ` · ${run.contract_hash.slice(0, 12)}` : ""}
-                            </dd>
-                          </>
+                    </td>
+                    <td className="num-col">
+                      {formatTokens(run.input_tokens)}
+                    </td>
+                    <td className="num-col">
+                      {run.llm_calls_count != null
+                        ? String(run.llm_calls_count)
+                        : "—"}
+                    </td>
+                    <td className="num-col">{formatPercent(cacheHitPct)}</td>
+                    <td className="num-col">
+                      {run.cache_bust_count != null
+                        ? String(run.cache_bust_count)
+                        : "—"}
+                    </td>
+                    <td className="num-col">
+                      {formatCurrency(run.cost_usd)}
+                      <span className="cell-subtitle">
+                        {run.cost_status || "unknown"}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={`evidence-status ${run.evidence_status === "verified" ? "is-verified" : ""}`}
+                      >
+                        {run.evidence_status === "verified" ? (
+                          <ShieldCheck size={14} />
+                        ) : (
+                          <ShieldAlert size={14} />
                         )}
-                        {(run.llm_calls_count != null || run.cache_bust_count != null || run.peak_context_tokens != null) && (
-                          <>
-                            <dt>LLM calls / peak ctx / busts</dt>
-                            <dd>
-                              {run.llm_calls_count ?? "—"} calls ·{" "}
-                              {run.peak_context_tokens != null ? `${formatTokens(run.peak_context_tokens)} peak` : "—"} ·{" "}
-                              {run.cache_bust_count != null ? `${run.cache_bust_count} busts` : "—"}
-                            </dd>
-                          </>
-                        )}
-                        <dt>Input / cache / output / thinking</dt>
-                        <dd>
-                          {formatTokens(run.input_tokens)} /{" "}
-                          {formatTokens(run.cache_read_tokens)} /{" "}
-                          {formatTokens(run.output_tokens)} /{" "}
-                          {formatTokens(run.thinking_tokens)}
-                        </dd>
-                        {run.tool_calls_count != null ? (
-                          <>
-                            <dt>Tools / errors / loop</dt>
-                            <dd>
-                              {run.tool_calls_count} calls ·{" "}
-                              {run.tool_errors_count ?? 0} errors
-                              {run.loop_detected ? " · loop flagged" : ""}
-                            </dd>
-                          </>
-                        ) : null}
-                        <dt>Recorded</dt>
-                        <dd>{run.timestamp}</dd>
-                        {run.exclusion_reasons?.length ? (
-                          <>
-                            <dt>Exclusion reasons</dt>
-                            <dd>{run.exclusion_reasons.join(", ")}</dd>
-                          </>
-                        ) : null}
-                        {run.notes ? (
-                          <>
-                            <dt>Notes</dt>
-                            <dd>{run.notes}</dd>
-                          </>
-                        ) : null}
-                      </dl>
-                    </details>
-                  </td>
-                </tr>
+                        {run.evidence_status || "missing"}
+                      </span>
+                    </td>
+                    <td>
+                      <details className="run-details">
+                        <summary>
+                          <AccessibleLabel
+                            visible="Inspect"
+                            srSuffix={`run ${run.id}`}
+                          />
+                        </summary>
+                        <dl>
+                          <dt>Evidence reference</dt>
+                          <dd>{run.evidence_ref || "Not supplied"}</dd>
+                          <dt>Execution / verification</dt>
+                          <dd>
+                            {run.execution_status || "unknown"} /{" "}
+                            {run.verification_status || "not_run"}
+                          </dd>
+                          <dt>Comparison eligible</dt>
+                          <dd>{run.is_comparison_eligible ? "Yes" : "No"}</dd>
+                          {(run.contract_version || run.contract_hash) && (
+                            <>
+                              <dt>Contract</dt>
+                              <dd>
+                                {run.contract_version
+                                  ? formatArm(run.contract_version)
+                                  : "—"}
+                                {run.contract_hash
+                                  ? ` · ${run.contract_hash.slice(0, 12)}`
+                                  : ""}
+                              </dd>
+                            </>
+                          )}
+                          {(run.llm_calls_count != null ||
+                            run.cache_bust_count != null ||
+                            run.peak_context_tokens != null) && (
+                            <>
+                              <dt>LLM calls / peak ctx / busts</dt>
+                              <dd>
+                                {run.llm_calls_count ?? "—"} calls ·{" "}
+                                {run.peak_context_tokens != null
+                                  ? `${formatTokens(run.peak_context_tokens)} peak`
+                                  : "—"}{" "}
+                                ·{" "}
+                                {run.cache_bust_count != null
+                                  ? `${run.cache_bust_count} busts`
+                                  : "—"}
+                              </dd>
+                            </>
+                          )}
+                          <dt>Input / cache / output / thinking</dt>
+                          <dd>
+                            {formatTokens(run.input_tokens)} /{" "}
+                            {formatTokens(run.cache_read_tokens)} /{" "}
+                            {formatTokens(run.output_tokens)} /{" "}
+                            {formatTokens(run.thinking_tokens)}
+                          </dd>
+                          {run.tool_calls_count != null ? (
+                            <>
+                              <dt>Tools / errors / loop</dt>
+                              <dd>
+                                {run.tool_calls_count} calls ·{" "}
+                                {run.tool_errors_count ?? 0} errors
+                                {run.loop_detected ? " · loop flagged" : ""}
+                              </dd>
+                            </>
+                          ) : null}
+                          <dt>Recorded</dt>
+                          <dd>{run.timestamp}</dd>
+                          {run.exclusion_reasons?.length ? (
+                            <>
+                              <dt>Exclusion reasons</dt>
+                              <dd>{run.exclusion_reasons.join(", ")}</dd>
+                            </>
+                          ) : null}
+                          {run.notes ? (
+                            <>
+                              <dt>Notes</dt>
+                              <dd>{run.notes}</dd>
+                            </>
+                          ) : null}
+                        </dl>
+                      </details>
+                    </td>
+                  </tr>
                 );
               })}
             </tbody>

@@ -70,7 +70,10 @@ def test_tel_02_omitted_usage_unknown_not_zero(tmp_path: Path):
     )
 
     cursor = conn.cursor()
-    cursor.execute("SELECT input_tokens, output_tokens, total_tokens, cost_status, exclusion_reasons FROM runs WHERE id = ?", (run_id,))
+    cursor.execute(
+        "SELECT input_tokens, output_tokens, total_tokens, cost_status, exclusion_reasons FROM runs WHERE id = ?",
+        (run_id,),
+    )
     row = dict(cursor.fetchone())
     assert row["input_tokens"] is None
     assert row["output_tokens"] is None
@@ -114,7 +117,9 @@ def test_tel_03_negative_counts_or_invalid_numeric():
     assert "got boolean" in str(exc3.value)
 
     # Non-numeric string
-    stream_str = """{"event": "turn", "turn": 1, "usage": {"input_tokens": "one_hundred"}}"""
+    stream_str = (
+        """{"event": "turn", "turn": 1, "usage": {"input_tokens": "one_hundred"}}"""
+    )
     with pytest.raises(ledger.TelemetryValidationError) as exc4:
         ledger.validate_and_parse_telemetry(stream_str)
     assert exc4.value.line_number == 1
@@ -198,7 +203,9 @@ def test_tel_05_conflicting_run_complete_events():
     stream_conflict = """{"event": "start", "task_id": "T-CONFLICT-COMPLETE", "arm": "baseline", "model": "gemini-2.5-pro"}
 {"event": "run_complete", "num_turns": 1, "duration_seconds": 10.0, "usage": {"input_tokens": 1000, "output_tokens": 100}}
 {"event": "run_complete", "num_turns": 2, "duration_seconds": 15.0, "usage": {"input_tokens": 2000, "output_tokens": 200}}"""
-    with pytest.raises(ledger.TelemetryValidationError, match="conflicting run_complete"):
+    with pytest.raises(
+        ledger.TelemetryValidationError, match="conflicting run_complete"
+    ):
         ledger.validate_and_parse_telemetry(stream_conflict)
 
 
@@ -211,13 +218,95 @@ def test_extract_ndjson_cache_diagnostics_multistep_and_dedup():
     lines = [
         json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
         # Step 1 ACTIVE then DONE (out of order with step 4, should dedup and sort)
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "ACTIVE", "usage": None}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 4, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 2000, "output_tokens": 80, "cache_read_tokens": 22000}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 24000, "output_tokens": 100, "cache_read_tokens": 0}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool", "state": "DONE", "tool_name": "edit_file"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 5, "step_type": "tool", "state": "DONE", "tool_name": "run_command"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 6, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 3000, "output_tokens": 120, "cache_read_tokens": 25000}}}),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "ACTIVE",
+                    "usage": None,
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 4,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {
+                        "input_tokens": 2000,
+                        "output_tokens": 80,
+                        "cache_read_tokens": 22000,
+                    },
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {
+                        "input_tokens": 24000,
+                        "output_tokens": 100,
+                        "cache_read_tokens": 0,
+                    },
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "step_type": "tool",
+                    "state": "DONE",
+                    "tool_name": "read_file",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 3,
+                    "step_type": "tool",
+                    "state": "DONE",
+                    "tool_name": "edit_file",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 5,
+                    "step_type": "tool",
+                    "state": "DONE",
+                    "tool_name": "run_command",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 6,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {
+                        "input_tokens": 3000,
+                        "output_tokens": 120,
+                        "cache_read_tokens": 25000,
+                    },
+                },
+            }
+        ),
     ]
 
     diag = ledger.extract_ndjson_cache_diagnostics(lines)
@@ -232,33 +321,87 @@ def test_extract_ndjson_cache_diagnostics_multistep_and_dedup():
     assert diag["tools_per_llm_call"] == pytest.approx(1.0)
 
     # Explicit tool_calls_count override
-    diag_override = ledger.extract_ndjson_cache_diagnostics("\n".join(lines), tool_calls_count=6)
+    diag_override = ledger.extract_ndjson_cache_diagnostics(
+        "\n".join(lines), tool_calls_count=6
+    )
     assert diag_override["tools_per_llm_call"] == pytest.approx(2.0)
 
 
 def test_extract_ndjson_cache_diagnostics_mid_run_cache_drop():
     """Verify simulated mid-run cache drop yields cache_bust_count == 1."""
     lines = [
-        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 20000, "cache_read_tokens": 0}}},
-        {"event": "step_update", "step_update": {"step_index": 3, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 2000, "cache_read_tokens": 22000}}},
-        {"event": "step_update", "step_update": {"step_index": 5, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 18000, "cache_read_tokens": 5000}}},
-        {"event": "step_update", "step_update": {"step_index": 7, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1500, "cache_read_tokens": 23000}}},
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "step_type": "agent_response",
+                "state": "DONE",
+                "usage": {"input_tokens": 20000, "cache_read_tokens": 0},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 3,
+                "step_type": "agent_response",
+                "state": "DONE",
+                "usage": {"input_tokens": 2000, "cache_read_tokens": 22000},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 5,
+                "step_type": "agent_response",
+                "state": "DONE",
+                "usage": {"input_tokens": 18000, "cache_read_tokens": 5000},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 7,
+                "step_type": "agent_response",
+                "state": "DONE",
+                "usage": {"input_tokens": 1500, "cache_read_tokens": 23000},
+            },
+        },
     ]
 
     diag = ledger.extract_ndjson_cache_diagnostics(lines)
     assert diag["llm_calls_count"] == 4
     assert diag["cache_bust_count"] == 1
     assert diag["peak_context_tokens"] == 24500
-    assert diag["avg_fresh_input_per_call"] == pytest.approx((2000 + 18000 + 1500) / 3.0)
+    assert diag["avg_fresh_input_per_call"] == pytest.approx(
+        (2000 + 18000 + 1500) / 3.0
+    )
 
 
 def test_extract_ndjson_cache_diagnostics_partial_missing_usage_returns_none():
     """Verify missing or partial step usage remains None and never fakes 0."""
     # 1. Empty / no agent_response usage
-    empty_diag = ledger.extract_ndjson_cache_diagnostics([
-        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "ACTIVE", "usage": None}},
-        {"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file"}},
-    ])
+    empty_diag = ledger.extract_ndjson_cache_diagnostics(
+        [
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "ACTIVE",
+                    "usage": None,
+                },
+            },
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "step_type": "tool",
+                    "state": "DONE",
+                    "tool_name": "read_file",
+                },
+            },
+        ]
+    )
     assert empty_diag == {
         "llm_calls_count": None,
         "peak_context_tokens": None,
@@ -268,9 +411,19 @@ def test_extract_ndjson_cache_diagnostics_partial_missing_usage_returns_none():
     }
 
     # 2. Single call: avg_fresh_input_per_call and cache_bust_count must be None
-    single_diag = ledger.extract_ndjson_cache_diagnostics([
-        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 5000, "cache_read_tokens": 0}}},
-    ])
+    single_diag = ledger.extract_ndjson_cache_diagnostics(
+        [
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {"input_tokens": 5000, "cache_read_tokens": 0},
+                },
+            },
+        ]
+    )
     assert single_diag["llm_calls_count"] == 1
     assert single_diag["peak_context_tokens"] == 5000
     assert single_diag["avg_fresh_input_per_call"] is None
@@ -278,19 +431,51 @@ def test_extract_ndjson_cache_diagnostics_partial_missing_usage_returns_none():
     assert single_diag["tools_per_llm_call"] == pytest.approx(0.0)
 
     # 3. Multiple calls with missing input_tokens / cache_read_tokens (only output_tokens)
-    partial_diag = ledger.extract_ndjson_cache_diagnostics([
-        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"output_tokens": 40}}},
-        {"event": "step_update", "step_update": {"step_index": 2, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1200, "cache_read_tokens": None, "output_tokens": 50}}},
-    ])
+    partial_diag = ledger.extract_ndjson_cache_diagnostics(
+        [
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {"output_tokens": 40},
+                },
+            },
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {
+                        "input_tokens": 1200,
+                        "cache_read_tokens": None,
+                        "output_tokens": 50,
+                    },
+                },
+            },
+        ]
+    )
     assert partial_diag["llm_calls_count"] == 2
     assert partial_diag["peak_context_tokens"] == 1200
     assert partial_diag["avg_fresh_input_per_call"] is None
     assert partial_diag["cache_bust_count"] is None
 
     # 4. Calls with neither input_tokens nor cache_read_tokens -> peak_context_tokens is None
-    no_context_diag = ledger.extract_ndjson_cache_diagnostics([
-        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"output_tokens": 40}}},
-    ])
+    no_context_diag = ledger.extract_ndjson_cache_diagnostics(
+        [
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {"output_tokens": 40},
+                },
+            },
+        ]
+    )
     assert no_context_diag["llm_calls_count"] == 1
     assert no_context_diag["peak_context_tokens"] is None
 
@@ -307,11 +492,44 @@ def test_record_run_to_public_run_and_backfill_cache_diagnostics(tmp_path: Path)
     ev_rel = Path("ev.ndjson")
     ev_path = tmp_path / ev_rel
     ev_path.write_text(
-        "\n".join([
-            json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 10000, "cache_read_tokens": 0}}}),
-            json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file"}}),
-            json.dumps({"event": "step_update", "step_update": {"step_index": 3, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1500, "cache_read_tokens": 9000}}}),
-        ]) + "\n",
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 1,
+                            "step_type": "agent_response",
+                            "state": "DONE",
+                            "usage": {"input_tokens": 10000, "cache_read_tokens": 0},
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 2,
+                            "step_type": "tool",
+                            "state": "DONE",
+                            "tool_name": "read_file",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 3,
+                            "step_type": "agent_response",
+                            "state": "DONE",
+                            "usage": {"input_tokens": 1500, "cache_read_tokens": 9000},
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
 
@@ -333,7 +551,9 @@ def test_record_run_to_public_run_and_backfill_cache_diagnostics(tmp_path: Path)
         contract_hash="abc123",
         conn=conn,
     )
-    row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (rid_explicit,)).fetchone())
+    row = dict(
+        conn.execute("SELECT * FROM runs WHERE id = ?", (rid_explicit,)).fetchone()
+    )
     pub = ledger.to_public_run(row)
     assert pub["llm_calls_count"] == 2
     assert pub["peak_context_tokens"] == 10500
@@ -355,10 +575,18 @@ def test_record_run_to_public_run_and_backfill_cache_diagnostics(tmp_path: Path)
         evidence_ref=str(ev_rel),
         conn=conn,
     )
-    assert ledger.backfill_cache_diagnostics_from_evidence(conn, workspace_root=tmp_path) == 1
-    assert ledger.backfill_cache_diagnostics_from_evidence(conn, workspace_root=tmp_path) == 0
+    assert (
+        ledger.backfill_cache_diagnostics_from_evidence(conn, workspace_root=tmp_path)
+        == 1
+    )
+    assert (
+        ledger.backfill_cache_diagnostics_from_evidence(conn, workspace_root=tmp_path)
+        == 0
+    )
 
-    bf_row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (rid_backfill,)).fetchone())
+    bf_row = dict(
+        conn.execute("SELECT * FROM runs WHERE id = ?", (rid_backfill,)).fetchone()
+    )
     assert bf_row["llm_calls_count"] == 2
     assert bf_row["peak_context_tokens"] == 10500
     assert bf_row["avg_fresh_input_per_call"] == pytest.approx(1500.0)
@@ -378,7 +606,9 @@ def test_runner_live_wires_cache_diagnostics_offline(tmp_path: Path, monkeypatch
     ws_src.mkdir(parents=True)
     eval_dir.mkdir(parents=True)
     (ws_src / "INSTRUCTIONS.md").write_text("# Task\nDo work.\n", encoding="utf-8")
-    (eval_dir / "test_ok.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
+    (eval_dir / "test_ok.py").write_text(
+        "def test_ok(): assert True\n", encoding="utf-8"
+    )
 
     db_file = tmp_path / "runner_diag.db"
     ev_dir = tmp_path / "evidence"
@@ -386,19 +616,72 @@ def test_runner_live_wires_cache_diagnostics_offline(tmp_path: Path, monkeypatch
     monkeypatch.setattr(runner, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.setattr(runner, "DEFAULT_EVIDENCE_DIR", ev_dir)
 
-    ndjson_stdout = "\n".join([
-        json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 12000, "output_tokens": 50, "cache_read_tokens": 0}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 3, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1000, "output_tokens": 60, "cache_read_tokens": 12000}}}),
-        json.dumps({"event": "result", "num_turns": 2, "duration_seconds": 4.0, "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000}}),
-    ]).encode("utf-8")
+    ndjson_stdout = "\n".join(
+        [
+            json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": 1,
+                        "step_type": "agent_response",
+                        "state": "DONE",
+                        "usage": {
+                            "input_tokens": 12000,
+                            "output_tokens": 50,
+                            "cache_read_tokens": 0,
+                        },
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": 2,
+                        "step_type": "tool",
+                        "state": "DONE",
+                        "tool_name": "read_file",
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": 3,
+                        "step_type": "agent_response",
+                        "state": "DONE",
+                        "usage": {
+                            "input_tokens": 1000,
+                            "output_tokens": 60,
+                            "cache_read_tokens": 12000,
+                        },
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "event": "result",
+                    "num_turns": 2,
+                    "duration_seconds": 4.0,
+                    "usage": {
+                        "input_tokens": 13000,
+                        "output_tokens": 110,
+                        "cache_read_tokens": 12000,
+                    },
+                }
+            ),
+        ]
+    ).encode("utf-8")
 
     orig_run = subprocess.run
 
     def fake_run(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
-            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=ndjson_stdout, stderr=b"")
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=0, stdout=ndjson_stdout, stderr=b""
+            )
         return orig_run(cmd, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
@@ -419,11 +702,12 @@ def test_runner_live_wires_cache_diagnostics_offline(tmp_path: Path, monkeypatch
     assert res["cache_diagnostics"]["tools_per_llm_call"] == pytest.approx(0.5)
 
     conn = ledger.get_connection(db_file)
-    row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (res["run_id"],)).fetchone())
+    row = dict(
+        conn.execute("SELECT * FROM runs WHERE id = ?", (res["run_id"],)).fetchone()
+    )
     assert row["llm_calls_count"] == 2
     assert row["peak_context_tokens"] == 13000
     assert row["avg_fresh_input_per_call"] == pytest.approx(1000.0)
     assert row["cache_bust_count"] == 0
     assert row["tools_per_llm_call"] == pytest.approx(0.5)
     conn.close()
-

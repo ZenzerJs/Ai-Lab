@@ -31,7 +31,7 @@ export const HASH_PARAMS_CHANGE_EVENT = "ai-lab:hashparamschange";
 
 export function formatDocumentTitle(
   destination?: Destination | string,
-  context?: string | null,
+  context?: string | null
 ): string {
   if (!destination || !(destination in ROUTE_META)) {
     return DEFAULT_DOCUMENT_TITLE;
@@ -46,7 +46,7 @@ export function formatDocumentTitle(
 
 export function readRouteContext(
   destination: Destination,
-  params: URLSearchParams = readHashParams(),
+  params: URLSearchParams = readHashParams()
 ): string | null {
   const tab = params.get("tab")?.trim();
   if (destination === "overview") {
@@ -78,7 +78,7 @@ export function readHashParams(): URLSearchParams {
 
 export function writeHashParams(
   destination: Destination,
-  patch: Record<string, string | null | undefined>,
+  patch: Record<string, string | null | undefined>
 ): void {
   if (typeof window === "undefined") return;
   if (readDestination() !== destination) return;
@@ -107,12 +107,23 @@ export function writeHashParams(
 // Match build_data.GOVERNED_ARMS and preserve the exporter-selected comparison.
 export function selectGovernedArmName(
   arms: Record<string, unknown>,
-  preferred?: string,
+  preferred?: string
 ) {
-  if (preferred && preferred !== "baseline" && arms[preferred]) return preferred;
-  return ["icm-subagents", "icm", "delegation", "governed", "icm_v3", "icm_staged", "icm_v2", "icm_lite"].find(
-    (key) => arms[key],
-  ) || Object.keys(arms).find((key) => key !== "baseline" && arms[key]);
+  if (preferred && preferred !== "baseline" && arms[preferred])
+    return preferred;
+  return (
+    [
+      "icm-subagents",
+      "icm",
+      "delegation",
+      "governed",
+      "icm_v3",
+      "icm_staged",
+      "icm_v2",
+      "icm_lite",
+    ].find((key) => arms[key]) ||
+    Object.keys(arms).find((key) => key !== "baseline" && arms[key])
+  );
 }
 
 export function governedArmName(task: TaskSummaryItem) {
@@ -127,13 +138,20 @@ export function governedArm(task: TaskSummaryItem) {
 // Every populated arm on a task, baseline first, then governed arms in
 // precedence order (icm before icm_lite), then any extras alphabetically.
 export function armNames(task: TaskSummaryItem): string[] {
-  const order = ["baseline", "icm", "icm_v3", "icm_staged", "icm_v2", "icm_lite"];
+  const order = [
+    "baseline",
+    "icm",
+    "icm_v3",
+    "icm_staged",
+    "icm_v2",
+    "icm_lite",
+  ];
   const present = Object.keys(task.arms).filter((n) => task.arms[n]);
   return present.sort(
     (a, b) =>
       (order.indexOf(a) === -1 ? order.length : order.indexOf(a)) -
         (order.indexOf(b) === -1 ? order.length : order.indexOf(b)) ||
-      a.localeCompare(b),
+      a.localeCompare(b)
   );
 }
 
@@ -147,7 +165,7 @@ const bootstrapValueCache = new Map<string, [number, number] | null>();
 // Deterministic paired bootstrap: resamples run pairs (baseline, governed)
 // with a seeded LCG, returning a 95% CI on the percent cost change.
 export function bootstrapPercentCI(
-  pairs: [number, number][],
+  pairs: [number, number][]
 ): [number, number] | null {
   const n = pairs.length;
   if (n < 2) return null;
@@ -210,7 +228,7 @@ export function bootstrapPercentCI(
 // on (task_id, model, run_index, evaluator_hash).
 export function suiteBootstrapPairs(
   task: TaskSummaryItem,
-  armName: string,
+  armName: string
 ): [number, number][] {
   const base = task.arms.baseline?.runs || [];
   const gov = task.arms[armName]?.runs || [];
@@ -219,7 +237,7 @@ export function suiteBootstrapPairs(
   const key = (r: RunRecord) =>
     `${r.task_id || task.task_id}\0${r.model || task.model || ""}\0${r.run_index}\0${r.evaluator_hash ?? ""}`;
   const baseByKey = new Map(
-    base.filter(eligible).map((r) => [key(r), r.cost_usd as number]),
+    base.filter(eligible).map((r) => [key(r), r.cost_usd as number])
   );
   const pairs: [number, number][] = [];
   for (const r of gov) {
@@ -234,7 +252,7 @@ export function suiteBootstrapPairs(
 // comparison-eligible priced runs on (task_id, model, run_index, evaluator_hash).
 export function suiteBootstrapCI(
   task: TaskSummaryItem,
-  armName: string,
+  armName: string
 ): [number, number] | null {
   return bootstrapPercentCI(suiteBootstrapPairs(task, armName));
 }
@@ -267,7 +285,7 @@ export function finite(value: unknown): value is number {
 
 export function downloadJson(value: unknown, name: string) {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" })
   );
   const link = document.createElement("a");
   link.href = url;

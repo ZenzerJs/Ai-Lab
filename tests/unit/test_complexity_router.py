@@ -24,7 +24,10 @@ from complexity_router import RoutingDecision, classify_mode, resolve_mode
         ({"target_files": ["new.py", "./new.py"], "estimated_loc": 15}, "icm_lite"),
         ({"target_files_count": 1, "target_loc_range": "120-149"}, "icm_lite"),
         ({"target_files_count": 1, "target_loc_range": "120-150"}, "icm"),
-        ({"target_files_count": 2, "target_files": ["new.py"], "estimated_loc": 15}, "icm"),
+        (
+            {"target_files_count": 2, "target_files": ["new.py"], "estimated_loc": 15},
+            "icm",
+        ),
         ({"target_files": ["new.py"]}, "icm"),
         ({"target_files": [], "estimated_loc": 15}, "icm"),
         ({"target_files": ["../outside.py"], "estimated_loc": 15}, "icm"),
@@ -40,10 +43,30 @@ def test_auto_uses_declared_target_footprint_and_estimate(tmp_path, metadata, ar
 @pytest.mark.parametrize(
     ("metadata", "arm", "loc_source", "loc"),
     [
-        ({"target_files": ["new.py"], "estimated_loc": 149}, "icm_lite", "estimated_loc", 149),
-        ({"target_files": ["new.py"], "estimated_loc": 150}, "icm", "estimated_loc", 150),
-        ({"target_files_count": 1, "target_loc_range": "120-149"}, "icm_lite", "target_loc_range", 149),
-        ({"target_files_count": 1, "target_loc_range": "120-150"}, "icm", "target_loc_range", 150),
+        (
+            {"target_files": ["new.py"], "estimated_loc": 149},
+            "icm_lite",
+            "estimated_loc",
+            149,
+        ),
+        (
+            {"target_files": ["new.py"], "estimated_loc": 150},
+            "icm",
+            "estimated_loc",
+            150,
+        ),
+        (
+            {"target_files_count": 1, "target_loc_range": "120-149"},
+            "icm_lite",
+            "target_loc_range",
+            149,
+        ),
+        (
+            {"target_files_count": 1, "target_loc_range": "120-150"},
+            "icm",
+            "target_loc_range",
+            150,
+        ),
         ({"target_files": ["new.py"]}, "icm", "unknown", None),
         ({}, "icm", "unknown", None),
     ],
@@ -72,7 +95,9 @@ def test_classify_mode_uses_file_loc_for_single_existing_file(tmp_path):
     [("icm-lite", "icm_lite"), ("icm", "icm"), ("baseline", "baseline")],
 )
 def test_classify_mode_explicit_modes_skip_scope_evidence(tmp_path, mode, arm):
-    decision = classify_mode(mode, {"target_files": ["x.py"], "estimated_loc": 1}, tmp_path)
+    decision = classify_mode(
+        mode, {"target_files": ["x.py"], "estimated_loc": 1}, tmp_path
+    )
     assert decision.arm == arm
     assert decision.loc_source == "unknown"
     assert decision.loc is None
@@ -94,7 +119,9 @@ def test_classify_mode_rejects_unknown_mode(tmp_path):
 )
 def test_malformed_estimated_loc_warns_and_falls_through(tmp_path, metadata):
     with pytest.warns(UserWarning, match="estimated_loc"):
-        decision = classify_mode("auto", {"target_files": ["new.py"], **metadata}, tmp_path)
+        decision = classify_mode(
+            "auto", {"target_files": ["new.py"], **metadata}, tmp_path
+        )
     assert decision.loc_source == "unknown"
     assert decision.arm == "icm"
 
@@ -105,13 +132,19 @@ def test_malformed_estimated_loc_warns_and_falls_through(tmp_path, metadata):
 )
 def test_malformed_target_loc_range_warns_and_falls_through(tmp_path, loc_range):
     with pytest.warns(UserWarning, match="target_loc_range"):
-        decision = classify_mode("auto", {"target_files_count": 1, "target_loc_range": loc_range}, tmp_path)
+        decision = classify_mode(
+            "auto", {"target_files_count": 1, "target_loc_range": loc_range}, tmp_path
+        )
     assert decision.loc_source == "unknown"
     assert decision.arm == "icm"
 
 
 def test_malformed_estimate_falls_back_to_valid_loc_range(tmp_path):
-    metadata = {"target_files_count": 1, "estimated_loc": "lots", "target_loc_range": "10-20"}
+    metadata = {
+        "target_files_count": 1,
+        "estimated_loc": "lots",
+        "target_loc_range": "10-20",
+    }
     with pytest.warns(UserWarning, match="estimated_loc"):
         decision = classify_mode("auto", metadata, tmp_path)
     assert decision.loc_source == "target_loc_range"
@@ -119,12 +152,32 @@ def test_malformed_estimate_falls_back_to_valid_loc_range(tmp_path):
     assert decision.arm == "icm_lite"
 
 
-@pytest.mark.parametrize("task_id", ["BENCH-007", "BENCH-008", "BENCH-009", "BENCH-010", "BENCH-011", "BENCH-012", "BENCH-013", "BENCH-014", "BENCH-015", "BENCH-016", "BENCH-017", "BENCH-018", "BENCH-019", "BENCH-020"])
+@pytest.mark.parametrize(
+    "task_id",
+    [
+        "BENCH-007",
+        "BENCH-008",
+        "BENCH-009",
+        "BENCH-010",
+        "BENCH-011",
+        "BENCH-012",
+        "BENCH-013",
+        "BENCH-014",
+        "BENCH-015",
+        "BENCH-016",
+        "BENCH-017",
+        "BENCH-018",
+        "BENCH-019",
+        "BENCH-020",
+    ],
+)
 def test_bench_multifile_metadata_routes_to_full_icm(task_id):
     task_dir = runner.WORKSPACE_ROOT / "benchmarks" / task_id
     metadata = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
     assert len(metadata["target_files"]) == 4
-    assert all((task_dir / "workspace" / name).is_file() for name in metadata["target_files"])
+    assert all(
+        (task_dir / "workspace" / name).is_file() for name in metadata["target_files"]
+    )
     assert resolve_mode("auto", metadata, task_dir / "workspace") == "icm"
 
 
@@ -147,18 +200,28 @@ def test_auto_counts_physical_lines_of_the_named_file_only(tmp_path, line_count,
         ("BENCH-001", [], "baseline", ()),
     ],
 )
-def test_benchmark_cli_selects_prompt_and_ledger_arm(tmp_path, monkeypatch, task, flags, arm, markers):
+def test_benchmark_cli_selects_prompt_and_ledger_arm(
+    tmp_path, monkeypatch, task, flags, arm, markers
+):
     evidence_dir = tmp_path / "evidence"
     db = tmp_path / "runs.db"
     monkeypatch.setattr(runner, "DEFAULT_EVIDENCE_DIR", evidence_dir)
     prepare_workspace = runner.WorkspaceManager.prepare_arm_workspace
 
     def prepare_in_tmp(**kwargs):
-        return prepare_workspace(**{**kwargs, "workspace_root": tmp_path / "workspaces"})
+        return prepare_workspace(
+            **{**kwargs, "workspace_root": tmp_path / "workspaces"}
+        )
 
-    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp)
-    monkeypatch.setattr(sys, "argv", ["runner.py", "--live-bench", task, "--db", str(db), *flags])
-    instructions = (runner.WORKSPACE_ROOT / "benchmarks" / task / "workspace" / "INSTRUCTIONS.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(
+        runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["runner.py", "--live-bench", task, "--db", str(db), *flags]
+    )
+    instructions = (
+        runner.WORKSPACE_ROOT / "benchmarks" / task / "workspace" / "INSTRUCTIONS.md"
+    ).read_text(encoding="utf-8")
     calls = []
 
     def fake_cli(cmd, **kwargs):
@@ -192,7 +255,9 @@ def test_benchmark_cli_selects_prompt_and_ledger_arm(tmp_path, monkeypatch, task
         ('["new.py"]', [], ["baseline", "icm"], [None, "01_intake ->"]),
     ],
 )
-def test_experiment_cli_routes_live_prompts(tmp_path, monkeypatch, target_files, flags, arms, markers):
+def test_experiment_cli_routes_live_prompts(
+    tmp_path, monkeypatch, target_files, flags, arms, markers
+):
     task = tmp_path / "task.md"
     task.write_text(
         f"---\ntask_id: TEST-001\ntarget_files: {target_files}\nestimated_loc: 149\n---\nImplement the task.",
@@ -201,7 +266,20 @@ def test_experiment_cli_routes_live_prompts(tmp_path, monkeypatch, target_files,
     db = tmp_path / "runs.db"
     monkeypatch.setattr(run_experiment, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.setattr(run_experiment.shutil, "which", lambda _: "mock-cli")
-    monkeypatch.setattr(sys, "argv", ["run_experiment.py", "--task", str(task), "--runs", "1", "--db", str(db), *flags])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_experiment.py",
+            "--task",
+            str(task),
+            "--runs",
+            "1",
+            "--db",
+            str(db),
+            *flags,
+        ],
+    )
     prompts = []
 
     def fake_cli(cmd, **kwargs):
@@ -220,28 +298,47 @@ def test_experiment_cli_routes_live_prompts(tmp_path, monkeypatch, target_files,
             assert marker in prompt
             assert prompt.endswith("\n\nImplement the task.")
     with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT arm FROM runs ORDER BY id").fetchall() == [(arm,) for arm in arms]
+        assert conn.execute("SELECT arm FROM runs ORDER BY id").fetchall() == [
+            (arm,) for arm in arms
+        ]
 
 
-def test_experiment_dry_run_isolates_lite_fixtures_from_legacy_both(tmp_path, monkeypatch):
+def test_experiment_dry_run_isolates_lite_fixtures_from_legacy_both(
+    tmp_path, monkeypatch
+):
     db = tmp_path / "runs.db"
     fixtures = tmp_path / "fixtures.ndjson"
-    events = run_experiment.DEFAULT_FIXTURES_PATH.read_text(encoding="utf-8").splitlines()
+    events = run_experiment.DEFAULT_FIXTURES_PATH.read_text(
+        encoding="utf-8"
+    ).splitlines()
     lite_events = []
     for line in filter(str.strip, events):
         event = json.loads(line)
         if event["task_id"] == "MOCK-001" and event["arm"] == "icm":
             lite_events.append(json.dumps({**event, "arm": "icm_lite"}))
     fixtures.write_text("\n".join(events + lite_events), encoding="utf-8")
-    argv = ["run_experiment.py", "--task", "MOCK-001", "--dry-run", "--db", str(db), "--fixtures", str(fixtures)]
+    argv = [
+        "run_experiment.py",
+        "--task",
+        "MOCK-001",
+        "--dry-run",
+        "--db",
+        str(db),
+        "--fixtures",
+        str(fixtures),
+    ]
     monkeypatch.setattr(sys, "argv", [*argv, "--mode", "icm-lite"])
     run_experiment.main()
     monkeypatch.setattr(sys, "argv", argv)
     run_experiment.main()
 
     with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT arm, COUNT(*) FROM runs GROUP BY arm ORDER BY arm").fetchall() == [
-            ("baseline", 3), ("icm", 3), ("icm_lite", 3),
+        assert conn.execute(
+            "SELECT arm, COUNT(*) FROM runs GROUP BY arm ORDER BY arm"
+        ).fetchall() == [
+            ("baseline", 3),
+            ("icm", 3),
+            ("icm_lite", 3),
         ]
 
 
@@ -286,8 +383,18 @@ def test_scope_telemetry_tolerates_malformed_target_files(tmp_path):
     for declared in ([None], [""], ["nested/../target.py"], ["target.py", 7]):
         scope = runner.scope_telemetry(workspace, snapshot, {"target_files": declared})
         assert scope["files_touched"].keys() == {"target.py"}
-    assert runner.scope_telemetry(workspace, snapshot, {"target_files": ["nested/../target.py"]})["scope_mismatch"] is False
-    assert runner.scope_telemetry(workspace, snapshot, {"target_files": [None]})["scope_mismatch"] is True
+    assert (
+        runner.scope_telemetry(
+            workspace, snapshot, {"target_files": ["nested/../target.py"]}
+        )["scope_mismatch"]
+        is False
+    )
+    assert (
+        runner.scope_telemetry(workspace, snapshot, {"target_files": [None]})[
+            "scope_mismatch"
+        ]
+        is True
+    )
 
 
 def test_tree_files_keeps_internal_symlinks_rejects_escapes(tmp_path):
@@ -317,9 +424,13 @@ def test_run_benchmark_live_warns_on_malformed_task_json(tmp_path, monkeypatch):
     prepare_workspace = runner.WorkspaceManager.prepare_arm_workspace
 
     def prepare_in_tmp(**kwargs):
-        return prepare_workspace(**{**kwargs, "workspace_root": tmp_path / "workspaces"})
+        return prepare_workspace(
+            **{**kwargs, "workspace_root": tmp_path / "workspaces"}
+        )
 
-    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp)
+    monkeypatch.setattr(
+        runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp
+    )
 
     def fake_cli(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
@@ -329,14 +440,20 @@ def test_run_benchmark_live_warns_on_malformed_task_json(tmp_path, monkeypatch):
         metadata_path.write_text("not json {", encoding="utf-8")
         with pytest.warns(UserWarning, match="task.json"):
             runner.run_benchmark_live(
-                task_id="BENCH-001", arm="baseline", run_index=1,
-                db_path=db, workspace_root=tmp_path / "workspaces",
+                task_id="BENCH-001",
+                arm="baseline",
+                run_index=1,
+                db_path=db,
+                workspace_root=tmp_path / "workspaces",
             )
         metadata_path.write_text('["a", "b"]', encoding="utf-8")
         with pytest.warns(UserWarning, match="task.json"):
             runner.run_benchmark_live(
-                task_id="BENCH-001", arm="baseline", run_index=1,
-                db_path=db, workspace_root=tmp_path / "workspaces",
+                task_id="BENCH-001",
+                arm="baseline",
+                run_index=1,
+                db_path=db,
+                workspace_root=tmp_path / "workspaces",
             )
     finally:
         metadata_path.write_text(original, encoding="utf-8")
@@ -349,10 +466,18 @@ def test_live_bench_logs_scope_telemetry_and_run_event(tmp_path, monkeypatch, ca
     prepare_workspace = runner.WorkspaceManager.prepare_arm_workspace
 
     def prepare_in_tmp(**kwargs):
-        return prepare_workspace(**{**kwargs, "workspace_root": tmp_path / "workspaces"})
+        return prepare_workspace(
+            **{**kwargs, "workspace_root": tmp_path / "workspaces"}
+        )
 
-    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp)
-    monkeypatch.setattr(sys, "argv", ["runner.py", "--live-bench", "BENCH-001", "--db", str(db), "--mode", "auto"])
+    monkeypatch.setattr(
+        runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["runner.py", "--live-bench", "BENCH-001", "--db", str(db), "--mode", "auto"],
+    )
 
     def fake_cli(cmd, **kwargs):
         cwd = Path(kwargs["cwd"])
@@ -374,14 +499,24 @@ def test_live_bench_logs_scope_telemetry_and_run_event(tmp_path, monkeypatch, ca
     assert ("scope", "scope_ok") in phases
 
 
-@pytest.mark.parametrize("name", ["live_TEST-001_icm_lite_run1_123.ndjson", "live_TEST-001_model_icm_lite_run1_123.ndjson"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "live_TEST-001_icm_lite_run1_123.ndjson",
+        "live_TEST-001_model_icm_lite_run1_123.ndjson",
+    ],
+)
 def test_lite_evidence_is_imported_under_its_own_arm(tmp_path, name):
     evidence_dir = tmp_path / "evidence"
     evidence_dir.mkdir()
-    (evidence_dir / name).write_text('{"event":"init","init":{"model":"gemini-2.5-pro"}}\n', encoding="utf-8")
+    (evidence_dir / name).write_text(
+        '{"event":"init","init":{"model":"gemini-2.5-pro"}}\n', encoding="utf-8"
+    )
     db = tmp_path / "runs.db"
 
-    assert ledger.import_orphan_evidence_runs(evidence_dir=evidence_dir, db_path=db) == 1
+    assert (
+        ledger.import_orphan_evidence_runs(evidence_dir=evidence_dir, db_path=db) == 1
+    )
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT arm FROM runs").fetchall() == [("icm_lite",)]
 
@@ -390,12 +525,16 @@ def test_classify_mode_populates_contract_metadata(tmp_path):
     from complexity_router import load_contract_registry
 
     reg = load_contract_registry()
-    d_lite = classify_mode("auto", {"target_files": ["a.py"], "estimated_loc": 20}, tmp_path)
+    d_lite = classify_mode(
+        "auto", {"target_files": ["a.py"], "estimated_loc": 20}, tmp_path
+    )
     assert d_lite.arm == "icm_lite"
     assert d_lite.contract_version == "icm_lite"
     assert d_lite.contract_hash == reg["icm_lite"]["sha256"]
 
-    d_icm = classify_mode("auto", {"target_files": ["a.py", "b.py"], "estimated_loc": 200}, tmp_path)
+    d_icm = classify_mode(
+        "auto", {"target_files": ["a.py", "b.py"], "estimated_loc": 200}, tmp_path
+    )
     assert d_icm.arm == "icm"
     assert d_icm.contract_version == "icm_v1"
     assert d_icm.contract_hash == reg["icm_v1"]["sha256"]

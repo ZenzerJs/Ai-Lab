@@ -12,6 +12,7 @@ import ledger
 # REP-01: Generate a 2-task, 2-arm, 2-repeat fixture campaign
 # ---------------------------------------------------------------------------
 
+
 def test_rep_01_matrix_planner_generation():
     """
     REP-01: Generate a 2-task, 2-arm, 2-repeat fixture campaign.
@@ -66,13 +67,17 @@ def test_rep_01_matrix_planner_generation():
     )
     # 2 tasks × 3 arms × 2 repetitions = 12 unique attempts
     assert len(manifest_3arms.slots) == 12
-    arm_counts = {a: sum(1 for s in manifest_3arms.slots if s.arm == a) for a in ["baseline", "icm", "delegation"]}
+    arm_counts = {
+        a: sum(1 for s in manifest_3arms.slots if s.arm == a)
+        for a in ["baseline", "icm", "delegation"]
+    }
     assert arm_counts == {"baseline": 4, "icm": 4, "delegation": 4}
 
 
 # ---------------------------------------------------------------------------
 # REP-02: Include failed, timed-out, and unexecuted attempts
 # ---------------------------------------------------------------------------
+
 
 def test_rep_02_retain_all_attempt_statuses_and_coverage():
     """
@@ -83,13 +88,21 @@ def test_rep_02_retain_all_attempt_statuses_and_coverage():
     arms = ["baseline", "icm"]
     repetitions = 2  # Total 4 slots
 
-    manifest = campaign.plan_campaign(tasks=tasks, arms=arms, repetitions=repetitions, random_seed=42)
+    manifest = campaign.plan_campaign(
+        tasks=tasks, arms=arms, repetitions=repetitions, random_seed=42
+    )
 
     # Simulate mixed outcomes: 2 completed, 1 timed out, 1 unexecuted
     slots = manifest.slots
-    campaign.simulate_slot_execution(slots[0], outcome="completed", passed=True, cost_usd=0.05)
-    campaign.simulate_slot_execution(slots[1], outcome="completed", passed=False, cost_usd=0.04)
-    campaign.simulate_slot_execution(slots[2], outcome="timed_out", passed=False, cost_usd=0.01)
+    campaign.simulate_slot_execution(
+        slots[0], outcome="completed", passed=True, cost_usd=0.05
+    )
+    campaign.simulate_slot_execution(
+        slots[1], outcome="completed", passed=False, cost_usd=0.04
+    )
+    campaign.simulate_slot_execution(
+        slots[2], outcome="timed_out", passed=False, cost_usd=0.01
+    )
     campaign.simulate_slot_execution(slots[3], outcome="unexecuted")
 
     report = campaign.generate_campaign_report(manifest=manifest)
@@ -116,6 +129,7 @@ def test_rep_02_retain_all_attempt_statuses_and_coverage():
 # REP-03: Supply uneven sample counts
 # ---------------------------------------------------------------------------
 
+
 def test_rep_03_uneven_sample_counts_not_masquerading_as_balanced():
     """
     REP-03: Supply uneven sample counts.
@@ -125,17 +139,35 @@ def test_rep_03_uneven_sample_counts_not_masquerading_as_balanced():
     slots = []
     for i in range(1, 6):
         s = campaign.CampaignSlot(
-            slot_id=f"slot_b_{i}", campaign_id="cmp_uneven", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=i, arm="baseline", planned_order=i,
-            status="completed", verification_status="passed", input_tokens=1000, output_tokens=100, cost_usd=0.01
+            slot_id=f"slot_b_{i}",
+            campaign_id="cmp_uneven",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=i,
+            arm="baseline",
+            planned_order=i,
+            status="completed",
+            verification_status="passed",
+            input_tokens=1000,
+            output_tokens=100,
+            cost_usd=0.01,
         )
         slots.append(s)
 
     for i in range(1, 3):
         s = campaign.CampaignSlot(
-            slot_id=f"slot_i_{i}", campaign_id="cmp_uneven", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=i, arm="icm", planned_order=5 + i,
-            status="completed", verification_status="passed", input_tokens=800, output_tokens=80, cost_usd=0.008
+            slot_id=f"slot_i_{i}",
+            campaign_id="cmp_uneven",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=i,
+            arm="icm",
+            planned_order=5 + i,
+            status="completed",
+            verification_status="passed",
+            input_tokens=800,
+            output_tokens=80,
+            cost_usd=0.008,
         )
         slots.append(s)
 
@@ -155,6 +187,7 @@ def test_rep_03_uneven_sample_counts_not_masquerading_as_balanced():
 # REP-04: No eligible measured runs exist
 # ---------------------------------------------------------------------------
 
+
 def test_rep_04_honest_empty_state_no_synthetic_substitute():
     """
     REP-04: No eligible measured runs exist.
@@ -169,7 +202,9 @@ def test_rep_04_honest_empty_state_no_synthetic_substitute():
     assert report_empty["arms"] == {}
 
     # Case B: Scheduled slots exist, but all are unexecuted
-    manifest = campaign.plan_campaign(tasks=["BENCH-01"], arms=["baseline", "icm"], repetitions=1)
+    manifest = campaign.plan_campaign(
+        tasks=["BENCH-01"], arms=["baseline", "icm"], repetitions=1
+    )
     for s in manifest.slots:
         campaign.simulate_slot_execution(s, outcome="unexecuted")
 
@@ -177,13 +212,16 @@ def test_rep_04_honest_empty_state_no_synthetic_substitute():
     assert report_unexecuted["status"] == "no_eligible_measured_runs"
     assert report_unexecuted["has_measured_data"] is False
     assert report_unexecuted["pooled_summary"]["savings"] is None
-    assert report_unexecuted["pooled_summary"]["arms"]["baseline"]["mean_cost_usd"] is None
+    assert (
+        report_unexecuted["pooled_summary"]["arms"]["baseline"]["mean_cost_usd"] is None
+    )
     assert report_unexecuted["pooled_summary"]["arms"]["icm"]["mean_cost_usd"] is None
 
 
 # ---------------------------------------------------------------------------
 # REP-05: Baseline estimated cost is zero
 # ---------------------------------------------------------------------------
+
 
 def test_rep_05_baseline_cost_zero_savings_percentage_undefined():
     """
@@ -192,16 +230,34 @@ def test_rep_05_baseline_cost_zero_savings_percentage_undefined():
     """
     slots = [
         campaign.CampaignSlot(
-            slot_id="s1", campaign_id="cmp_zero_base", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-            status="completed", verification_status="passed", input_tokens=0, output_tokens=0,
-            cost_usd=0.0, cost_status="usage_estimate"
+            slot_id="s1",
+            campaign_id="cmp_zero_base",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="passed",
+            input_tokens=0,
+            output_tokens=0,
+            cost_usd=0.0,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s2", campaign_id="cmp_zero_base", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="icm", planned_order=2,
-            status="completed", verification_status="passed", input_tokens=1000, output_tokens=100,
-            cost_usd=0.02, cost_status="usage_estimate"
+            slot_id="s2",
+            campaign_id="cmp_zero_base",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=2,
+            status="completed",
+            verification_status="passed",
+            input_tokens=1000,
+            output_tokens=100,
+            cost_usd=0.02,
+            cost_status="usage_estimate",
         ),
     ]
 
@@ -220,6 +276,7 @@ def test_rep_05_baseline_cost_zero_savings_percentage_undefined():
 # REP-06: All verified outcomes fail
 # ---------------------------------------------------------------------------
 
+
 def test_rep_06_all_verified_outcomes_fail_cost_per_success_undefined():
     """
     REP-06: All verified outcomes fail.
@@ -227,16 +284,34 @@ def test_rep_06_all_verified_outcomes_fail_cost_per_success_undefined():
     """
     slots = [
         campaign.CampaignSlot(
-            slot_id="s1", campaign_id="cmp_fail", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-            status="completed", verification_status="failed", input_tokens=10000, output_tokens=500,
-            cost_usd=0.10, cost_status="usage_estimate"
+            slot_id="s1",
+            campaign_id="cmp_fail",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="failed",
+            input_tokens=10000,
+            output_tokens=500,
+            cost_usd=0.10,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s2", campaign_id="cmp_fail", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="icm", planned_order=2,
-            status="completed", verification_status="failed", input_tokens=6000, output_tokens=300,
-            cost_usd=0.05, cost_status="usage_estimate"
+            slot_id="s2",
+            campaign_id="cmp_fail",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=2,
+            status="completed",
+            verification_status="failed",
+            input_tokens=6000,
+            output_tokens=300,
+            cost_usd=0.05,
+            cost_status="usage_estimate",
         ),
     ]
 
@@ -259,6 +334,7 @@ def test_rep_06_all_verified_outcomes_fail_cost_per_success_undefined():
 # REP-07: A correct run lacks token telemetry
 # ---------------------------------------------------------------------------
 
+
 def test_rep_07_decoupled_correctness_and_telemetry():
     """
     REP-07: A correct run lacks token telemetry.
@@ -269,16 +345,35 @@ def test_rep_07_decoupled_correctness_and_telemetry():
     # Run 2 passed but has missing token telemetry (cost_status="unavailable", tokens=None)
     slots = [
         campaign.CampaignSlot(
-            slot_id="s1", campaign_id="cmp_rep07", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-            status="completed", verification_status="passed", input_tokens=5000, output_tokens=500,
-            cost_usd=0.05, cost_status="usage_estimate"
+            slot_id="s1",
+            campaign_id="cmp_rep07",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="passed",
+            input_tokens=5000,
+            output_tokens=500,
+            cost_usd=0.05,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s2", campaign_id="cmp_rep07", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=2,
-            status="completed", verification_status="passed", input_tokens=None, output_tokens=None,
-            cost_usd=None, cost_status="unavailable", exclusion_reasons=["missing_usage_telemetry"]
+            slot_id="s2",
+            campaign_id="cmp_rep07",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=2,
+            arm="baseline",
+            planned_order=2,
+            status="completed",
+            verification_status="passed",
+            input_tokens=None,
+            output_tokens=None,
+            cost_usd=None,
+            cost_status="unavailable",
+            exclusion_reasons=["missing_usage_telemetry"],
         ),
     ]
 
@@ -301,6 +396,7 @@ def test_rep_07_decoupled_correctness_and_telemetry():
 # REP-08: One member of a pair lacks complete cost
 # ---------------------------------------------------------------------------
 
+
 def test_rep_08_paired_cost_difference_excludes_incomplete_pairs():
     """
     REP-08: One member of a pair lacks complete cost.
@@ -311,29 +407,65 @@ def test_rep_08_paired_cost_difference_excludes_incomplete_pairs():
     slots = [
         # Pair 1
         campaign.CampaignSlot(
-            slot_id="s1_b", campaign_id="cmp_rep08", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-            status="completed", verification_status="passed", input_tokens=10000, output_tokens=500,
-            cost_usd=0.10, cost_status="usage_estimate"
+            slot_id="s1_b",
+            campaign_id="cmp_rep08",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="passed",
+            input_tokens=10000,
+            output_tokens=500,
+            cost_usd=0.10,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s1_i", campaign_id="cmp_rep08", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="icm", planned_order=2,
-            status="completed", verification_status="passed", input_tokens=5000, output_tokens=300,
-            cost_usd=0.04, cost_status="usage_estimate"
+            slot_id="s1_i",
+            campaign_id="cmp_rep08",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=2,
+            status="completed",
+            verification_status="passed",
+            input_tokens=5000,
+            output_tokens=300,
+            cost_usd=0.04,
+            cost_status="usage_estimate",
         ),
         # Pair 2
         campaign.CampaignSlot(
-            slot_id="s2_b", campaign_id="cmp_rep08", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=3,
-            status="completed", verification_status="passed", input_tokens=10000, output_tokens=500,
-            cost_usd=0.10, cost_status="usage_estimate"
+            slot_id="s2_b",
+            campaign_id="cmp_rep08",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=2,
+            arm="baseline",
+            planned_order=3,
+            status="completed",
+            verification_status="passed",
+            input_tokens=10000,
+            output_tokens=500,
+            cost_usd=0.10,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s2_i", campaign_id="cmp_rep08", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=2, arm="icm", planned_order=4,
-            status="completed", verification_status="passed", input_tokens=None, output_tokens=None,
-            cost_usd=None, cost_status="unavailable"
+            slot_id="s2_i",
+            campaign_id="cmp_rep08",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=2,
+            arm="icm",
+            planned_order=4,
+            status="completed",
+            verification_status="passed",
+            input_tokens=None,
+            output_tokens=None,
+            cost_usd=None,
+            cost_status="unavailable",
         ),
     ]
 
@@ -346,13 +478,16 @@ def test_rep_08_paired_cost_difference_excludes_incomplete_pairs():
 
     # Only pair 1 is in paired differences: 0.10 - 0.04 = 0.06
     assert len(paired["paired_cost_differences"]) == 1
-    assert paired["paired_cost_differences"][0]["cost_difference_usd"] == pytest.approx(0.06)
+    assert paired["paired_cost_differences"][0]["cost_difference_usd"] == pytest.approx(
+        0.06
+    )
     assert paired["mean_paired_cost_difference_usd"] == pytest.approx(0.06)
 
 
 # ---------------------------------------------------------------------------
 # REP-09: Cold and warm cache conditions coexist
 # ---------------------------------------------------------------------------
+
 
 def test_rep_09_cold_and_warm_cache_stratified_separately():
     """
@@ -362,33 +497,73 @@ def test_rep_09_cold_and_warm_cache_stratified_separately():
     slots = [
         # Cold stratum: 0 cache read tokens, higher cost
         campaign.CampaignSlot(
-            slot_id="c_b", campaign_id="cmp_rep09", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-            cache_condition="cold", status="completed", verification_status="passed",
-            input_tokens=20000, output_tokens=500, cache_read_tokens=0,
-            cost_usd=0.10, cost_status="usage_estimate"
+            slot_id="c_b",
+            campaign_id="cmp_rep09",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            cache_condition="cold",
+            status="completed",
+            verification_status="passed",
+            input_tokens=20000,
+            output_tokens=500,
+            cache_read_tokens=0,
+            cost_usd=0.10,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="c_i", campaign_id="cmp_rep09", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=1, arm="icm", planned_order=2,
-            cache_condition="cold", status="completed", verification_status="passed",
-            input_tokens=10000, output_tokens=300, cache_read_tokens=0,
-            cost_usd=0.05, cost_status="usage_estimate"
+            slot_id="c_i",
+            campaign_id="cmp_rep09",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=2,
+            cache_condition="cold",
+            status="completed",
+            verification_status="passed",
+            input_tokens=10000,
+            output_tokens=300,
+            cache_read_tokens=0,
+            cost_usd=0.05,
+            cost_status="usage_estimate",
         ),
         # Warm stratum: high cache read tokens, lower cost
         campaign.CampaignSlot(
-            slot_id="w_b", campaign_id="cmp_rep09", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=3,
-            cache_condition="warm", status="completed", verification_status="passed",
-            input_tokens=20000, output_tokens=500, cache_read_tokens=18000,
-            cost_usd=0.03, cost_status="usage_estimate"
+            slot_id="w_b",
+            campaign_id="cmp_rep09",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=2,
+            arm="baseline",
+            planned_order=3,
+            cache_condition="warm",
+            status="completed",
+            verification_status="passed",
+            input_tokens=20000,
+            output_tokens=500,
+            cache_read_tokens=18000,
+            cost_usd=0.03,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="w_i", campaign_id="cmp_rep09", task_id="BENCH-01",
-            task_version="1.0.0", repetition_index=2, arm="icm", planned_order=4,
-            cache_condition="warm", status="completed", verification_status="passed",
-            input_tokens=10000, output_tokens=300, cache_read_tokens=9000,
-            cost_usd=0.015, cost_status="usage_estimate"
+            slot_id="w_i",
+            campaign_id="cmp_rep09",
+            task_id="BENCH-01",
+            task_version="1.0.0",
+            repetition_index=2,
+            arm="icm",
+            planned_order=4,
+            cache_condition="warm",
+            status="completed",
+            verification_status="passed",
+            input_tokens=10000,
+            output_tokens=300,
+            cache_read_tokens=9000,
+            cost_usd=0.015,
+            cost_status="usage_estimate",
         ),
     ]
 
@@ -416,6 +591,7 @@ def test_rep_09_cold_and_warm_cache_stratified_separately():
 # REP-10: Large and small tasks coexist
 # ---------------------------------------------------------------------------
 
+
 def test_rep_10_large_and_small_tasks_retained_with_explicit_pooling():
     """
     REP-10: Large and small tasks coexist.
@@ -426,37 +602,75 @@ def test_rep_10_large_and_small_tasks_retained_with_explicit_pooling():
     slots = [
         # Large task
         campaign.CampaignSlot(
-            slot_id="l_b", campaign_id="cmp_rep10", task_id="TASK-LARGE",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-            status="completed", verification_status="passed",
-            input_tokens=90000, output_tokens=10000, total_tokens=100000,
-            cost_usd=1.00, cost_status="usage_estimate"
+            slot_id="l_b",
+            campaign_id="cmp_rep10",
+            task_id="TASK-LARGE",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="passed",
+            input_tokens=90000,
+            output_tokens=10000,
+            total_tokens=100000,
+            cost_usd=1.00,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="l_i", campaign_id="cmp_rep10", task_id="TASK-LARGE",
-            task_version="1.0.0", repetition_index=1, arm="icm", planned_order=2,
-            status="completed", verification_status="passed",
-            input_tokens=45000, output_tokens=5000, total_tokens=50000,
-            cost_usd=0.50, cost_status="usage_estimate"
+            slot_id="l_i",
+            campaign_id="cmp_rep10",
+            task_id="TASK-LARGE",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=2,
+            status="completed",
+            verification_status="passed",
+            input_tokens=45000,
+            output_tokens=5000,
+            total_tokens=50000,
+            cost_usd=0.50,
+            cost_status="usage_estimate",
         ),
         # Small task
         campaign.CampaignSlot(
-            slot_id="s_b", campaign_id="cmp_rep10", task_id="TASK-SMALL",
-            task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=3,
-            status="completed", verification_status="passed",
-            input_tokens=900, output_tokens=100, total_tokens=1000,
-            cost_usd=0.02, cost_status="usage_estimate"
+            slot_id="s_b",
+            campaign_id="cmp_rep10",
+            task_id="TASK-SMALL",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=3,
+            status="completed",
+            verification_status="passed",
+            input_tokens=900,
+            output_tokens=100,
+            total_tokens=1000,
+            cost_usd=0.02,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s_i", campaign_id="cmp_rep10", task_id="TASK-SMALL",
-            task_version="1.0.0", repetition_index=1, arm="icm", planned_order=4,
-            status="completed", verification_status="passed",
-            input_tokens=450, output_tokens=50, total_tokens=500,
-            cost_usd=0.01, cost_status="usage_estimate"
+            slot_id="s_i",
+            campaign_id="cmp_rep10",
+            task_id="TASK-SMALL",
+            task_version="1.0.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=4,
+            status="completed",
+            verification_status="passed",
+            input_tokens=450,
+            output_tokens=50,
+            total_tokens=500,
+            cost_usd=0.01,
+            cost_status="usage_estimate",
         ),
     ]
 
-    report = campaign.generate_campaign_report(slots=slots, pooling_method="macro_average")
+    report = campaign.generate_campaign_report(
+        slots=slots, pooling_method="macro_average"
+    )
 
     # 1. Task-level results retained side-by-side
     assert "by_task" in report
@@ -481,6 +695,7 @@ def test_rep_10_large_and_small_tasks_retained_with_explicit_pooling():
 # ---------------------------------------------------------------------------
 # Integration: Manifest Save/Load & Tamper Detection
 # ---------------------------------------------------------------------------
+
 
 def test_manifest_serialization_and_tamper_detection(tmp_path: Path):
     """Verify manifest file persistence and cryptographic tamper detection."""
@@ -507,12 +722,15 @@ def test_manifest_serialization_and_tamper_detection(tmp_path: Path):
     loaded2 = campaign.CampaignManifest.load(manifest_file)
     assert loaded2.verify_integrity()
     loaded2.arm_configs["icm"]["model"] = "unauthorized-governance-model"
-    assert not loaded2.verify_integrity(), "Tampering with arm_configs must invalidate manifest hash"
+    assert not loaded2.verify_integrity(), (
+        "Tampering with arm_configs must invalidate manifest hash"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Integration: End-to-End Mock Campaign Execution & Ledger Storage
 # ---------------------------------------------------------------------------
+
 
 def test_end_to_end_mock_campaign_with_ledger(tmp_path: Path):
     """Execute a simulated campaign and verify report matches ledger records."""
@@ -540,7 +758,9 @@ def test_end_to_end_mock_campaign_with_ledger(tmp_path: Path):
 
     # Verify rows in ledger
     cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM runs WHERE manifest_id = ?", (manifest.campaign_id,))
+    cursor.execute(
+        "SELECT COUNT(*) FROM runs WHERE manifest_id = ?", (manifest.campaign_id,)
+    )
     assert cursor.fetchone()[0] == 4
 
     conn.close()
@@ -575,7 +795,9 @@ def test_manifest_db_reconciliation_fresh_manifest(tmp_path: Path):
     assert report["execution_coverage_pct"] == 100.0
     assert report["has_measured_data"] is False
     assert report["is_demo_report"] is True
-    assert report["pooled_summary"]["arms"]["baseline"]["cost_eligible_sample_count"] == 1
+    assert (
+        report["pooled_summary"]["arms"]["baseline"]["cost_eligible_sample_count"] == 1
+    )
     assert report["pooled_summary"]["arms"]["icm"]["cost_eligible_sample_count"] == 1
 
 
@@ -591,7 +813,11 @@ def test_three_arm_campaign_savings_and_paired_differences():
     report = campaign.generate_campaign_report(manifest=executed)
 
     assert len(report["pooled_summary"]["arms"]) == 3
-    assert set(report["pooled_summary"]["arms"].keys()) == {"baseline", "icm", "delegation"}
+    assert set(report["pooled_summary"]["arms"].keys()) == {
+        "baseline",
+        "icm",
+        "delegation",
+    }
 
     # Both non-baseline arms must have computed savings and paired differences
     savings = report["pooled_summary"]["savings"]
@@ -644,16 +870,36 @@ def test_cost_per_success_not_deflated_by_missing_telemetry():
     """Verify cost per success evaluates strictly on cost-eligible successes (no free $0.00 treatment)."""
     slots = [
         campaign.CampaignSlot(
-            slot_id="s1", campaign_id="c", task_id="T1", task_version="1.0", repetition_index=1,
-            arm="baseline", planned_order=1, status="completed", verification_status="passed",
-            input_tokens=1000, output_tokens=100, cost_usd=0.20, cost_status="usage_estimate"
+            slot_id="s1",
+            campaign_id="c",
+            task_id="T1",
+            task_version="1.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="passed",
+            input_tokens=1000,
+            output_tokens=100,
+            cost_usd=0.20,
+            cost_status="usage_estimate",
         ),
         campaign.CampaignSlot(
-            slot_id="s2", campaign_id="c", task_id="T1", task_version="1.0", repetition_index=2,
-            arm="baseline", planned_order=2, status="completed", verification_status="passed",
-            input_tokens=None, output_tokens=None, cost_usd=None, cost_status="unavailable",
-            exclusion_reasons=["missing_usage_telemetry"]
-        )
+            slot_id="s2",
+            campaign_id="c",
+            task_id="T1",
+            task_version="1.0",
+            repetition_index=2,
+            arm="baseline",
+            planned_order=2,
+            status="completed",
+            verification_status="passed",
+            input_tokens=None,
+            output_tokens=None,
+            cost_usd=None,
+            cost_status="unavailable",
+            exclusion_reasons=["missing_usage_telemetry"],
+        ),
     ]
     report = campaign.generate_campaign_report(slots=slots)
     arm_b = report["pooled_summary"]["arms"]["baseline"]
@@ -669,29 +915,67 @@ def test_macro_average_paired_differences():
     slots = [
         # Task 1: large diff ($1.00 - $0.50 = $0.50)
         campaign.CampaignSlot(
-            slot_id="t1_b", campaign_id="c", task_id="T1", task_version="1.0", repetition_index=1,
-            arm="baseline", planned_order=1, status="completed", verification_status="passed",
-            input_tokens=1000, output_tokens=100, cost_usd=1.00
+            slot_id="t1_b",
+            campaign_id="c",
+            task_id="T1",
+            task_version="1.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=1,
+            status="completed",
+            verification_status="passed",
+            input_tokens=1000,
+            output_tokens=100,
+            cost_usd=1.00,
         ),
         campaign.CampaignSlot(
-            slot_id="t1_i", campaign_id="c", task_id="T1", task_version="1.0", repetition_index=1,
-            arm="icm", planned_order=2, status="completed", verification_status="passed",
-            input_tokens=500, output_tokens=50, cost_usd=0.50
+            slot_id="t1_i",
+            campaign_id="c",
+            task_id="T1",
+            task_version="1.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=2,
+            status="completed",
+            verification_status="passed",
+            input_tokens=500,
+            output_tokens=50,
+            cost_usd=0.50,
         ),
         # Task 2: small diff ($0.10 - $0.08 = $0.02)
         campaign.CampaignSlot(
-            slot_id="t2_b", campaign_id="c", task_id="T2", task_version="1.0", repetition_index=1,
-            arm="baseline", planned_order=3, status="completed", verification_status="passed",
-            input_tokens=100, output_tokens=10, cost_usd=0.10
+            slot_id="t2_b",
+            campaign_id="c",
+            task_id="T2",
+            task_version="1.0",
+            repetition_index=1,
+            arm="baseline",
+            planned_order=3,
+            status="completed",
+            verification_status="passed",
+            input_tokens=100,
+            output_tokens=10,
+            cost_usd=0.10,
         ),
         campaign.CampaignSlot(
-            slot_id="t2_i", campaign_id="c", task_id="T2", task_version="1.0", repetition_index=1,
-            arm="icm", planned_order=4, status="completed", verification_status="passed",
-            input_tokens=80, output_tokens=8, cost_usd=0.08
+            slot_id="t2_i",
+            campaign_id="c",
+            task_id="T2",
+            task_version="1.0",
+            repetition_index=1,
+            arm="icm",
+            planned_order=4,
+            status="completed",
+            verification_status="passed",
+            input_tokens=80,
+            output_tokens=8,
+            cost_usd=0.08,
         ),
     ]
 
-    report = campaign.generate_campaign_report(slots=slots, pooling_method="macro_average")
+    report = campaign.generate_campaign_report(
+        slots=slots, pooling_method="macro_average"
+    )
     paired = report["pooled_summary"]["paired_differences"]
     # Macro-average of ($0.50 + $0.02) / 2 = $0.26
     assert paired["mean_paired_cost_difference_usd"] == pytest.approx(0.26)
@@ -701,6 +985,7 @@ def test_macro_average_paired_differences():
 # ---------------------------------------------------------------------------
 # PR 1.3: Expanded Arm Support & Randomized Live Campaign Batch Runner
 # ---------------------------------------------------------------------------
+
 
 def test_expanded_arms_accepted_by_plan_campaign():
     """
@@ -720,7 +1005,11 @@ def test_expanded_arms_accepted_by_plan_campaign():
     assert campaign.DEFAULT_ARM_CONFIGS["icm"]["governance_instructions"] == (
         "Enforce ICM 5-stage pipeline: 01_intake -> 02_plan -> 03_exec -> 04_verify -> 05_retro."
     )
-    assert campaign.DEFAULT_ARM_CONFIGS["delegation"]["subagents"] == ["planner", "coder", "evaluator"]
+    assert campaign.DEFAULT_ARM_CONFIGS["delegation"]["subagents"] == [
+        "planner",
+        "coder",
+        "evaluator",
+    ]
 
     # 3. plan_campaign accepts each new arm and produces deterministic manifests
     for arm in new_arms:
@@ -801,17 +1090,21 @@ def test_execute_batch_runs_in_planned_order_and_retains_failures():
 
     calls: list = []
 
-    def fake_run(task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None):
-        calls.append({
-            "task_id": task_id,
-            "arm": arm,
-            "run_index": run_index,
-            "model": model,
-            "db_path": db_path,
-            "cli_cmd": cli_cmd,
-            "timeout_seconds": timeout_seconds,
-            "mode": mode,
-        })
+    def fake_run(
+        task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None
+    ):
+        calls.append(
+            {
+                "task_id": task_id,
+                "arm": arm,
+                "run_index": run_index,
+                "model": model,
+                "db_path": db_path,
+                "cli_cmd": cli_cmd,
+                "timeout_seconds": timeout_seconds,
+                "mode": mode,
+            }
+        )
         if arm == "icm":
             raise subprocess.TimeoutExpired(cmd=cli_cmd, timeout=timeout_seconds)
         if arm == "delegation":
@@ -860,9 +1153,11 @@ def test_execute_batch_runs_in_planned_order_and_retains_failures():
         assert outcome["planned_order"] == slot.planned_order
 
     statuses = [o["execution_status"] for o in result["results"]]
-    assert statuses.count("completed") == 8  # baseline + icm_lite (2 reps x 2 conditions each)
+    assert (
+        statuses.count("completed") == 8
+    )  # baseline + icm_lite (2 reps x 2 conditions each)
     assert statuses.count("timed_out") == 4  # icm slots
-    assert statuses.count("failed") == 4     # delegation slots
+    assert statuses.count("failed") == 4  # delegation slots
     assert result["status_counts"] == {"completed": 8, "timed_out": 4, "failed": 4}
 
     timed_out = [o for o in result["results"] if o["execution_status"] == "timed_out"]
@@ -893,7 +1188,9 @@ def test_execute_batch_links_ledger_runs_to_slots(tmp_path: Path):
         cache_conditions=["cold", "warm"],
     )
 
-    def fake_run(task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None):
+    def fake_run(
+        task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None
+    ):
         conn = ledger.get_connection(db_path)
         try:
             rid = ledger.record_run(
@@ -933,7 +1230,9 @@ def test_execute_batch_links_ledger_runs_to_slots(tmp_path: Path):
 
     conn = ledger.get_connection(db_file)
     try:
-        rows = conn.execute("SELECT id, manifest_id, notes FROM runs ORDER BY id").fetchall()
+        rows = conn.execute(
+            "SELECT id, manifest_id, notes FROM runs ORDER BY id"
+        ).fetchall()
     finally:
         conn.close()
 
@@ -951,7 +1250,9 @@ def test_execute_batch_links_ledger_runs_to_slots(tmp_path: Path):
         assert notes["observed_cache_condition"] == "unknown"
 
     # Manifest-based report reconciles every live run against its scheduled slot
-    report = campaign.generate_campaign_report(manifest=result["manifest"], db_path=db_file)
+    report = campaign.generate_campaign_report(
+        manifest=result["manifest"], db_path=db_file
+    )
     assert report["reconciliation_issues"]["unscheduled_runs"] == []
     assert report["reconciliation_issues"]["has_schedule_violations"] is False
     assert report["total_executed"] == len(manifest.slots)
@@ -982,7 +1283,9 @@ def test_execute_batch_tampered_manifest_rejected_before_any_slot():
         campaign.execute_campaign_batch(manifest, dry_run=True, run_callable=fake_run)
 
     # Unsigned manifest (missing hash) is also rejected
-    manifest2 = campaign.plan_campaign(tasks=["BENCH-01"], arms=["baseline"], repetitions=1)
+    manifest2 = campaign.plan_campaign(
+        tasks=["BENCH-01"], arms=["baseline"], repetitions=1
+    )
     manifest2.manifest_hash = ""
     with pytest.raises(ValueError):
         campaign.execute_campaign_batch(manifest2, dry_run=True)
@@ -997,14 +1300,23 @@ def test_cli_plan_batch_and_execute_batch_dry_run(tmp_path: Path):
     # plan-batch
     plan_proc = subprocess.run(
         [
-            sys.executable, str(script), "plan-batch",
-            "--tasks", "BENCH-01,BENCH-02",
-            "--arms", "baseline,icm_lite,icm_v2,icm_v3,icm_staged",
-            "--repetitions", "1",
-            "--seed", "42",
-            "--cache-conditions", "cold,warm",
-            "--model", "gemini-2.5-pro",
-            "--output", str(manifest_path),
+            sys.executable,
+            str(script),
+            "plan-batch",
+            "--tasks",
+            "BENCH-01,BENCH-02",
+            "--arms",
+            "baseline,icm_lite,icm_v2,icm_v3,icm_staged",
+            "--repetitions",
+            "1",
+            "--seed",
+            "42",
+            "--cache-conditions",
+            "cold,warm",
+            "--model",
+            "gemini-2.5-pro",
+            "--output",
+            str(manifest_path),
         ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -1019,15 +1331,22 @@ def test_cli_plan_batch_and_execute_batch_dry_run(tmp_path: Path):
     assert loaded.verify_integrity()
     assert len(loaded.slots) == 2 * 5 * 2  # tasks x arms x cache conditions
     assert set(s.arm for s in loaded.slots) == {
-        "baseline", "icm_lite", "icm_v2", "icm_v3", "icm_staged"
+        "baseline",
+        "icm_lite",
+        "icm_v2",
+        "icm_v3",
+        "icm_staged",
     }
     assert set(s.cache_condition for s in loaded.slots) == {"cold", "warm"}
 
     # execute-batch --dry-run
     exec_proc = subprocess.run(
         [
-            sys.executable, str(script), "execute-batch",
-            "--manifest", str(manifest_path),
+            sys.executable,
+            str(script),
+            "execute-batch",
+            "--manifest",
+            str(manifest_path),
             "--dry-run",
         ],
         stdin=subprocess.DEVNULL,
@@ -1050,7 +1369,14 @@ def test_cli_plan_batch_and_execute_batch_dry_run(tmp_path: Path):
     tampered_path = tmp_path / "tampered_manifest.json"
     loaded.save(tampered_path)
     bad_proc = subprocess.run(
-        [sys.executable, str(script), "execute-batch", "--manifest", str(tampered_path), "--dry-run"],
+        [
+            sys.executable,
+            str(script),
+            "execute-batch",
+            "--manifest",
+            str(tampered_path),
+            "--dry-run",
+        ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -1075,7 +1401,9 @@ def test_execute_batch_dispatches_icm_v3_and_icm_staged_modes():
         dispatched.append((kwargs.get("arm"), kwargs.get("mode")))
         return {"execution_status": "completed", "verification_status": "passed"}
 
-    res = campaign.execute_campaign_batch(manifest, dry_run=False, run_callable=fake_run)
+    res = campaign.execute_campaign_batch(
+        manifest, dry_run=False, run_callable=fake_run
+    )
     assert res["executed_count"] == 2
     assert sorted(dispatched) == [("icm_staged", "icm-staged"), ("icm_v3", "icm-v3")]
 
@@ -1125,7 +1453,10 @@ def test_execute_batch_links_default_db_when_db_path_none(tmp_path: Path, monkey
 
     check_conn = ledger.get_connection(default_db)
     try:
-        row = check_conn.execute("SELECT manifest_id, notes FROM runs WHERE id = ?", (res["results"][0]["run_id"],)).fetchone()
+        row = check_conn.execute(
+            "SELECT manifest_id, notes FROM runs WHERE id = ?",
+            (res["results"][0]["run_id"],),
+        ).fetchone()
         assert row["manifest_id"] == manifest.campaign_id
         notes = json.loads(row["notes"])
         assert notes["slot_id"] == manifest.slots[0].slot_id
@@ -1164,12 +1495,16 @@ def test_execute_batch_parallel_disjoint_chains_and_planned_order():
     seen_chains: set = set()
     executed_chain_sequences: dict = {}
 
-    def fake_run(task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None):
+    def fake_run(
+        task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None
+    ):
         nonlocal active_count, max_concurrent
         chain_key = (model, task_id)
         with lock:
             # REP-01/REP-09: never execute two slots from the same (model, task_id) concurrently
-            assert chain_key not in active_chains, f"Concurrent execution within same chain {chain_key}"
+            assert chain_key not in active_chains, (
+                f"Concurrent execution within same chain {chain_key}"
+            )
             active_chains.add(chain_key)
             active_count += 1
             max_concurrent = max(max_concurrent, active_count)
@@ -1198,15 +1533,21 @@ def test_execute_batch_parallel_disjoint_chains_and_planned_order():
         max_workers=3,
     )
 
-    assert max_concurrent == 3, f"Expected 3 disjoint chains to overlap, got {max_concurrent}"
+    assert max_concurrent == 3, (
+        f"Expected 3 disjoint chains to overlap, got {max_concurrent}"
+    )
     assert executed_chain_sequences == expected_chain_sequences
     assert result["executed_count"] == len(ordered)
-    assert [o["planned_order"] for o in result["results"]] == [s.planned_order for s in ordered]
+    assert [o["planned_order"] for o in result["results"]] == [
+        s.planned_order for s in ordered
+    ]
     assert [o["slot_id"] for o in result["results"]] == [s.slot_id for s in ordered]
     assert result["status_counts"] == {"completed": len(ordered)}
 
 
-def test_execute_batch_single_sqlite_connection_and_error_resilience(tmp_path: Path, monkeypatch):
+def test_execute_batch_single_sqlite_connection_and_error_resilience(
+    tmp_path: Path, monkeypatch
+):
     """
     execute_campaign_batch opens ledger.get_connection once per batch (not once per slot),
     and a sqlite3.Error during bookkeeping never drops an executed slot (REP-02).
@@ -1256,7 +1597,9 @@ def test_execute_batch_single_sqlite_connection_and_error_resilience(tmp_path: P
 
     monkeypatch.setattr(ledger, "get_connection", counting_get_connection)
 
-    def fake_run(task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None):
+    def fake_run(
+        task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None
+    ):
         return {
             "run_id": run_ids[(task_id, arm, run_index)],
             "execution_status": "completed",
@@ -1271,14 +1614,20 @@ def test_execute_batch_single_sqlite_connection_and_error_resilience(tmp_path: P
         max_workers=2,
     )
 
-    assert len(open_calls) == 1, f"Expected 1 ledger.get_connection call per batch, got {len(open_calls)}"
+    assert len(open_calls) == 1, (
+        f"Expected 1 ledger.get_connection call per batch, got {len(open_calls)}"
+    )
     assert result["executed_count"] == len(ordered)
-    assert [o["planned_order"] for o in result["results"]] == [s.planned_order for s in ordered]
+    assert [o["planned_order"] for o in result["results"]] == [
+        s.planned_order for s in ordered
+    ]
 
     # Verify all runs were linked via the single persistent connection
     verify_conn = orig_get_conn(db_file)
     try:
-        rows = verify_conn.execute("SELECT id, manifest_id, notes FROM runs ORDER BY id").fetchall()
+        rows = verify_conn.execute(
+            "SELECT id, manifest_id, notes FROM runs ORDER BY id"
+        ).fetchall()
         assert len(rows) == len(ordered)
         assert all(r["manifest_id"] == manifest.campaign_id for r in rows)
     finally:
@@ -1298,7 +1647,9 @@ def test_execute_batch_single_sqlite_connection_and_error_resilience(tmp_path: P
     )
     assert res_err["executed_count"] == len(ordered)
     assert res_err["status_counts"] == {"completed": len(ordered)}
-    assert [o["planned_order"] for o in res_err["results"]] == [s.planned_order for s in ordered]
+    assert [o["planned_order"] for o in res_err["results"]] == [
+        s.planned_order for s in ordered
+    ]
 
 
 def test_execute_batch_cli_max_workers_option(tmp_path: Path):
@@ -1317,10 +1668,14 @@ def test_execute_batch_cli_max_workers_option(tmp_path: Path):
 
     ok_proc = subprocess.run(
         [
-            sys.executable, str(script), "execute-batch",
-            "--manifest", str(manifest_path),
+            sys.executable,
+            str(script),
+            "execute-batch",
+            "--manifest",
+            str(manifest_path),
             "--dry-run",
-            "--max-workers", "4",
+            "--max-workers",
+            "4",
         ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -1335,10 +1690,14 @@ def test_execute_batch_cli_max_workers_option(tmp_path: Path):
 
     bad_proc = subprocess.run(
         [
-            sys.executable, str(script), "execute-batch",
-            "--manifest", str(manifest_path),
+            sys.executable,
+            str(script),
+            "execute-batch",
+            "--manifest",
+            str(manifest_path),
             "--dry-run",
-            "--max-workers", "0",
+            "--max-workers",
+            "0",
         ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -1352,13 +1711,19 @@ def test_execute_batch_cli_max_workers_option(tmp_path: Path):
 
 def test_parallel_results_do_not_overwrite_tied_orders():
     manifest = campaign.plan_campaign(
-        tasks=["BENCH-01", "BENCH-02"], arms=["baseline", "icm"],
-        repetitions=1, random_seed=42,
+        tasks=["BENCH-01", "BENCH-02"],
+        arms=["baseline", "icm"],
+        repetitions=1,
+        random_seed=42,
     )
     for slot in manifest.slots:
         slot.planned_order = 0
     manifest.manifest_hash = manifest.compute_manifest_hash()
     result = campaign.execute_campaign_batch(
-        manifest, max_workers=2, run_callable=lambda **kw: {"execution_status": "completed"},
+        manifest,
+        max_workers=2,
+        run_callable=lambda **kw: {"execution_status": "completed"},
     )
-    assert [row["slot_id"] for row in result["results"]] == [s.slot_id for s in manifest.slots]
+    assert [row["slot_id"] for row in result["results"]] == [
+        s.slot_id for s in manifest.slots
+    ]

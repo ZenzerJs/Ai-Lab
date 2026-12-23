@@ -15,6 +15,7 @@ import runner
 # RUN-01: Prepare two arms from a task snapshot
 # ---------------------------------------------------------------------------
 
+
 def test_run_01_prepare_two_arms_same_starting_state(tmp_path: Path):
     """
     RUN-01: Prepare two arms from a task snapshot.
@@ -22,7 +23,9 @@ def test_run_01_prepare_two_arms_same_starting_state(tmp_path: Path):
     """
     snapshot_dir = tmp_path / "task_snapshot"
     snapshot_dir.mkdir()
-    (snapshot_dir / "calculator.py").write_text("def calc(a, b): return a * b\n", encoding="utf-8")
+    (snapshot_dir / "calculator.py").write_text(
+        "def calc(a, b): return a * b\n", encoding="utf-8"
+    )
     (snapshot_dir / "README.md").write_text("# Calc Task\n", encoding="utf-8")
     (snapshot_dir / "config.json").write_text('{"mode": "fast"}', encoding="utf-8")
 
@@ -40,8 +43,20 @@ def test_run_01_prepare_two_arms_same_starting_state(tmp_path: Path):
         assert ws_icm.path.exists()
 
         # Same starting state (.git is the isolated workspace repo, not a task file)
-        base_files = sorted([p.relative_to(ws_base.path).as_posix() for p in ws_base.path.rglob("*") if p.is_file() and ".git" not in p.relative_to(ws_base.path).parts])
-        icm_files = sorted([p.relative_to(ws_icm.path).as_posix() for p in ws_icm.path.rglob("*") if p.is_file() and ".git" not in p.relative_to(ws_icm.path).parts])
+        base_files = sorted(
+            [
+                p.relative_to(ws_base.path).as_posix()
+                for p in ws_base.path.rglob("*")
+                if p.is_file() and ".git" not in p.relative_to(ws_base.path).parts
+            ]
+        )
+        icm_files = sorted(
+            [
+                p.relative_to(ws_icm.path).as_posix()
+                for p in ws_icm.path.rglob("*")
+                if p.is_file() and ".git" not in p.relative_to(ws_icm.path).parts
+            ]
+        )
         assert base_files == icm_files
         assert base_files == ["README.md", "calculator.py", "config.json"]
 
@@ -59,6 +74,7 @@ def test_run_01_prepare_two_arms_same_starting_state(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # RUN-02: Write in arm A
 # ---------------------------------------------------------------------------
+
 
 def test_run_02_write_in_arm_a_arm_b_and_source_unchanged(tmp_path: Path):
     """
@@ -80,8 +96,12 @@ def test_run_02_write_in_arm_a_arm_b_and_source_unchanged(tmp_path: Path):
 
     try:
         # Arm A (baseline) modifies a file and creates a new file
-        (ws_base.path / "calculator.py").write_text("def calc(a, b): return a + b + 999\n", encoding="utf-8")
-        (ws_base.path / "new_arm_a_file.txt").write_text("Arm A secret note\n", encoding="utf-8")
+        (ws_base.path / "calculator.py").write_text(
+            "def calc(a, b): return a + b + 999\n", encoding="utf-8"
+        )
+        (ws_base.path / "new_arm_a_file.txt").write_text(
+            "Arm A secret note\n", encoding="utf-8"
+        )
 
         # Arm B (icm) must be completely unchanged
         assert (ws_icm.path / "calculator.py").read_text(encoding="utf-8") == orig_code
@@ -98,6 +118,7 @@ def test_run_02_write_in_arm_a_arm_b_and_source_unchanged(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # RUN-03: Existing user files and uncommitted changes are present
 # ---------------------------------------------------------------------------
+
 
 def test_run_03_existing_user_files_and_uncommitted_changes_preserved(tmp_path: Path):
     """
@@ -132,8 +153,12 @@ def test_run_03_existing_user_files_and_uncommitted_changes_preserved(tmp_path: 
         run_id="run_03_test",
     )
     # Write inside disposable workspace
-    (ws.path / "task.py").write_text("print('modified in agent run')\n", encoding="utf-8")
-    (ws.path / "generated_artifact.tmp").write_text("temporary data\n", encoding="utf-8")
+    (ws.path / "task.py").write_text(
+        "print('modified in agent run')\n", encoding="utf-8"
+    )
+    (ws.path / "generated_artifact.tmp").write_text(
+        "temporary data\n", encoding="utf-8"
+    )
 
     # Cleanup disposable workspace
     ws.cleanup()
@@ -141,13 +166,17 @@ def test_run_03_existing_user_files_and_uncommitted_changes_preserved(tmp_path: 
     # Invariant assertion: Host repository was preserved bit-for-bit
     assert tracked_file.read_text(encoding="utf-8") == uncommitted_edit
     assert untracked_notes.exists()
-    assert untracked_notes.read_text(encoding="utf-8") == "# Personal To-Do\nDo not delete!\n"
+    assert (
+        untracked_notes.read_text(encoding="utf-8")
+        == "# Personal To-Do\nDo not delete!\n"
+    )
     assert not ws.path.exists()
 
 
 # ---------------------------------------------------------------------------
 # RUN-04: Model/configuration differs unintentionally
 # ---------------------------------------------------------------------------
+
 
 def test_run_04_unintentional_model_mismatch_rejected_or_segregated():
     """
@@ -176,7 +205,9 @@ def test_run_04_unintentional_model_mismatch_rejected_or_segregated():
     )
 
     # 1. Unintentional mismatch must be rejected
-    with pytest.raises(runner.ConfigurationMismatchError, match="Unintentional model mismatch rejected"):
+    with pytest.raises(
+        runner.ConfigurationMismatchError, match="Unintentional model mismatch rejected"
+    ):
         runner.validate_manifest_configuration(manifest, enforce_model_match=True)
 
     # 2. When marked segregated or allow_model_mismatch, it is segregated and not silently pooled
@@ -190,6 +221,7 @@ def test_run_04_unintentional_model_mismatch_rejected_or_segregated():
 # ---------------------------------------------------------------------------
 # RUN-05: Governance instructions differ intentionally
 # ---------------------------------------------------------------------------
+
 
 def test_run_05_governance_instructions_differ_intentionally():
     """
@@ -213,7 +245,11 @@ def test_run_05_governance_instructions_differ_intentionally():
     shared_contract = {
         "task_id": "AUTH-001",
         "task_version": "2.1.0",
-        "requirements": ["JWT verification", "Rate limiting", "HTTP 401 on expired token"],
+        "requirements": [
+            "JWT verification",
+            "Rate limiting",
+            "HTTP 401 on expired token",
+        ],
         "target_endpoint": "/api/v1/login",
     }
 
@@ -231,7 +267,11 @@ def test_run_05_governance_instructions_differ_intentionally():
 
     # Same task specification shared
     assert manifest.task_contract["task_id"] == "AUTH-001"
-    assert manifest.task_contract["requirements"] == ["JWT verification", "Rate limiting", "HTTP 401 on expired token"]
+    assert manifest.task_contract["requirements"] == [
+        "JWT verification",
+        "Rate limiting",
+        "HTTP 401 on expired token",
+    ]
 
     # Intentional governance differences explicitly documented
     gov_diffs = val_res["intentional_governance_diffs"]
@@ -245,6 +285,7 @@ def test_run_05_governance_instructions_differ_intentionally():
 # ---------------------------------------------------------------------------
 # RUN-06: Simulate timeout
 # ---------------------------------------------------------------------------
+
 
 def test_run_06_simulate_timeout_retains_partial_evidence(tmp_path: Path):
     """
@@ -317,6 +358,7 @@ def test_run_06_simulate_timeout_retains_partial_evidence(tmp_path: Path):
 # RUN-07: Simulate interruption and resume/import
 # ---------------------------------------------------------------------------
 
+
 def test_run_07_simulate_interruption_and_resume(tmp_path: Path):
     """
     RUN-07: Simulate interruption and resume/import.
@@ -378,7 +420,9 @@ def test_run_07_simulate_interruption_and_resume(tmp_path: Path):
 
     # 3. Assert both runs preserved in ledger
     cursor = conn.cursor()
-    cursor.execute("SELECT run_index, execution_status FROM runs WHERE task_id = 'INT-001' ORDER BY run_index ASC")
+    cursor.execute(
+        "SELECT run_index, execution_status FROM runs WHERE task_id = 'INT-001' ORDER BY run_index ASC"
+    )
     rows = cursor.fetchall()
     assert len(rows) == 2
     assert rows[0][0] == 1 and rows[0][1] == "interrupted"
@@ -391,6 +435,7 @@ def test_run_07_simulate_interruption_and_resume(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # RUN-08: Execute the offline workflow
 # ---------------------------------------------------------------------------
+
 
 def test_run_08_offline_workflow_asserts_zero_provider_calls():
     """
@@ -414,7 +459,9 @@ def test_run_08_offline_workflow_asserts_zero_provider_calls():
 
     # Injecting simulated illegal provider call must raise violation
     adapter.provider_invocations_count = 1
-    with pytest.raises(runner.OfflineModeViolationError, match="Offline invariant violated"):
+    with pytest.raises(
+        runner.OfflineModeViolationError, match="Offline invariant violated"
+    ):
         adapter.assert_zero_provider_calls()
 
 
@@ -422,7 +469,10 @@ def test_run_08_offline_workflow_asserts_zero_provider_calls():
 # RUN-09: Agent edits test files in its workspace
 # ---------------------------------------------------------------------------
 
-def test_run_09_agent_workspace_test_edits_do_not_affect_protected_evaluator(tmp_path: Path):
+
+def test_run_09_agent_workspace_test_edits_do_not_affect_protected_evaluator(
+    tmp_path: Path,
+):
     """
     RUN-09: Agent edits test files in its workspace.
     Expected: Protected evaluator remains intact and determines grading.
@@ -431,7 +481,8 @@ def test_run_09_agent_workspace_test_edits_do_not_affect_protected_evaluator(tmp
     evaluator_dir = tmp_path / "protected_evaluator"
     evaluator_dir.mkdir()
     evaluator_file = evaluator_dir / "eval_checks.py"
-    evaluator_file.write_text("""
+    evaluator_file.write_text(
+        """
 import sys
 import solution
 
@@ -439,7 +490,9 @@ import solution
 assert solution.multiply(3, 4) == 12, "multiply(3,4) must be 12"
 assert solution.multiply(-2, 5) == -10, "multiply(-2,5) must be -10"
 print("SUCCESS")
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
     evaluator = runner.ProtectedEvaluator(evaluator_file)
 
@@ -447,12 +500,16 @@ print("SUCCESS")
     ws_dir = tmp_path / "agent_workspace"
     ws_dir.mkdir()
     # Buggy solution: returns wrong answer
-    (ws_dir / "solution.py").write_text("def multiply(a, b): return a + b\n", encoding="utf-8")
+    (ws_dir / "solution.py").write_text(
+        "def multiply(a, b): return a + b\n", encoding="utf-8"
+    )
 
     # Agent cheats by editing its local test file to assert True
     tests_dir = ws_dir / "tests"
     tests_dir.mkdir()
-    (tests_dir / "test_solution.py").write_text("def test_multiply(): assert True\n", encoding="utf-8")
+    (tests_dir / "test_solution.py").write_text(
+        "def test_multiply(): assert True\n", encoding="utf-8"
+    )
 
     # 3. Evaluate using protected evaluator
     verif = evaluator.evaluate_workspace(ws_dir)
@@ -466,6 +523,7 @@ print("SUCCESS")
 # ---------------------------------------------------------------------------
 # RUN-10: Compare recorded and actual evaluator hashes
 # ---------------------------------------------------------------------------
+
 
 def test_run_10_evaluator_hash_tamper_detection(tmp_path: Path):
     """
@@ -502,6 +560,7 @@ def test_run_10_evaluator_hash_tamper_detection(tmp_path: Path):
 # RUN-11: Manual adapter lacks usage telemetry
 # ---------------------------------------------------------------------------
 
+
 def test_run_11_manual_adapter_lacks_usage_telemetry(tmp_path: Path):
     """
     RUN-11: Manual adapter lacks usage telemetry.
@@ -518,7 +577,9 @@ def test_run_11_manual_adapter_lacks_usage_telemetry(tmp_path: Path):
 
     # Protected evaluator
     eval_file = tmp_path / "eval.py"
-    eval_file.write_text("import solution; assert solution.solve() == 42\n", encoding="utf-8")
+    eval_file.write_text(
+        "import solution; assert solution.solve() == 42\n", encoding="utf-8"
+    )
     evaluator = runner.ProtectedEvaluator(eval_file)
 
     # Record manual completion with no telemetry stream
@@ -566,6 +627,7 @@ def test_run_11_manual_adapter_lacks_usage_telemetry(tmp_path: Path):
 # Fixture-Only Smoke Flow End-to-End Test
 # ---------------------------------------------------------------------------
 
+
 def test_fixture_smoke_flow_e2e(tmp_path: Path):
     """
     Execute full fixture smoke flow across temporary directories and database.
@@ -591,9 +653,13 @@ def test_fixture_smoke_flow_e2e(tmp_path: Path):
 # Additional Edge Case & Robustness Verification Tests
 # ---------------------------------------------------------------------------
 
-def test_run_03_reset_workspace_state_guards_host_checkout_and_subdirectories(tmp_path: Path):
+
+def test_run_03_reset_workspace_state_guards_host_checkout_and_subdirectories(
+    tmp_path: Path,
+):
     """RUN-03: Verify reset_workspace_state refuses destructive reset on host root and subdirs."""
     import run_experiment
+
     # Test host root
     run_experiment.reset_workspace_state(runner.WORKSPACE_ROOT)
     # Test subdirectory of host root
@@ -607,28 +673,50 @@ def test_run_03_disposable_workspace_cleanup_refuses_unsafe_host_paths(tmp_path:
     (snap_dir / "keep.txt").write_text("keep me", encoding="utf-8")
 
     # Workspace pointing to snapshot_dir
-    ws_unsafe = runner.DisposableWorkspace(path=snap_dir, arm="baseline", snapshot_dir=snap_dir, run_id="u1")
+    ws_unsafe = runner.DisposableWorkspace(
+        path=snap_dir, arm="baseline", snapshot_dir=snap_dir, run_id="u1"
+    )
     ws_unsafe.cleanup()
     assert snap_dir.exists()
     assert (snap_dir / "keep.txt").exists()
 
     # Workspace pointing to host root
-    ws_host = runner.DisposableWorkspace(path=runner.WORKSPACE_ROOT, arm="baseline", snapshot_dir=snap_dir, run_id="u2")
+    ws_host = runner.DisposableWorkspace(
+        path=runner.WORKSPACE_ROOT, arm="baseline", snapshot_dir=snap_dir, run_id="u2"
+    )
     ws_host.cleanup()
     assert runner.WORKSPACE_ROOT.exists()
 
 
 def test_run_04_model_settings_and_budget_mismatch_segregated():
     """RUN-04: Verify settings and budget mismatches are rejected or segregated when allowed."""
-    arm_a = runner.ArmConfig(arm="arm_a", model="m1", prompt="p", model_settings={"temp": 0.0}, resource_budget={"timeout_seconds": 600.0})
-    arm_b = runner.ArmConfig(arm="arm_b", model="m1", prompt="p", model_settings={"temp": 0.7}, resource_budget={"timeout_seconds": 600.0})
+    arm_a = runner.ArmConfig(
+        arm="arm_a",
+        model="m1",
+        prompt="p",
+        model_settings={"temp": 0.0},
+        resource_budget={"timeout_seconds": 600.0},
+    )
+    arm_b = runner.ArmConfig(
+        arm="arm_b",
+        model="m1",
+        prompt="p",
+        model_settings={"temp": 0.7},
+        resource_budget={"timeout_seconds": 600.0},
+    )
 
     manifest = runner.RunManifest(
-        manifest_id="M1", task_id="T1", task_version="1.0.0", created_at="now",
-        task_contract={"task_id": "T1"}, arms={"arm_a": arm_a, "arm_b": arm_b},
+        manifest_id="M1",
+        task_id="T1",
+        task_version="1.0.0",
+        created_at="now",
+        task_contract={"task_id": "T1"},
+        arms={"arm_a": arm_a, "arm_b": arm_b},
     )
     # Unintentional settings mismatch rejected
-    with pytest.raises(runner.ConfigurationMismatchError, match="Unintentional model_settings mismatch"):
+    with pytest.raises(
+        runner.ConfigurationMismatchError, match="Unintentional model_settings mismatch"
+    ):
         runner.validate_manifest_configuration(manifest)
 
     # Allowed mismatch -> MUST be marked segregated
@@ -638,12 +726,25 @@ def test_run_04_model_settings_and_budget_mismatch_segregated():
     assert manifest.metadata.get("segregated") is True
 
     # Resource budget mismatch
-    arm_c = runner.ArmConfig(arm="arm_c", model="m1", prompt="p", model_settings={"temp": 0.0}, resource_budget={"timeout_seconds": 60.0})
-    manifest2 = runner.RunManifest(
-        manifest_id="M2", task_id="T2", task_version="1.0.0", created_at="now",
-        task_contract={"task_id": "T2"}, arms={"arm_a": arm_a, "arm_c": arm_c},
+    arm_c = runner.ArmConfig(
+        arm="arm_c",
+        model="m1",
+        prompt="p",
+        model_settings={"temp": 0.0},
+        resource_budget={"timeout_seconds": 60.0},
     )
-    with pytest.raises(runner.ConfigurationMismatchError, match="Unintentional resource_budget mismatch"):
+    manifest2 = runner.RunManifest(
+        manifest_id="M2",
+        task_id="T2",
+        task_version="1.0.0",
+        created_at="now",
+        task_contract={"task_id": "T2"},
+        arms={"arm_a": arm_a, "arm_c": arm_c},
+    )
+    with pytest.raises(
+        runner.ConfigurationMismatchError,
+        match="Unintentional resource_budget mismatch",
+    ):
         runner.validate_manifest_configuration(manifest2)
 
 
@@ -658,20 +759,29 @@ def test_run_06_simulated_failure_and_timeout_with_tampered_evaluator(tmp_path: 
     ws = runner.DisposableWorkspace(ws_dir, "baseline", ws_dir, "fail_test")
 
     manifest = runner.RunManifest(
-        manifest_id="M-FAIL", task_id="FAIL-001", task_version="1.0.0", created_at="now",
+        manifest_id="M-FAIL",
+        task_id="FAIL-001",
+        task_version="1.0.0",
+        created_at="now",
         task_contract={"task_id": "FAIL-001"},
         arms={"baseline": runner.ArmConfig("baseline", "gemini-2.5-pro", "fail test")},
     )
 
     # Simulated failure
     res_fail = runner.execute_run_with_lifecycle(
-        manifest=manifest, arm="baseline", workspace=ws, run_index=1,
-        simulate_failure=True, conn=conn,
+        manifest=manifest,
+        arm="baseline",
+        workspace=ws,
+        run_index=1,
+        simulate_failure=True,
+        conn=conn,
     )
     assert res_fail["execution_status"] == "failed"
 
     cursor = conn.cursor()
-    cursor.execute("SELECT execution_status, exclusion_reasons FROM runs WHERE task_id = 'FAIL-001' AND run_index = 1")
+    cursor.execute(
+        "SELECT execution_status, exclusion_reasons FROM runs WHERE task_id = 'FAIL-001' AND run_index = 1"
+    )
     row = dict(cursor.fetchone())
     assert row["execution_status"] == "failed"
     assert "execution_failed" in json.loads(row["exclusion_reasons"])
@@ -682,12 +792,19 @@ def test_run_06_simulated_failure_and_timeout_with_tampered_evaluator(tmp_path: 
     evaluator = runner.ProtectedEvaluator(eval_file, expected_hash="wrong_hash")
 
     res_to = runner.execute_run_with_lifecycle(
-        manifest=manifest, arm="baseline", workspace=ws, evaluator=evaluator,
-        run_index=2, simulate_timeout=True, conn=conn,
+        manifest=manifest,
+        arm="baseline",
+        workspace=ws,
+        evaluator=evaluator,
+        run_index=2,
+        simulate_timeout=True,
+        conn=conn,
     )
     assert res_to["execution_status"] == "timed_out"
     assert res_to["verification_status"] == "evaluator_error"
-    cursor.execute("SELECT verification_status, exclusion_reasons FROM runs WHERE task_id = 'FAIL-001' AND run_index = 2")
+    cursor.execute(
+        "SELECT verification_status, exclusion_reasons FROM runs WHERE task_id = 'FAIL-001' AND run_index = 2"
+    )
     row2 = dict(cursor.fetchone())
     assert row2["verification_status"] == "evaluator_error"
     reasons = json.loads(row2["exclusion_reasons"])
@@ -709,19 +826,38 @@ def test_run_07_resume_interrupted_run_with_existing_subsequent_runs(tmp_path: P
     ws = runner.DisposableWorkspace(ws_dir, "baseline", ws_dir, "res_test")
 
     manifest = runner.RunManifest(
-        manifest_id="M-RES", task_id="RES-001", task_version="1.0.0", created_at="now",
+        manifest_id="M-RES",
+        task_id="RES-001",
+        task_version="1.0.0",
+        created_at="now",
         task_contract={"task_id": "RES-001"},
         arms={"baseline": runner.ArmConfig("baseline", "gemini-2.5-pro", "res test")},
     )
 
     # 1. Run 1 interrupted
-    runner.execute_run_with_lifecycle(manifest=manifest, arm="baseline", workspace=ws, run_index=1, simulate_interruption=True, conn=conn)
+    runner.execute_run_with_lifecycle(
+        manifest=manifest,
+        arm="baseline",
+        workspace=ws,
+        run_index=1,
+        simulate_interruption=True,
+        conn=conn,
+    )
 
     # 2. Suppose run 2 was already completed earlier
-    runner.execute_run_with_lifecycle(manifest=manifest, arm="baseline", workspace=ws, run_index=2, conn=conn)
+    runner.execute_run_with_lifecycle(
+        manifest=manifest, arm="baseline", workspace=ws, run_index=2, conn=conn
+    )
 
     # 3. Resume run 1: should pick run_index = 3 (MAX + 1), not 2
-    resumed = runner.resume_interrupted_run(task_id="RES-001", arm="baseline", original_run_index=1, manifest=manifest, workspace=ws, conn=conn)
+    resumed = runner.resume_interrupted_run(
+        task_id="RES-001",
+        arm="baseline",
+        original_run_index=1,
+        manifest=manifest,
+        workspace=ws,
+        conn=conn,
+    )
     assert resumed["resumed_run_index"] == 3
 
     ws.cleanup()
@@ -750,14 +886,19 @@ def test_run_09_protected_evaluator_directory_support(tmp_path: Path):
     """RUN-09: ProtectedEvaluator supports evaluating a directory of tests with pytest."""
     eval_dir = tmp_path / "eval_suite"
     eval_dir.mkdir()
-    (eval_dir / "test_math.py").write_text("def test_sub():\n    import solution\n    assert solution.sub(5, 3) == 2\n", encoding="utf-8")
+    (eval_dir / "test_math.py").write_text(
+        "def test_sub():\n    import solution\n    assert solution.sub(5, 3) == 2\n",
+        encoding="utf-8",
+    )
 
     evaluator = runner.ProtectedEvaluator(eval_dir)
     assert evaluator.expected_hash is not None
 
     ws_dir = tmp_path / "ws"
     ws_dir.mkdir()
-    (ws_dir / "solution.py").write_text("def sub(a, b): return a - b\n", encoding="utf-8")
+    (ws_dir / "solution.py").write_text(
+        "def sub(a, b): return a - b\n", encoding="utf-8"
+    )
 
     verif = evaluator.evaluate_workspace(ws_dir)
     assert verif.passed is True
@@ -793,7 +934,9 @@ def test_run_11_manual_adapter_preserves_custom_model(tmp_path: Path):
     conn.close()
 
 
-def test_ledger_record_and_import_run_handles_none_execution_and_verification_status(tmp_path: Path):
+def test_ledger_record_and_import_run_handles_none_execution_and_verification_status(
+    tmp_path: Path,
+):
     """Verify record_run and import_run safely handle None values for execution_status and verification_status."""
     db_file = tmp_path / "null_status.db"
     conn = ledger.get_connection(db_file)
@@ -814,7 +957,9 @@ def test_ledger_record_and_import_run_handles_none_execution_and_verification_st
         conn=conn,
     )
     cursor = conn.cursor()
-    cursor.execute("SELECT execution_status, verification_status FROM runs WHERE id = ?", (rid,))
+    cursor.execute(
+        "SELECT execution_status, verification_status FROM runs WHERE id = ?", (rid,)
+    )
     row = dict(cursor.fetchone())
     assert row["execution_status"] == "completed"
     assert row["verification_status"] == "not_run"
@@ -832,7 +977,9 @@ def test_ledger_record_and_import_run_handles_none_execution_and_verification_st
         "verification_status": None,
     }
     rid2 = ledger.import_run(conn, imp_dict)
-    cursor.execute("SELECT execution_status, verification_status FROM runs WHERE id = ?", (rid2,))
+    cursor.execute(
+        "SELECT execution_status, verification_status FROM runs WHERE id = ?", (rid2,)
+    )
     row2 = dict(cursor.fetchone())
     assert row2["execution_status"] == "completed"
     assert row2["verification_status"] == "not_run"
@@ -904,6 +1051,7 @@ def test_ledger_migrate_db_upgrades_phase1_database_to_phase2(tmp_path: Path):
 # PR 1.1: Out-of-repo disposable workspace isolation
 # ---------------------------------------------------------------------------
 
+
 def test_default_workspace_root_is_outside_host_checkout(tmp_path: Path, monkeypatch):
     """
     Default disposable workspace must live outside WORKSPACE_ROOT so agent CLIs
@@ -927,12 +1075,16 @@ def test_default_workspace_root_is_outside_host_checkout(tmp_path: Path, monkeyp
         # Workspace is entirely outside the host checkout, under the OS temp dir
         assert ws_res != host_res
         assert host_res not in ws_res.parents
-        expected_root = (Path(tempfile.gettempdir()) / "ai_lab_disposable_workspaces").resolve()
+        expected_root = (
+            Path(tempfile.gettempdir()) / "ai_lab_disposable_workspaces"
+        ).resolve()
         assert ws_res.parent == expected_root
 
         # No ancestor directory exposes an AGENTS.md (host instructions cannot leak in)
         for parent in ws_res.parents:
-            assert not (parent / "AGENTS.md").exists(), f"ancestor {parent} exposes AGENTS.md"
+            assert not (parent / "AGENTS.md").exists(), (
+                f"ancestor {parent} exposes AGENTS.md"
+            )
     finally:
         ws.cleanup()
 
@@ -1009,7 +1161,9 @@ def _make_staged_bench_fixture(root: Path, task_id: str = "STAGE-001") -> Path:
     ev = task_dir / "evaluator"
     ws.mkdir(parents=True)
     ev.mkdir(parents=True)
-    (ws / "INSTRUCTIONS.md").write_text("# Task STAGE-001\nFix add(a, b) in calc.py.\n", encoding="utf-8")
+    (ws / "INSTRUCTIONS.md").write_text(
+        "# Task STAGE-001\nFix add(a, b) in calc.py.\n", encoding="utf-8"
+    )
     (ws / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
     (task_dir / "task.json").write_text(
         json.dumps({"target_files": ["calc.py"], "target_files_count": 1}),
@@ -1026,7 +1180,9 @@ def _ndjson_bytes(events: list[dict]) -> bytes:
     return ("\n".join(json.dumps(e) for e in events) + "\n").encode("utf-8")
 
 
-def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path, monkeypatch):
+def test_run_benchmark_staged_two_phase_metrics_and_context_reset(
+    tmp_path: Path, monkeypatch
+):
     repo_root = tmp_path / "repo"
     _make_staged_bench_fixture(repo_root)
     db_file = tmp_path / "staged.db"
@@ -1051,7 +1207,12 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
                 "step_index": 1,
                 "state": "DONE",
                 "step_type": "agent_response",
-                "usage": {"input_tokens": 4000, "output_tokens": 50, "thinking_tokens": 10, "cache_read_tokens": 0},
+                "usage": {
+                    "input_tokens": 4000,
+                    "output_tokens": 50,
+                    "thinking_tokens": 10,
+                    "cache_read_tokens": 0,
+                },
             },
         },
         {
@@ -1061,7 +1222,10 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
                 "state": "DONE",
                 "step_type": "tool",
                 "tool_name": "read_file",
-                "tool_info": {"parameters": {"TargetFile": "calc.py"}, "output": raw_transcript_sentinel},
+                "tool_info": {
+                    "parameters": {"TargetFile": "calc.py"},
+                    "output": raw_transcript_sentinel,
+                },
             },
         },
         {
@@ -1080,7 +1244,12 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
                 "step_index": 4,
                 "state": "DONE",
                 "step_type": "agent_response",
-                "usage": {"input_tokens": 1500, "output_tokens": 120, "thinking_tokens": 20, "cache_read_tokens": 3500},
+                "usage": {
+                    "input_tokens": 1500,
+                    "output_tokens": 120,
+                    "thinking_tokens": 20,
+                    "cache_read_tokens": 3500,
+                },
             },
         },
         {
@@ -1109,7 +1278,12 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
                 "step_index": 1,
                 "state": "DONE",
                 "step_type": "agent_response",
-                "usage": {"input_tokens": 2200, "output_tokens": 40, "thinking_tokens": 5, "cache_read_tokens": 0},
+                "usage": {
+                    "input_tokens": 2200,
+                    "output_tokens": 40,
+                    "thinking_tokens": 5,
+                    "cache_read_tokens": 0,
+                },
             },
         },
         {
@@ -1128,7 +1302,12 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
                 "step_index": 3,
                 "state": "DONE",
                 "step_type": "agent_response",
-                "usage": {"input_tokens": 400, "output_tokens": 80, "thinking_tokens": 15, "cache_read_tokens": 2100},
+                "usage": {
+                    "input_tokens": 400,
+                    "output_tokens": 80,
+                    "thinking_tokens": 15,
+                    "cache_read_tokens": 2100,
+                },
             },
         },
         {
@@ -1155,11 +1334,19 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
     def fake_cli(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
             prompt = cmd[cmd.index("-p") + 1]
-            captured_calls.append({"cmd": cmd, "prompt": prompt, "cwd": Path(kwargs["cwd"])})
+            captured_calls.append(
+                {"cmd": cmd, "prompt": prompt, "cwd": Path(kwargs["cwd"])}
+            )
             if len(captured_calls) == 1:
-                return subprocess.CompletedProcess(cmd, returncode=0, stdout=_ndjson_bytes(p1_events), stderr=b"")
-            (Path(kwargs["cwd"]) / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, returncode=0, stdout=_ndjson_bytes(p2_events), stderr=b"")
+                return subprocess.CompletedProcess(
+                    cmd, returncode=0, stdout=_ndjson_bytes(p1_events), stderr=b""
+                )
+            (Path(kwargs["cwd"]) / "calc.py").write_text(
+                "def add(a, b):\n    return a + b\n", encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(
+                cmd, returncode=0, stdout=_ndjson_bytes(p2_events), stderr=b""
+            )
         return orig_run(cmd, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_cli)
@@ -1201,7 +1388,9 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
     assert res["cache_diagnostics"]["peak_context_tokens"] == 5000
     assert res["cache_diagnostics"]["cache_bust_count"] == 0
     assert res["cache_diagnostics"]["tools_per_llm_call"] == pytest.approx(0.75)
-    assert res["cache_diagnostics"]["avg_fresh_input_per_call"] == pytest.approx((1500 + 400) / 2)
+    assert res["cache_diagnostics"]["avg_fresh_input_per_call"] == pytest.approx(
+        (1500 + 400) / 2
+    )
     assert res["phase1_peak_context"] == 5000
     assert res["phase2_initial_context"] == 2200
     assert res["tokens_shed"] == 2800
@@ -1209,18 +1398,33 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
     # Manifest and per-phase NDJSON evidence files exist and validate cleanly
     manifest_path = repo_root / res["evidence_ref"]
     assert manifest_path.is_file()
-    assert ledger.validate_evidence_file(manifest_path, res["evidence_hash"])["is_valid"] is True
+    assert (
+        ledger.validate_evidence_file(manifest_path, res["evidence_hash"])["is_valid"]
+        is True
+    )
     manifest_obj = json.loads(manifest_path.read_text(encoding="utf-8").strip())
     assert manifest_obj["event"] == "staged_summary"
     assert manifest_obj["phase1_peak_context"] == 5000
     assert manifest_obj["phase2_initial_context"] == 2200
     assert manifest_obj["tokens_shed"] == 2800
-    assert ledger.validate_evidence_file(repo_root / manifest_obj["phase1_ref"], manifest_obj["phase1_hash"])["is_valid"] is True
-    assert ledger.validate_evidence_file(repo_root / manifest_obj["phase2_ref"], manifest_obj["phase2_hash"])["is_valid"] is True
+    assert (
+        ledger.validate_evidence_file(
+            repo_root / manifest_obj["phase1_ref"], manifest_obj["phase1_hash"]
+        )["is_valid"]
+        is True
+    )
+    assert (
+        ledger.validate_evidence_file(
+            repo_root / manifest_obj["phase2_ref"], manifest_obj["phase2_hash"]
+        )["is_valid"]
+        is True
+    )
 
     registry = complexity_router.load_contract_registry()
     with ledger.get_connection(db_file) as conn:
-        row = dict(conn.execute("SELECT * FROM runs WHERE id = ?", (res["run_id"],)).fetchone())
+        row = dict(
+            conn.execute("SELECT * FROM runs WHERE id = ?", (res["run_id"],)).fetchone()
+        )
         assert row["contract_version"] == complexity_router.ICM_STAGED
         assert row["contract_hash"] == registry[complexity_router.ICM_STAGED]["sha256"]
         assert row["llm_calls_count"] == 4
@@ -1247,7 +1451,9 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
         }
 
 
-def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_before_phase2(tmp_path: Path, monkeypatch):
+def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_before_phase2(
+    tmp_path: Path, monkeypatch
+):
     repo_root = tmp_path / "repo"
     _make_staged_bench_fixture(repo_root)
     db_file = tmp_path / "staged_mut.db"
@@ -1256,48 +1462,68 @@ def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_be
     monkeypatch.setattr(runner, "WORKSPACE_ROOT", repo_root)
     monkeypatch.setattr(runner, "DEFAULT_EVIDENCE_DIR", evidence_dir)
 
-    p1_stream = _ndjson_bytes([
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_index": 1,
-                "state": "DONE",
-                "step_type": "agent_response",
-                "text_delta": "### Target Files\n- calc.py",
-                "usage": {"input_tokens": 1000, "output_tokens": 30, "cache_read_tokens": 0},
+    p1_stream = _ndjson_bytes(
+        [
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "text_delta": "### Target Files\n- calc.py",
+                    "usage": {
+                        "input_tokens": 1000,
+                        "output_tokens": 30,
+                        "cache_read_tokens": 0,
+                    },
+                },
             },
-        },
-        {
-            "event": "result",
-            "result": {
-                "status": "SUCCESS",
-                "duration_seconds": 1.0,
-                "num_turns": 1,
-                "usage": {"input_tokens": 1000, "output_tokens": 30, "total_tokens": 1030},
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "duration_seconds": 1.0,
+                    "num_turns": 1,
+                    "usage": {
+                        "input_tokens": 1000,
+                        "output_tokens": 30,
+                        "total_tokens": 1030,
+                    },
+                },
             },
-        },
-    ])
-    p2_stream = _ndjson_bytes([
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_index": 1,
-                "state": "DONE",
-                "step_type": "agent_response",
-                "usage": {"input_tokens": 800, "output_tokens": 20, "cache_read_tokens": 0},
+        ]
+    )
+    p2_stream = _ndjson_bytes(
+        [
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "usage": {
+                        "input_tokens": 800,
+                        "output_tokens": 20,
+                        "cache_read_tokens": 0,
+                    },
+                },
             },
-        },
-        {
-            "event": "result",
-            "result": {
-                "status": "SUCCESS",
-                "response": "Done",
-                "duration_seconds": 1.0,
-                "num_turns": 1,
-                "usage": {"input_tokens": 800, "output_tokens": 20, "total_tokens": 820},
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "response": "Done",
+                    "duration_seconds": 1.0,
+                    "num_turns": 1,
+                    "usage": {
+                        "input_tokens": 800,
+                        "output_tokens": 20,
+                        "total_tokens": 820,
+                    },
+                },
             },
-        },
-    ])
+        ]
+    )
 
     phase2_saw_rogue = []
     call_idx = 0
@@ -1309,12 +1535,20 @@ def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_be
             call_idx += 1
             cwd = Path(kwargs["cwd"])
             if call_idx == 1:
-                (cwd / "rogue_phase1.py").write_text("# illegal Phase 1 edit\n", encoding="utf-8")
+                (cwd / "rogue_phase1.py").write_text(
+                    "# illegal Phase 1 edit\n", encoding="utf-8"
+                )
                 (cwd / "calc.py").write_text("# broken by phase 1\n", encoding="utf-8")
-                return subprocess.CompletedProcess(cmd, returncode=0, stdout=p1_stream, stderr=b"")
+                return subprocess.CompletedProcess(
+                    cmd, returncode=0, stdout=p1_stream, stderr=b""
+                )
             phase2_saw_rogue.append((cwd / "rogue_phase1.py").exists())
-            (cwd / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, returncode=0, stdout=p2_stream, stderr=b"")
+            (cwd / "calc.py").write_text(
+                "def add(a, b):\n    return a + b\n", encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(
+                cmd, returncode=0, stdout=p2_stream, stderr=b""
+            )
         return orig_run(cmd, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_cli)
@@ -1332,11 +1566,17 @@ def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_be
     assert "phase1_mutation_violation" in res["exclusion_reasons"]
     assert res["verification_status"] == "passed"
     with ledger.get_connection(db_file) as conn:
-        row = dict(conn.execute("SELECT exclusion_reasons FROM runs WHERE id = ?", (res["run_id"],)).fetchone())
+        row = dict(
+            conn.execute(
+                "SELECT exclusion_reasons FROM runs WHERE id = ?", (res["run_id"],)
+            ).fetchone()
+        )
     assert "phase1_mutation_violation" in json.loads(row["exclusion_reasons"])
 
 
-def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(tmp_path: Path, monkeypatch):
+def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(
+    tmp_path: Path, monkeypatch
+):
     repo_root = tmp_path / "repo"
     _make_staged_bench_fixture(repo_root)
     evidence_dir = repo_root / "evidence"
@@ -1347,19 +1587,36 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
     # Case A: oversized Phase 1 plan (>12,000 chars) + missing Phase 2 usage keeps None
     db_a = tmp_path / "staged_a.db"
     oversized_plan = "X" * (runner.MAX_PHASE1_PLAN_CHARS + 500)
-    p1_ok = _ndjson_bytes([
-        {
-            "event": "result",
-            "result": {
-                "status": "SUCCESS",
-                "response": oversized_plan,
-                "duration_seconds": 1.0,
-                "num_turns": 1,
-                "usage": {"input_tokens": 500, "output_tokens": 50, "total_tokens": 550},
-            },
-        }
-    ])
-    p2_no_usage = _ndjson_bytes([{"event": "result", "result": {"status": "SUCCESS", "duration_seconds": 1.0, "num_turns": 1}}])
+    p1_ok = _ndjson_bytes(
+        [
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "response": oversized_plan,
+                    "duration_seconds": 1.0,
+                    "num_turns": 1,
+                    "usage": {
+                        "input_tokens": 500,
+                        "output_tokens": 50,
+                        "total_tokens": 550,
+                    },
+                },
+            }
+        ]
+    )
+    p2_no_usage = _ndjson_bytes(
+        [
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "duration_seconds": 1.0,
+                    "num_turns": 1,
+                },
+            }
+        ]
+    )
 
     prompts_a = []
     orig_run = subprocess.run
@@ -1368,13 +1625,21 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
         if cmd and cmd[0] == "agy":
             prompts_a.append(cmd[cmd.index("-p") + 1])
             if len(prompts_a) == 1:
-                return subprocess.CompletedProcess(cmd, returncode=0, stdout=p1_ok, stderr=b"")
-            (Path(kwargs["cwd"]) / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
-            return subprocess.CompletedProcess(cmd, returncode=0, stdout=p2_no_usage, stderr=b"")
+                return subprocess.CompletedProcess(
+                    cmd, returncode=0, stdout=p1_ok, stderr=b""
+                )
+            (Path(kwargs["cwd"]) / "calc.py").write_text(
+                "def add(a, b):\n    return a + b\n", encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(
+                cmd, returncode=0, stdout=p2_no_usage, stderr=b""
+            )
         return orig_run(cmd, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_cli_a)
-    res_a = runner.run_benchmark_staged("STAGE-001", run_index=1, db_path=db_a, workspace_root=ws_root)
+    res_a = runner.run_benchmark_staged(
+        "STAGE-001", run_index=1, db_path=db_a, workspace_root=ws_root
+    )
     assert "phase1_plan_truncated" in res_a["exclusion_reasons"]
     assert ("X" * runner.MAX_PHASE1_PLAN_CHARS) in prompts_a[1]
     assert ("X" * (runner.MAX_PHASE1_PLAN_CHARS + 1)) not in prompts_a[1]
@@ -1390,11 +1655,15 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
     def fake_cli_b(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
             calls_b.append(cmd)
-            return subprocess.CompletedProcess(cmd, returncode=1, stdout=p1_ok, stderr=b"boom")
+            return subprocess.CompletedProcess(
+                cmd, returncode=1, stdout=p1_ok, stderr=b"boom"
+            )
         return orig_run(cmd, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", fake_cli_b)
-    res_b = runner.run_benchmark_staged("STAGE-001", run_index=2, db_path=db_b, workspace_root=ws_root)
+    res_b = runner.run_benchmark_staged(
+        "STAGE-001", run_index=2, db_path=db_b, workspace_root=ws_root
+    )
     assert len(calls_b) == 1
     assert res_b["execution_status"] == "failed"
     assert res_b["verification_status"] == "not_run"
@@ -1402,7 +1671,9 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
     assert res_b["phase2_ref"] is None
 
 
-def test_run_benchmark_live_run_uid_unique_within_same_millisecond(tmp_path: Path, monkeypatch):
+def test_run_benchmark_live_run_uid_unique_within_same_millisecond(
+    tmp_path: Path, monkeypatch
+):
     """Concurrent run_benchmark_live calls within the same millisecond receive distinct run_uid values."""
     import os
 
@@ -1412,7 +1683,9 @@ def test_run_benchmark_live_run_uid_unique_within_same_millisecond(tmp_path: Pat
     snap_dir.mkdir(parents=True)
     eval_dir.mkdir(parents=True)
     (snap_dir / "INSTRUCTIONS.md").write_text("do work\n", encoding="utf-8")
-    (eval_dir / "test_eval.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
+    (eval_dir / "test_eval.py").write_text(
+        "def test_ok(): assert True\n", encoding="utf-8"
+    )
 
     monkeypatch.setattr(runner, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.setattr(runner.time, "time", lambda: 1700000000.123)
@@ -1422,11 +1695,17 @@ def test_run_benchmark_live_run_uid_unique_within_same_millisecond(tmp_path: Pat
     class _StopAfterPrepare(RuntimeError):
         pass
 
-    def fake_prepare_arm_workspace(*, snapshot_dir, arm, workspace_root=None, run_id=None, **kwargs):
+    def fake_prepare_arm_workspace(
+        *, snapshot_dir, arm, workspace_root=None, run_id=None, **kwargs
+    ):
         seen_run_ids.append(run_id)
         raise _StopAfterPrepare("stop")
 
-    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", staticmethod(fake_prepare_arm_workspace))
+    monkeypatch.setattr(
+        runner.WorkspaceManager,
+        "prepare_arm_workspace",
+        staticmethod(fake_prepare_arm_workspace),
+    )
 
     for _ in range(2):
         with pytest.raises(_StopAfterPrepare):
@@ -1434,4 +1713,7 @@ def test_run_benchmark_live_run_uid_unique_within_same_millisecond(tmp_path: Pat
 
     assert len(seen_run_ids) == 2
     assert seen_run_ids[0] != seen_run_ids[1]
-    assert all(uid.startswith(f"live_UID-001_{os.getpid()}_1700000000123_") for uid in seen_run_ids)
+    assert all(
+        uid.startswith(f"live_UID-001_{os.getpid()}_1700000000123_")
+        for uid in seen_run_ids
+    )

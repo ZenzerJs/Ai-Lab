@@ -1,37 +1,43 @@
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { test } = require('node:test');
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
 
-const INDEX_CSS_PATH = path.join(__dirname, '../src/index.css');
-const ENHANCEMENTS_CSS_PATH = path.join(__dirname, '../src/workspace-enhancements.css');
+const INDEX_CSS_PATH = path.join(__dirname, "../src/index.css");
+const ENHANCEMENTS_CSS_PATH = path.join(
+  __dirname,
+  "../src/workspace-enhancements.css"
+);
 
 const REQUIRED_TOKENS = [
-  '--sea',
-  '--paper',
-  '--canvas',
-  '--subtle',
-  '--sea-soft',
-  '--iris-soft',
+  "--sea",
+  "--paper",
+  "--canvas",
+  "--subtle",
+  "--sea-soft",
+  "--iris-soft",
 ];
 
 const SURFACE_TOKENS = [
-  '--paper',
-  '--canvas',
-  '--subtle',
-  '--sea-soft',
-  '--iris-soft',
+  "--paper",
+  "--canvas",
+  "--subtle",
+  "--sea-soft",
+  "--iris-soft",
 ];
 
 const WCAG_AA_NORMAL_TEXT_RATIO = 4.5;
 
 function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function extractCssBlock(css, selector) {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const pattern = new RegExp(`(?:^|\\n)\\s*${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`, 'm');
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const pattern = new RegExp(
+    `(?:^|\\n)\\s*${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`,
+    "m"
+  );
   const match = withoutComments.match(pattern);
   assert.ok(match, `Expected CSS block for selector "${selector}"`);
   return match[1];
@@ -51,7 +57,9 @@ function parseHexColor(hex) {
   const normalized = hex.trim().toLowerCase();
   const shortMatch = /^#([0-9a-f]{3})$/.exec(normalized);
   if (shortMatch) {
-    const [r, g, b] = shortMatch[1].split('').map((ch) => parseInt(ch + ch, 16));
+    const [r, g, b] = shortMatch[1]
+      .split("")
+      .map((ch) => parseInt(ch + ch, 16));
     return [r, g, b];
   }
   const fullMatch = /^#([0-9a-f]{6})$/.exec(normalized);
@@ -82,45 +90,48 @@ function contrastRatio(foregroundHex, backgroundHex) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-test('light-mode --sea meets WCAG AA 4.5:1 contrast across all light surfaces', () => {
-  const indexCss = fs.readFileSync(INDEX_CSS_PATH, 'utf8');
-  const lightTokens = parseCustomProperties(extractCssBlock(indexCss, ':root'));
+test("light-mode --sea meets WCAG AA 4.5:1 contrast across all light surfaces", () => {
+  const indexCss = fs.readFileSync(INDEX_CSS_PATH, "utf8");
+  const lightTokens = parseCustomProperties(extractCssBlock(indexCss, ":root"));
 
   for (const token of REQUIRED_TOKENS) {
-    assert.ok(lightTokens[token], `Missing light-mode token ${token} in index.css`);
+    assert.ok(
+      lightTokens[token],
+      `Missing light-mode token ${token} in index.css`
+    );
   }
 
   for (const surface of SURFACE_TOKENS) {
-    const ratio = contrastRatio(lightTokens['--sea'], lightTokens[surface]);
+    const ratio = contrastRatio(lightTokens["--sea"], lightTokens[surface]);
     assert.ok(
       ratio >= WCAG_AA_NORMAL_TEXT_RATIO,
-      `Expected light-mode --sea (${lightTokens['--sea']}) on ${surface} (${lightTokens[surface]}) to have >= ${WCAG_AA_NORMAL_TEXT_RATIO}:1 contrast, got ${ratio.toFixed(2)}:1`,
+      `Expected light-mode --sea (${lightTokens["--sea"]}) on ${surface} (${lightTokens[surface]}) to have >= ${WCAG_AA_NORMAL_TEXT_RATIO}:1 contrast, got ${ratio.toFixed(2)}:1`
     );
   }
 });
 
-test('dark-mode --sea remains isolated and meets WCAG AA 4.5:1 contrast across all dark surfaces', () => {
-  const enhancementsCss = fs.readFileSync(ENHANCEMENTS_CSS_PATH, 'utf8');
+test("dark-mode --sea remains isolated and meets WCAG AA 4.5:1 contrast across all dark surfaces", () => {
+  const enhancementsCss = fs.readFileSync(ENHANCEMENTS_CSS_PATH, "utf8");
   const darkTokens = parseCustomProperties(
-    extractCssBlock(enhancementsCss, ':root[data-theme="dark"]'),
+    extractCssBlock(enhancementsCss, ':root[data-theme="dark"]')
   );
 
   for (const token of REQUIRED_TOKENS) {
     assert.ok(
       darkTokens[token],
-      `Missing dark-mode token ${token} in workspace-enhancements.css`,
+      `Missing dark-mode token ${token} in workspace-enhancements.css`
     );
   }
 
-  assert.equal(darkTokens['--sea'].toLowerCase(), '#67d2ae');
-  assert.equal(darkTokens['--iris-soft'].toLowerCase(), '#342a46');
-  assert.equal(darkTokens['--sea-soft'].toLowerCase(), '#20352f');
+  assert.equal(darkTokens["--sea"].toLowerCase(), "#67d2ae");
+  assert.equal(darkTokens["--iris-soft"].toLowerCase(), "#342a46");
+  assert.equal(darkTokens["--sea-soft"].toLowerCase(), "#20352f");
 
   for (const surface of SURFACE_TOKENS) {
-    const ratio = contrastRatio(darkTokens['--sea'], darkTokens[surface]);
+    const ratio = contrastRatio(darkTokens["--sea"], darkTokens[surface]);
     assert.ok(
       ratio >= WCAG_AA_NORMAL_TEXT_RATIO,
-      `Expected dark-mode --sea (${darkTokens['--sea']}) on ${surface} (${darkTokens[surface]}) to have >= ${WCAG_AA_NORMAL_TEXT_RATIO}:1 contrast, got ${ratio.toFixed(2)}:1`,
+      `Expected dark-mode --sea (${darkTokens["--sea"]}) on ${surface} (${darkTokens[surface]}) to have >= ${WCAG_AA_NORMAL_TEXT_RATIO}:1 contrast, got ${ratio.toFixed(2)}:1`
     );
   }
 });

@@ -14,7 +14,12 @@ from pathlib import Path
 import tempfile
 import pytest
 
-from campaign import CampaignSlot, compute_quality_ci, prepare_blind_ab_packet, score_workspace
+from campaign import (
+    CampaignSlot,
+    compute_quality_ci,
+    prepare_blind_ab_packet,
+    score_workspace,
+)
 from scaffold_outlines import scaffold_task_outline
 
 
@@ -124,25 +129,33 @@ def test_score_workspace_maintainability_tiers():
         # 1. Modular function (<=50 LOC) -> 5
         f5 = tmp_path / "mod5.py"
         f5.write_text("def f():\n" + "    pass\n" * 20, encoding="utf-8")
-        s5 = score_workspace(workspace_path=tmp_path, target_files=["mod5.py"], test_passed=True)
+        s5 = score_workspace(
+            workspace_path=tmp_path, target_files=["mod5.py"], test_passed=True
+        )
         assert s5["maintainability"] == 5
 
         # 2. Medium function (51-100 LOC) -> 3
         f3 = tmp_path / "mod3.py"
         f3.write_text("def f():\n" + "    x = 1\n" * 65, encoding="utf-8")
-        s3 = score_workspace(workspace_path=tmp_path, target_files=["mod3.py"], test_passed=True)
+        s3 = score_workspace(
+            workspace_path=tmp_path, target_files=["mod3.py"], test_passed=True
+        )
         assert s3["maintainability"] == 3
 
         # 3. Large function (>100 LOC) -> 1
         f1 = tmp_path / "mod1.py"
         f1.write_text("def f():\n" + "    y = 2\n" * 120, encoding="utf-8")
-        s1 = score_workspace(workspace_path=tmp_path, target_files=["mod1.py"], test_passed=True)
+        s1 = score_workspace(
+            workspace_path=tmp_path, target_files=["mod1.py"], test_passed=True
+        )
         assert s1["maintainability"] == 1
 
         # 4. Syntax Error -> 0
         f0 = tmp_path / "mod0.py"
         f0.write_text("def syntax_error(:\n    pass", encoding="utf-8")
-        s0 = score_workspace(workspace_path=tmp_path, target_files=["mod0.py"], test_passed=True)
+        s0 = score_workspace(
+            workspace_path=tmp_path, target_files=["mod0.py"], test_passed=True
+        )
         assert s0["maintainability"] == 0
 
 
@@ -194,17 +207,23 @@ def test_score_workspace_design_penalties():
         tmp_path = Path(tmpdir)
 
         # Backend: None
-        s_backend = score_workspace(workspace_path=tmp_path, test_passed=True, a11y_violations=None)
+        s_backend = score_workspace(
+            workspace_path=tmp_path, test_passed=True, a11y_violations=None
+        )
         assert s_backend["design"] is None
         assert s_backend["max_possible"] == 20
 
         # UI: 2 violations -> 3
-        s_ui_2 = score_workspace(workspace_path=tmp_path, test_passed=True, a11y_violations=2)
+        s_ui_2 = score_workspace(
+            workspace_path=tmp_path, test_passed=True, a11y_violations=2
+        )
         assert s_ui_2["design"] == 3
         assert s_ui_2["max_possible"] == 25
 
         # UI: 7 violations -> 0
-        s_ui_7 = score_workspace(workspace_path=tmp_path, test_passed=True, a11y_violations=7)
+        s_ui_7 = score_workspace(
+            workspace_path=tmp_path, test_passed=True, a11y_violations=7
+        )
         assert s_ui_7["design"] == 0
         assert s_ui_7["max_possible"] == 25
 
@@ -372,16 +391,58 @@ def test_compute_quality_ci():
     """Verify compute_quality_ci computes mean paired deltas and 95% bootstrap intervals."""
     # Paired runs: Governed consistently outperforms Baseline
     pair_1 = (
-        {"correctness": 3, "engineering": 3, "maintainability": 3, "process": 3, "design": None, "normalized_pct": 60.0},
-        {"correctness": 5, "engineering": 5, "maintainability": 5, "process": 5, "design": None, "normalized_pct": 100.0},
+        {
+            "correctness": 3,
+            "engineering": 3,
+            "maintainability": 3,
+            "process": 3,
+            "design": None,
+            "normalized_pct": 60.0,
+        },
+        {
+            "correctness": 5,
+            "engineering": 5,
+            "maintainability": 5,
+            "process": 5,
+            "design": None,
+            "normalized_pct": 100.0,
+        },
     )
     pair_2 = (
-        {"correctness": 4, "engineering": 3, "maintainability": 3, "process": 4, "design": None, "normalized_pct": 70.0},
-        {"correctness": 5, "engineering": 5, "maintainability": 5, "process": 5, "design": None, "normalized_pct": 100.0},
+        {
+            "correctness": 4,
+            "engineering": 3,
+            "maintainability": 3,
+            "process": 4,
+            "design": None,
+            "normalized_pct": 70.0,
+        },
+        {
+            "correctness": 5,
+            "engineering": 5,
+            "maintainability": 5,
+            "process": 5,
+            "design": None,
+            "normalized_pct": 100.0,
+        },
     )
     pair_3 = (
-        {"correctness": 3, "engineering": 4, "maintainability": 4, "process": 3, "design": None, "normalized_pct": 70.0},
-        {"correctness": 5, "engineering": 5, "maintainability": 5, "process": 5, "design": None, "normalized_pct": 100.0},
+        {
+            "correctness": 3,
+            "engineering": 4,
+            "maintainability": 4,
+            "process": 3,
+            "design": None,
+            "normalized_pct": 70.0,
+        },
+        {
+            "correctness": 5,
+            "engineering": 5,
+            "maintainability": 5,
+            "process": 5,
+            "design": None,
+            "normalized_pct": 100.0,
+        },
     )
 
     ci_results = compute_quality_ci([pair_1, pair_2, pair_3], seed=42, iterations=500)
@@ -412,26 +473,72 @@ def test_compute_quality_ci():
 def test_compute_quality_ci_determinism_single_pair_and_constant_deltas():
     """Verify compute_quality_ci determinism, n == 1 collapsed bounds, and constant deltas."""
     single_pair = (
-        {"correctness": 3, "engineering": 4, "maintainability": 2, "process": 3, "design": None, "normalized_pct": 60.0},
-        {"correctness": 5, "engineering": 4, "maintainability": 4, "process": 5, "design": None, "normalized_pct": 90.0},
+        {
+            "correctness": 3,
+            "engineering": 4,
+            "maintainability": 2,
+            "process": 3,
+            "design": None,
+            "normalized_pct": 60.0,
+        },
+        {
+            "correctness": 5,
+            "engineering": 4,
+            "maintainability": 4,
+            "process": 5,
+            "design": None,
+            "normalized_pct": 90.0,
+        },
     )
     single_res = compute_quality_ci([single_pair], seed=42, iterations=200)
     assert single_res["sample_count"] == 1
     assert single_res["correctness"] == {"mean_delta": 2.0, "ci_95": [2.0, 2.0], "n": 1}
     assert single_res["engineering"] == {"mean_delta": 0.0, "ci_95": [0.0, 0.0], "n": 1}
-    assert single_res["normalized_pct"] == {"mean_delta": 30.0, "ci_95": [30.0, 30.0], "n": 1}
+    assert single_res["normalized_pct"] == {
+        "mean_delta": 30.0,
+        "ci_95": [30.0, 30.0],
+        "n": 1,
+    }
     assert single_res["design"] == {"mean_delta": None, "ci_95": None, "n": 0}
 
     # Determinism across repeated calls with varied pairs
     pairs = [
         single_pair,
         (
-            {"correctness": 4, "engineering": 3, "maintainability": 3, "process": 4, "design": 3, "normalized_pct": 68.0},
-            {"correctness": 5, "engineering": 5, "maintainability": 4, "process": 5, "design": 4, "normalized_pct": 92.0},
+            {
+                "correctness": 4,
+                "engineering": 3,
+                "maintainability": 3,
+                "process": 4,
+                "design": 3,
+                "normalized_pct": 68.0,
+            },
+            {
+                "correctness": 5,
+                "engineering": 5,
+                "maintainability": 4,
+                "process": 5,
+                "design": 4,
+                "normalized_pct": 92.0,
+            },
         ),
         (
-            {"correctness": 2, "engineering": 3, "maintainability": 2, "process": 3, "design": 2, "normalized_pct": 52.0},
-            {"correctness": 4, "engineering": 4, "maintainability": 5, "process": 4, "design": 5, "normalized_pct": 88.0},
+            {
+                "correctness": 2,
+                "engineering": 3,
+                "maintainability": 2,
+                "process": 3,
+                "design": 2,
+                "normalized_pct": 52.0,
+            },
+            {
+                "correctness": 4,
+                "engineering": 4,
+                "maintainability": 5,
+                "process": 4,
+                "design": 5,
+                "normalized_pct": 88.0,
+            },
         ),
     ]
     first = compute_quality_ci(pairs, seed=99, iterations=300)
@@ -444,13 +551,30 @@ def test_compute_quality_ci_matches_reference_distribution():
     import math
     import random
 
-    dims = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
+    dims = [
+        "correctness",
+        "engineering",
+        "maintainability",
+        "process",
+        "design",
+        "normalized_pct",
+    ]
     gen = random.Random(2026)
     pairs = []
     for _ in range(60):
-        b_dict = {d: gen.uniform(1.0, 4.0) if d != "normalized_pct" else gen.uniform(40.0, 75.0) for d in dims}
+        b_dict = {
+            d: gen.uniform(1.0, 4.0)
+            if d != "normalized_pct"
+            else gen.uniform(40.0, 75.0)
+            for d in dims
+        }
         g_dict = {
-            d: b_dict[d] + (gen.uniform(-0.2, 1.4) if d != "normalized_pct" else gen.uniform(-2.0, 22.0))
+            d: b_dict[d]
+            + (
+                gen.uniform(-0.2, 1.4)
+                if d != "normalized_pct"
+                else gen.uniform(-2.0, 22.0)
+            )
             for d in dims
         }
         pairs.append((b_dict, g_dict))
@@ -466,7 +590,9 @@ def test_compute_quality_ci_matches_reference_distribution():
         deltas = [float(g[dim]) - float(b[dim]) for b, g in pairs]
         n = len(deltas)
         ref_mean = round(sum(deltas) / n, 3)
-        boot_means = sorted(sum(rng.choice(deltas) for _ in range(n)) / n for _ in range(iterations))
+        boot_means = sorted(
+            sum(rng.choice(deltas) for _ in range(n)) / n for _ in range(iterations)
+        )
         ref_ci = [round(boot_means[low_idx], 3), round(boot_means[high_idx], 3)]
 
         tol = 1.0 if dim == "normalized_pct" else 0.08
@@ -495,13 +621,22 @@ def test_compute_quality_ci_uses_batch_choices_not_per_element_sampling(monkeypa
 
     def spy_choices(self, population, weights=None, *, cum_weights=None, k=1):
         counts["choices"] += 1
-        return orig_choices(self, population, weights=weights, cum_weights=cum_weights, k=k)
+        return orig_choices(
+            self, population, weights=weights, cum_weights=cum_weights, k=k
+        )
 
     monkeypatch.setattr(random.Random, "choice", spy_choice)
     monkeypatch.setattr(random.Random, "randint", spy_randint)
     monkeypatch.setattr(random.Random, "choices", spy_choices)
 
-    dims = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
+    dims = [
+        "correctness",
+        "engineering",
+        "maintainability",
+        "process",
+        "design",
+        "normalized_pct",
+    ]
     pairs = [
         ({d: 2.0 for d in dims}, {d: 4.0 for d in dims}),
         ({d: 3.0 for d in dims}, {d: 5.0 for d in dims}),

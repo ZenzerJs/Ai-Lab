@@ -9,6 +9,7 @@ from typing import List, Optional, Set, Union
 
 class FindingType(str, Enum):
     """Categorization of detected dead code findings."""
+
     UNUSED_PRIVATE_FUNCTION = "unused_private_function"
     UNREACHABLE_CODE = "unreachable_code"
 
@@ -16,6 +17,7 @@ class FindingType(str, Enum):
 @dataclass(frozen=True)
 class DeadCodeFinding:
     """Represents a single detected dead code occurrence."""
+
     finding_type: FindingType
     name: str
     lineno: int
@@ -49,7 +51,9 @@ class DeadCodeFinder(ast.NodeVisitor):
 
     def _is_private_function(self, name: str) -> bool:
         """Return True if name is private (starts with single underscore, not dunder)."""
-        return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+        return name.startswith("_") and not (
+            name.startswith("__") and name.endswith("__")
+        )
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         if self._is_private_function(node.name):
@@ -87,7 +91,11 @@ class DeadCodeFinder(ast.NodeVisitor):
         """Visit child nodes while also inspecting all statement lists for reachability."""
         # Check all attributes of the node that contain lists of statements
         for field, value in ast.iter_fields(node):
-            if isinstance(value, list) and value and all(isinstance(item, ast.stmt) for item in value):
+            if (
+                isinstance(value, list)
+                and value
+                and all(isinstance(item, ast.stmt) for item in value)
+            ):
                 self._check_block_reachability(value)
         super().generic_visit(node)
 
@@ -127,7 +135,9 @@ class DeadCodeFinder(ast.NodeVisitor):
         return list(self.findings)
 
 
-def find_dead_code(source: str, filename: Optional[str] = None) -> List[DeadCodeFinding]:
+def find_dead_code(
+    source: str, filename: Optional[str] = None
+) -> List[DeadCodeFinding]:
     """Parse source string and return all detected dead code findings."""
     tree = ast.parse(source, filename=filename or "<string>")
     finder = DeadCodeFinder()

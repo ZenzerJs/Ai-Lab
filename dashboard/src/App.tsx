@@ -52,7 +52,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(readDestination);
   const [routeContext, setRouteContext] = useState<string | null>(() =>
-    readRouteContext(readDestination()),
+    readRouteContext(readDestination())
   );
   const [visited, setVisited] = useState<Destination[]>(() => [
     readDestination(),
@@ -92,7 +92,7 @@ export function App() {
       setError(
         cause instanceof Error
           ? cause.message
-          : "The benchmark snapshot could not be loaded.",
+          : "The benchmark snapshot could not be loaded."
       );
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -109,7 +109,7 @@ export function App() {
       setActive(destination);
       setRouteContext(readRouteContext(destination));
       setVisited((pages) =>
-        pages.includes(destination) ? pages : [...pages, destination],
+        pages.includes(destination) ? pages : [...pages, destination]
       );
       window.scrollTo({ top: 0, behavior: "instant" });
     };

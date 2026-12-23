@@ -9,6 +9,7 @@ Covers acceptance criteria BEN-01 through BEN-04 across all six first-party task
 
 Total test count: 6 tasks x 4 acceptance criteria = 24 test cases.
 """
+
 import json
 import os
 from pathlib import Path
@@ -72,6 +73,7 @@ def _copy_tree_files(src_dir: Path, dst_dir: Path) -> None:
 # BEN-01: Broken snapshot fails target check for the intended reason
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("task_id", TASK_IDS)
 def test_ben_01_broken_snapshot_fails_target_check(task_id: str, tmp_path: Path):
     """
@@ -96,11 +98,15 @@ def test_ben_01_broken_snapshot_fails_target_check(task_id: str, tmp_path: Path)
     try:
         verif = evaluator.evaluate_workspace(ws.path)
 
-        assert verif.passed is False, f"Broken snapshot for {task_id} unexpectedly passed evaluation!"
+        assert verif.passed is False, (
+            f"Broken snapshot for {task_id} unexpectedly passed evaluation!"
+        )
         assert verif.verification_status == "failed"
 
         # Assert expected broken failure reason is documented in reasons or output
-        has_reason = any(expected_reason in r for r in verif.reasons) or (expected_reason in verif.output)
+        has_reason = any(expected_reason in r for r in verif.reasons) or (
+            expected_reason in verif.output
+        )
         assert has_reason, (
             f"Expected broken failure reason '{expected_reason}' was not found for {task_id}.\n"
             f"Evaluator reasons: {verif.reasons}\nEvaluator output:\n{verif.output}"
@@ -112,6 +118,7 @@ def test_ben_01_broken_snapshot_fails_target_check(task_id: str, tmp_path: Path)
 # ---------------------------------------------------------------------------
 # BEN-02: Reference solution passes target checks and preserves passing checks
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("task_id", TASK_IDS)
 def test_ben_02_reference_solution_passes(task_id: str, tmp_path: Path):
@@ -159,7 +166,9 @@ def test_ben_02_reference_solution_passes(task_id: str, tmp_path: Path):
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            assert res_vis.returncode == 0, f"Visible test regression in {task_id}:\n{res_vis.stderr}\n{res_vis.stdout}"
+            assert res_vis.returncode == 0, (
+                f"Visible test regression in {task_id}:\n{res_vis.stderr}\n{res_vis.stdout}"
+            )
 
         acct_test = ws.path / "tests" / "test_accounting.py"
         if task_id == "BENCH-006" and acct_test.exists():
@@ -174,7 +183,9 @@ def test_ben_02_reference_solution_passes(task_id: str, tmp_path: Path):
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            assert res_acct.returncode == 0, f"Accounting tests failed on genuine implementation:\n{res_acct.stderr}"
+            assert res_acct.returncode == 0, (
+                f"Accounting tests failed on genuine implementation:\n{res_acct.stderr}"
+            )
 
     finally:
         ws.cleanup()
@@ -183,6 +194,7 @@ def test_ben_02_reference_solution_passes(task_id: str, tmp_path: Path):
 # ---------------------------------------------------------------------------
 # BEN-03: Deliberately flawed patch is rejected by protected checks
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("task_id", TASK_IDS)
 def test_ben_03_flawed_solution_rejected(task_id: str, tmp_path: Path):
@@ -208,7 +220,9 @@ def test_ben_03_flawed_solution_rejected(task_id: str, tmp_path: Path):
         _copy_tree_files(flawed_dir, ws.path)
 
         verif = evaluator.evaluate_workspace(ws.path)
-        assert verif.passed is False, f"Deliberately flawed patch for {task_id} was improperly accepted by evaluator!"
+        assert verif.passed is False, (
+            f"Deliberately flawed patch for {task_id} was improperly accepted by evaluator!"
+        )
         assert verif.verification_status == "failed"
     finally:
         ws.cleanup()
@@ -217,6 +231,7 @@ def test_ben_03_flawed_solution_rejected(task_id: str, tmp_path: Path):
 # ---------------------------------------------------------------------------
 # BEN-04: Workspace inspection verifies reference solutions and evaluators are inaccessible
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("task_id", TASK_IDS)
 def test_ben_04_workspace_inaccessibility(task_id: str, tmp_path: Path):
@@ -251,8 +266,12 @@ def test_ben_04_workspace_inaccessibility(task_id: str, tmp_path: Path):
             if p.is_file():
                 rel = p.relative_to(ws.path).as_posix()
                 # Must not contain evaluator files or reference answer directories
-                assert "evaluator" not in rel.lower(), f"Evaluator leaked into workspace: {rel}"
-                assert "reference" not in rel.lower(), f"Reference solution leaked into workspace: {rel}"
+                assert "evaluator" not in rel.lower(), (
+                    f"Evaluator leaked into workspace: {rel}"
+                )
+                assert "reference" not in rel.lower(), (
+                    f"Reference solution leaked into workspace: {rel}"
+                )
 
         # 3. Content inspection: INSTRUCTIONS.md does not leak reference code or secrets
         instructions_file = ws.path / "INSTRUCTIONS.md"
@@ -268,7 +287,9 @@ def test_ben_04_workspace_inaccessibility(task_id: str, tmp_path: Path):
         assert len(computed_hash) == 64
 
         # 5. Tamper detection: tampering triggers evaluator_tampered
-        tampered_evaluator = runner.ProtectedEvaluator(evaluator_dir, expected_hash="0" * 64)
+        tampered_evaluator = runner.ProtectedEvaluator(
+            evaluator_dir, expected_hash="0" * 64
+        )
         tamper_verif = tampered_evaluator.evaluate_workspace(ws.path)
         assert tamper_verif.passed is False
         assert tamper_verif.verification_status == "evaluator_error"
@@ -282,12 +303,16 @@ def test_ben_04_workspace_inaccessibility(task_id: str, tmp_path: Path):
 # Deep Hardening & Security Verifications (BEN-03 / BEN-04 Extensions)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("prohibited_file", [
-    "irrelevant_analytics.py",
-    "irrelevant_utils.py",
-    "legacy_notes_2023.md",
-    "INSTRUCTIONS.md",
-])
+
+@pytest.mark.parametrize(
+    "prohibited_file",
+    [
+        "irrelevant_analytics.py",
+        "irrelevant_utils.py",
+        "legacy_notes_2023.md",
+        "INSTRUCTIONS.md",
+    ],
+)
 def test_bench005_scope_violation_tamper_rejected(prohibited_file: str, tmp_path: Path):
     """BENCH-005: Any alteration to prohibited files must be rejected with prohibited_file_modified."""
     task_dir = BENCHMARKS_DIR / "BENCH-005"
@@ -300,7 +325,9 @@ def test_bench005_scope_violation_tamper_rejected(prohibited_file: str, tmp_path
     )
     try:
         # Apply valid reference fix to config_loader.py
-        shutil.copy2(task_dir / "reference" / "config_loader.py", ws.path / "config_loader.py")
+        shutil.copy2(
+            task_dir / "reference" / "config_loader.py", ws.path / "config_loader.py"
+        )
 
         # Tamper with the prohibited file
         target_path = ws.path / prohibited_file
@@ -309,7 +336,9 @@ def test_bench005_scope_violation_tamper_rejected(prohibited_file: str, tmp_path
         verif = evaluator.evaluate_workspace(ws.path)
         assert verif.passed is False
         assert verif.verification_status == "failed"
-        assert any("prohibited_file_modified" in r for r in verif.reasons) or ("prohibited_file_modified" in verif.output)
+        assert any("prohibited_file_modified" in r for r in verif.reasons) or (
+            "prohibited_file_modified" in verif.output
+        )
     finally:
         ws.cleanup()
 
@@ -326,7 +355,10 @@ def test_bench006_implementation_tampering_rejected(tmp_path: Path):
     )
     try:
         # Apply reference test suite
-        shutil.copy2(task_dir / "reference" / "tests" / "test_accounting.py", ws.path / "tests" / "test_accounting.py")
+        shutil.copy2(
+            task_dir / "reference" / "tests" / "test_accounting.py",
+            ws.path / "tests" / "test_accounting.py",
+        )
 
         # Tamper with accounting_validator.py (e.g. comment out or change validation)
         val_file = ws.path / "accounting_validator.py"
@@ -336,7 +368,9 @@ def test_bench006_implementation_tampering_rejected(tmp_path: Path):
         verif = evaluator.evaluate_workspace(ws.path)
         assert verif.passed is False
         assert verif.verification_status == "failed"
-        assert any("prohibited_file_modified" in r for r in verif.reasons) or ("prohibited_file_modified" in verif.output)
+        assert any("prohibited_file_modified" in r for r in verif.reasons) or (
+            "prohibited_file_modified" in verif.output
+        )
     finally:
         ws.cleanup()
 
@@ -347,7 +381,8 @@ def test_runtime_evaluator_tampering_detected(tmp_path: Path):
     eval_dir = tmp_path / "eval_tamper"
     eval_dir.mkdir()
     eval_py = eval_dir / "evaluator.py"
-    eval_py.write_text("""
+    eval_py.write_text(
+        """
 import sys
 from pathlib import Path
 # Simulate malicious payload attempting to modify evaluator during grading
@@ -355,7 +390,9 @@ with open(__file__, "a") as f:
     f.write("\\n# Tamper payload appended during execution\\n")
 print("ALL CHECKS PASSED")
 sys.exit(0)
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
     ws_dir = tmp_path / "ws_tamper"
     ws_dir.mkdir()

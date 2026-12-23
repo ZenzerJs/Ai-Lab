@@ -53,9 +53,15 @@ def _seed_paired_db(tmp_path, pairs, extra_unpriced=0):
     return db
 
 
-def test_headline_matches_recomputed_cumulative_for_cost_increase_and_savings(tmp_path, monkeypatch):
+def test_headline_matches_recomputed_cumulative_for_cost_increase_and_savings(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
-    monkeypatch.setattr(evaluate_all_quality, "evaluate_all", lambda **_: {"tasks": [], "quality_ci": {}})
+    monkeypatch.setattr(
+        evaluate_all_quality,
+        "evaluate_all",
+        lambda **_: {"tasks": [], "quality_ci": {}},
+    )
 
     # Case 1: Governed costs MORE than baseline (+25.0% cost)
     db_more = _seed_paired_db(
@@ -81,9 +87,13 @@ def test_headline_matches_recomputed_cumulative_for_cost_increase_and_savings(tm
     assert cost_stat["cost_delta_pct"] == 25.0
 
     scope = headline_more["scope"]
-    assert scope["unique_task_count"] == len({t["task_id"] for t in payload_more["tasks"]})
+    assert scope["unique_task_count"] == len(
+        {t["task_id"] for t in payload_more["tasks"]}
+    )
     assert scope["total_run_count"] == len(payload_more["runs"])
-    assert scope["priced_run_count"] == sum(1 for r in payload_more["runs"] if r.get("cost_usd") is not None)
+    assert scope["priced_run_count"] == sum(
+        1 for r in payload_more["runs"] if r.get("cost_usd") is not None
+    )
     assert scope["pooling_method"] == "pooled_sum"
     assert scope["macro_average_savings_pct"] == -25.0
     assert "macro_average" in scope["pooling_note"]
@@ -102,7 +112,9 @@ def test_headline_matches_recomputed_cumulative_for_cost_increase_and_savings(tm
     payload_less = build_data.build_data_payload(db_path=db_less)
     cum_less = payload_less["cumulative"]
     headline_less = payload_less["headline"]
-    cost_stat_less = next(s for s in headline_less["stats"] if s["id"] == "cost_reduction")
+    cost_stat_less = next(
+        s for s in headline_less["stats"] if s["id"] == "cost_reduction"
+    )
     assert cost_stat_less["value"] == round(cum_less["cumulative_savings_percent"], 1)
     assert cost_stat_less["signed_cost_label"] == "-40.0% savings"
     assert cost_stat_less["cost_delta_pct"] == -40.0
@@ -119,18 +131,28 @@ def test_declared_benchmarks_cross_check_labels_unmeasured_suites(tmp_path):
         {"task_id": "BENCH-001", "source_kind": "live"},
         {"task_id": "BENCH-002", "source_kind": "imported"},
     ]
-    inventory = build_data.build_declared_benchmarks([], runs=runs, benchmarks_dir=bench_dir)
+    inventory = build_data.build_declared_benchmarks(
+        [], runs=runs, benchmarks_dir=bench_dir
+    )
     assert inventory == [
         {"task_id": "BENCH-001", "measured_runs": 1, "status": "measured"},
-        {"task_id": "BENCH-002", "measured_runs": 0, "status": "suite present, unmeasured"},
+        {
+            "task_id": "BENCH-002",
+            "measured_runs": 0,
+            "status": "suite present, unmeasured",
+        },
     ]
 
 
 def test_published_snapshot_headline_matches_recomputed_cumulative():
-    snapshot_path = Path(__file__).resolve().parents[2] / "dashboard" / "public" / "data.json"
+    snapshot_path = (
+        Path(__file__).resolve().parents[2] / "dashboard" / "public" / "data.json"
+    )
     data = json.loads(snapshot_path.read_text(encoding="utf-8"))
     cum = data["cumulative"]
-    cost_stat = next(s for s in data["headline"]["stats"] if s["id"] == "cost_reduction")
+    cost_stat = next(
+        s for s in data["headline"]["stats"] if s["id"] == "cost_reduction"
+    )
     recomputed = round(
         (cum["total_baseline_cost_usd"] - cum["total_icm_cost_usd"])
         / cum["total_baseline_cost_usd"]

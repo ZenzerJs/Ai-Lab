@@ -27,7 +27,11 @@ function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
   };
 }
 
-const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) {
+const Simulator = memo(function Simulator({
+  data,
+}: {
+  data: DashboardPayload;
+}) {
   const [selected, setSelected] = useState("recorded");
   const [scale, setScale] = useState<ScaleMode>("1x");
   const selectedCascade = data.cascade?.find((item) => item.model === selected);
@@ -207,8 +211,8 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
         )}
         {repricedRunCount !== null && (
           <p className="panel-note">
-            Repriced {repricedRunCount} source records. Unavailable costs
-            remain unavailable.
+            Repriced {repricedRunCount} source records. Unavailable costs remain
+            unavailable.
           </p>
         )}
       </div>
@@ -298,7 +302,9 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
                           <ArrowUpRight size={15} />
                         )}{" "}
                         <AccessibleLabel
-                          visible={selected === item.model ? "Selected" : "Simulate"}
+                          visible={
+                            selected === item.model ? "Selected" : "Simulate"
+                          }
                           srSuffix={item.model}
                         />
                       </button>

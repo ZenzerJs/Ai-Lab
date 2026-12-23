@@ -105,7 +105,11 @@ def hydrate_db_from_snapshot(
     target_db.parent.mkdir(parents=True, exist_ok=True)
     ws_root = Path(workspace_root) if workspace_root is not None else WORKSPACE_ROOT
     ws_root_resolved = ws_root.resolve()
-    ev_dir = Path(evidence_dir) if evidence_dir is not None else (ws_root / "experiments" / "evidence")
+    ev_dir = (
+        Path(evidence_dir)
+        if evidence_dir is not None
+        else (ws_root / "experiments" / "evidence")
+    )
     ev_dir_files: Dict[str, Tuple[Path, bool]] = {}
     ev_dir_rel: Optional[str] = None
     if ev_dir.is_dir():
@@ -118,7 +122,11 @@ def hydrate_db_from_snapshot(
             for entry in entries:
                 if entry.is_file(follow_symlinks=True):
                     ev_dir_files[entry.name] = (Path(entry.path), entry.is_symlink())
-    price_file = Path(pricing_path) if pricing_path is not None else (ws_root / "config" / "PRICING.json")
+    price_file = (
+        Path(pricing_path)
+        if pricing_path is not None
+        else (ws_root / "config" / "PRICING.json")
+    )
 
     snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
     runs = snapshot.get("runs") or []
@@ -134,7 +142,11 @@ def hydrate_db_from_snapshot(
 
         # Plan deduplicated single-read file I/O per unique resolved evidence file
         # while preserving deterministic per-run ordering.
-        run_specs: List[Tuple[Dict[str, Any], Optional[str], Optional[str], bool, Optional[str], Any]] = []
+        run_specs: List[
+            Tuple[
+                Dict[str, Any], Optional[str], Optional[str], bool, Optional[str], Any
+            ]
+        ] = []
         file_tasks: Dict[str, Tuple[Path, bool, List[Any]]] = {}
         ordered_file_keys: List[str] = []
 
@@ -161,13 +173,19 @@ def hydrate_db_from_snapshot(
                     if is_symlink:
                         ev_resolved = ev_file.resolve()
                         try:
-                            normalized_ref = ev_resolved.relative_to(ws_root_resolved).as_posix()
+                            normalized_ref = ev_resolved.relative_to(
+                                ws_root_resolved
+                            ).as_posix()
                         except ValueError:
                             normalized_ref = f"experiments/evidence/{ev_name}"
                         hash_key = str(ev_resolved)
                     else:
                         if ev_dir_rel is not None:
-                            normalized_ref = f"{ev_dir_rel}/{ev_name}" if ev_dir_rel != "." else ev_name
+                            normalized_ref = (
+                                f"{ev_dir_rel}/{ev_name}"
+                                if ev_dir_rel != "."
+                                else ev_name
+                            )
                         else:
                             normalized_ref = f"experiments/evidence/{ev_name}"
                         hash_key = str(ev_file)
@@ -184,7 +202,9 @@ def hydrate_db_from_snapshot(
                             existing_tccs.append(tcc)
 
             if needs_backfill and diag_key is None:
-                fallback_path = ledger._resolve_evidence_path(str(ref), workspace_root=ws_root)
+                fallback_path = ledger._resolve_evidence_path(
+                    str(ref), workspace_root=ws_root
+                )
                 if fallback_path is not None:
                     fb_resolved = fallback_path.resolve()
                     diag_key = str(fb_resolved)
@@ -196,10 +216,14 @@ def hydrate_db_from_snapshot(
                         if tcc not in existing_tccs:
                             existing_tccs.append(tcc)
 
-            run_specs.append((rec, hash_key, normalized_ref, needs_backfill, diag_key, tcc))
+            run_specs.append(
+                (rec, hash_key, normalized_ref, needs_backfill, diag_key, tcc)
+            )
 
         # Execute deduplicated evidence file reads/hashes/parses concurrently
-        processed_files: Dict[str, Tuple[Optional[str], Dict[Any, Optional[Dict[str, Any]]]]] = {}
+        processed_files: Dict[
+            str, Tuple[Optional[str], Dict[Any, Optional[Dict[str, Any]]]]
+        ] = {}
         ordered_items = [
             (key, file_tasks[key][0], file_tasks[key][1], tuple(file_tasks[key][2]))
             for key in ordered_file_keys
@@ -209,14 +233,18 @@ def hydrate_db_from_snapshot(
         hash_items = []
         for key, ev_path, needs_hash, tcc_tuple in ordered_items:
             if tcc_tuple:
-                processed_files[key] = _read_and_process_evidence(ev_path, needs_hash, tcc_tuple)
+                processed_files[key] = _read_and_process_evidence(
+                    ev_path, needs_hash, tcc_tuple
+                )
             else:
                 hash_items.append((key, ev_path, needs_hash, tcc_tuple))
 
         workers = _io_worker_count(len(hash_items))
         if workers <= 1:
             for key, ev_path, needs_hash, tcc_tuple in hash_items:
-                processed_files[key] = _read_and_process_evidence(ev_path, needs_hash, tcc_tuple)
+                processed_files[key] = _read_and_process_evidence(
+                    ev_path, needs_hash, tcc_tuple
+                )
         else:
             chunk_size = (len(hash_items) + workers - 1) // workers
             chunks = [
@@ -268,7 +296,11 @@ def hydrate_db_from_snapshot(
 
         conn.commit()
         total = int(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
-        priced = int(conn.execute("SELECT COUNT(*) FROM runs WHERE cost_usd IS NOT NULL").fetchone()[0])
+        priced = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE cost_usd IS NOT NULL"
+            ).fetchone()[0]
+        )
         return {
             "inserted": inserted,
             "total": total,

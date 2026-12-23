@@ -51,7 +51,6 @@ class Job:
     leased_until: Optional[float] = None
     last_error: Optional[str] = None
 ''',
-
     "queue_engine/storage.py": '''"""Multi-Tenant Queue Storage Backend."""
 from typing import Dict, List, Optional
 from queue_engine.schema import Job, JobState
@@ -79,7 +78,6 @@ class QueueStore:
             if j.tenant_id == tenant_id and j.state in (JobState.PENDING, JobState.RETRYING)
         ]
 ''',
-
     "queue_engine/dag.py": '''"""DAG Dependency Graph Resolver."""
 from typing import Dict, List, Set
 
@@ -130,7 +128,6 @@ class DAGResolver:
         except ValueError:
             return True
 ''',
-
     "queue_engine/worker.py": '''"""Concurrent Worker Pool & Leased Consumer."""
 import threading
 import time
@@ -163,7 +160,6 @@ class WorkerPool:
                 return job
         return None
 ''',
-
     "queue_engine/retry.py": '''"""Retry Policy & Exponential Backoff."""
 import math
 from queue_engine.schema import Job, JobState
@@ -193,8 +189,7 @@ class RetryPolicy:
             job.state = JobState.RETRYING
         return job.state
 ''',
-
-    "queue_engine/ui.html": '''<!DOCTYPE html>
+    "queue_engine/ui.html": """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -242,8 +237,7 @@ class RetryPolicy:
   </main>
 </body>
 </html>
-''',
-
+""",
     "tests/test_exp009.py": '''"""Test suite for EXP-009 Job Queue Engine."""
 from queue_engine.dag import DAGResolver
 from queue_engine.retry import RetryPolicy
@@ -321,7 +315,6 @@ class MarkdownParser:
                         meta[k.strip()] = v.strip()
         return meta
 ''',
-
     "kg_engine/graph.py": '''"""Bidirectional Knowledge Graph."""
 from typing import Dict, List, Set
 
@@ -353,7 +346,6 @@ class KnowledgeGraph:
             "out_degree": len(self.forward_edges.get(node, set())),
         }
 ''',
-
     "kg_engine/bm25.py": '''"""Okapi BM25 Ranking Engine."""
 import math
 from typing import Dict, List
@@ -397,7 +389,6 @@ class BM25Ranker:
 
         return score
 ''',
-
     "kg_engine/indexer.py": '''"""In-Memory Inverted Index."""
 from typing import Dict, List, Set
 
@@ -425,7 +416,6 @@ class InvertedIndex:
             del self.doc_lengths[doc_id]
         # Bug: Omits cleanup of self.postings[t]
 ''',
-
     "kg_engine/cli.py": '''"""Knowledge Graph Command-Line Interface."""
 import argparse
 import sys
@@ -452,7 +442,6 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 ''',
-
     "kg_engine/exporter.py": '''"""Graph Export Serializers."""
 import json
 from typing import Any, Dict
@@ -476,8 +465,7 @@ class GraphExporter:
                 edge_id += 1
         return {"elements": elements}
 ''',
-
-    "kg_engine/viewer.html": '''<!DOCTYPE html>
+    "kg_engine/viewer.html": """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -501,8 +489,7 @@ class GraphExporter:
   </main>
 </body>
 </html>
-''',
-
+""",
     "tests/test_exp010.py": '''"""Test suite for EXP-010 Knowledge Graph Engine."""
 from kg_engine.exporter import GraphExporter
 from kg_engine.graph import KnowledgeGraph
@@ -571,7 +558,6 @@ class SlidingWindowLimiter:
         self._history[tenant_id].append(t)
         return True
 ''',
-
     "gateway/webhook.py": '''"""Cryptographic Webhook Dispatcher & Verifier."""
 import hashlib
 import hmac
@@ -603,7 +589,6 @@ class WebhookVerifier:
         # Bug: Non-constant-time string comparison susceptible to timing side-channels
         return signature == expected
 ''',
-
     "gateway/billing.py": '''"""Tiered Usage Accounting & Overage Calculator."""
 from typing import Dict
 
@@ -640,7 +625,6 @@ class BillingEngine:
         blocks = overage_units // 1000
         return blocks * rate
 ''',
-
     "gateway/router.py": '''"""HTTP Request Router & Middleware Pipeline."""
 from typing import Any, Callable, Dict, List
 
@@ -668,8 +652,7 @@ class RequestRouter:
             return {"status": 404, "body": "Not Found"}
         return handler(req)
 ''',
-
-    "gateway/console.html": '''<!DOCTYPE html>
+    "gateway/console.html": """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -710,8 +693,7 @@ class RequestRouter:
   </main>
 </body>
 </html>
-''',
-
+""",
     "tests/test_exp011.py": '''"""Test suite for EXP-011 Policy API Gateway."""
 from gateway.billing import BillingEngine
 from gateway.router import RequestRouter
@@ -771,7 +753,9 @@ def scaffold_task_outline(task_id: str, dest_dir: Path) -> List[Path]:
     """
     key = task_id.upper().strip()
     if key not in TASK_OUTLINES:
-        raise ValueError(f"Unknown task_id: '{task_id}'. Available: {list(TASK_OUTLINES.keys())}")
+        raise ValueError(
+            f"Unknown task_id: '{task_id}'. Available: {list(TASK_OUTLINES.keys())}"
+        )
 
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)

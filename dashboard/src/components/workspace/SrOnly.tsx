@@ -32,7 +32,9 @@ export function AccessibleLabel({ visible, srSuffix }: AccessibleLabelProps) {
   return (
     <>
       {visible}
-      {srSuffix != null && srSuffix !== "" ? <SrOnly> {srSuffix}</SrOnly> : null}
+      {srSuffix != null && srSuffix !== "" ? (
+        <SrOnly> {srSuffix}</SrOnly>
+      ) : null}
     </>
   );
 }

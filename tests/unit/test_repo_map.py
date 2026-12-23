@@ -76,7 +76,9 @@ def test_build_compact_repo_map_parses_files_lazily(tmp_path, monkeypatch):
 def test_build_lazy_repo_map_skips_symbolless_files_and_stops_at_budget(tmp_path):
     """Files without AST symbols are skipped without prematurely halting or losing determinism."""
     for i in range(5):
-        (tmp_path / f"a_empty_{i:02d}.py").write_text("# comment only\nX = 1\n", encoding="utf-8")
+        (tmp_path / f"a_empty_{i:02d}.py").write_text(
+            "# comment only\nX = 1\n", encoding="utf-8"
+        )
     for i in range(40):
         _write_sample_module(tmp_path / f"b_mod_{i:02d}.py", i)
 
@@ -153,7 +155,10 @@ def test_binary_search_prune_full_fit_has_exact_header_and_no_prune_footer():
     assert "### alpha.py" in output
     assert "### beta.py" in output
     assert "pruned via binary search" not in output
-    assert f"# Repository Map (Symbols: 2 files | Tokens: {actual_tokens} / 600)\n" in output
+    assert (
+        f"# Repository Map (Symbols: 2 files | Tokens: {actual_tokens} / 600)\n"
+        in output
+    )
     # Should only encode header + 2 blocks + final verification (very few calls)
     assert spy_enc.encode_calls <= 6
 
@@ -203,8 +208,14 @@ def test_partial_lines_of_single_large_file_are_included():
 
 def test_empty_inputs_return_no_symbols_message(tmp_path):
     enc = tiktoken.get_encoding(repo_map.ENCODING_NAME)
-    assert repo_map.binary_search_prune([], 600, enc) == "# Repository Map: No AST symbols detected."
-    assert repo_map.build_lazy_repo_map([], 600, enc) == "# Repository Map: No AST symbols detected."
+    assert (
+        repo_map.binary_search_prune([], 600, enc)
+        == "# Repository Map: No AST symbols detected."
+    )
+    assert (
+        repo_map.build_lazy_repo_map([], 600, enc)
+        == "# Repository Map: No AST symbols detected."
+    )
 
     empty_file = tmp_path / "only_comments.py"
     empty_file.write_text("# nothing to extract\nVALUE = 42\n", encoding="utf-8")

@@ -14,7 +14,12 @@ const owns = (record: object, key: string): boolean =>
 
 function equalJsonValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object")
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  )
     return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const left = a as Record<string, unknown>;
@@ -22,7 +27,9 @@ function equalJsonValue(a: unknown, b: unknown): boolean {
   const keys = Object.keys(left);
   return (
     keys.length === Object.keys(right).length &&
-    keys.every((key) => owns(right, key) && equalJsonValue(left[key], right[key]))
+    keys.every(
+      (key) => owns(right, key) && equalJsonValue(left[key], right[key])
+    )
   );
 }
 
@@ -30,8 +37,10 @@ export interface RawArmStats extends Omit<ArmStats, "runs"> {
   runs?: RunRef[];
 }
 
-export interface RawTaskSummaryItem
-  extends Omit<TaskSummaryItem, "arms" | "excluded_runs"> {
+export interface RawTaskSummaryItem extends Omit<
+  TaskSummaryItem,
+  "arms" | "excluded_runs"
+> {
   arms: Record<string, RawArmStats | undefined>;
   excluded_runs?: RunRef[];
 }
@@ -42,7 +51,7 @@ export interface RawDashboardPayload extends Omit<DashboardPayload, "tasks"> {
 
 function hydrateRunList(
   refs: RunRef[] | undefined,
-  runsById: Map<number, RunRecord>,
+  runsById: Map<number, RunRecord>
 ): RunRecord[] {
   if (!Array.isArray(refs) || refs.length === 0) {
     return [];
@@ -80,7 +89,7 @@ function hydrateRunList(
  * objects inline.
  */
 export function hydrateDashboardPayload(
-  raw: RawDashboardPayload | DashboardPayload,
+  raw: RawDashboardPayload | DashboardPayload
 ): DashboardPayload {
   const runs = Array.isArray(raw.runs) ? raw.runs : [];
   const runsById = new Map<number, RunRecord>();
@@ -122,7 +131,7 @@ export function hydrateDashboardPayload(
 
 function normalizeRunList(
   refs: RunRef[],
-  runsById: Map<number, RunRecord>,
+  runsById: Map<number, RunRecord>
 ): RunRef[] {
   return refs.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
@@ -133,8 +142,9 @@ function normalizeRunList(
     const right = original as unknown as Record<string, unknown>;
     const overrides = Object.fromEntries(
       Object.entries(left).filter(
-        ([key, value]) => !owns(right, key) || !equalJsonValue(value, right[key]),
-      ),
+        ([key, value]) =>
+          !owns(right, key) || !equalJsonValue(value, right[key])
+      )
     ) as Partial<RunRecord>;
     const removed = Object.keys(right).filter((key) => !owns(left, key));
     return Object.keys(overrides).length || removed.length
@@ -151,7 +161,7 @@ function normalizeRunList(
  *   `campaign.by_task` blocks
  */
 export function compactDashboardPayload(
-  raw: RawDashboardPayload | DashboardPayload,
+  raw: RawDashboardPayload | DashboardPayload
 ): RawDashboardPayload {
   const runs = Array.isArray(raw.runs) ? raw.runs : [];
   const runsById = new Map<number, RunRecord>();
@@ -182,7 +192,7 @@ export function compactDashboardPayload(
     if (Array.isArray(task.excluded_runs)) {
       compactTask.excluded_runs = normalizeRunList(
         task.excluded_runs,
-        runsById,
+        runsById
       );
     }
     return compactTask;
@@ -195,12 +205,11 @@ export function compactDashboardPayload(
   };
 
   if (result.cumulative && typeof result.cumulative === "object") {
-    const { tasks: _omittedTasks, ...restCumulative } = result.cumulative as unknown as Record<
-      string,
-      unknown
-    >;
+    const { tasks: _omittedTasks, ...restCumulative } =
+      result.cumulative as unknown as Record<string, unknown>;
     void _omittedTasks;
-    result.cumulative = restCumulative as unknown as DashboardPayload["cumulative"];
+    result.cumulative =
+      restCumulative as unknown as DashboardPayload["cumulative"];
   }
 
   if (result.campaign && typeof result.campaign === "object") {

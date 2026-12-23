@@ -27,9 +27,15 @@ def test_deploy_workflow_triggers_on_ci_workflow_run_not_push():
     deploy_workflow = _load_yaml(DEPLOY_WORKFLOW_PATH)
     triggers = _get_triggers(deploy_workflow)
 
-    assert "push" not in triggers, "deploy-dashboard.yml must not trigger directly on push"
-    assert "workflow_dispatch" in triggers, "workflow_dispatch trigger must be preserved"
-    assert "workflow_run" in triggers, "deploy-dashboard.yml must trigger on workflow_run"
+    assert "push" not in triggers, (
+        "deploy-dashboard.yml must not trigger directly on push"
+    )
+    assert "workflow_dispatch" in triggers, (
+        "workflow_dispatch trigger must be preserved"
+    )
+    assert "workflow_run" in triggers, (
+        "deploy-dashboard.yml must trigger on workflow_run"
+    )
 
     wf_run = triggers["workflow_run"]
     assert wf_run["workflows"] == [ci_workflow["name"]]

@@ -2,7 +2,8 @@ import * as React from "react";
 import { cn } from "../../lib/utils";
 
 export interface ButtonVariantProps {
-  variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+  variant?:
+    "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
   size?: "default" | "sm" | "lg" | "icon";
 }
 
@@ -39,8 +40,7 @@ export function buttonVariants({
 }
 
 export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    ButtonVariantProps {}
+  extends React.ButtonHTMLAttributes<HTMLButtonElement>, ButtonVariantProps {}
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "default", size = "default", ...props }, ref) => {

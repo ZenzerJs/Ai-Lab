@@ -22,7 +22,15 @@ def test_acc_01_hand_calculated_rate_fixture(tmp_path: Path):
                 source_url, fetched_at, cache_accounting
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            ("test-calc-model", 2.0, 0.5, 10.0, "https://example.com/rates", "2026-10-02T00:00:00Z", "separate"),
+            (
+                "test-calc-model",
+                2.0,
+                0.5,
+                10.0,
+                "https://example.com/rates",
+                "2026-10-02T00:00:00Z",
+                "separate",
+            ),
         )
 
     # Calculation:
@@ -61,7 +69,15 @@ def test_acc_02_subset_cache_accounting(tmp_path: Path):
                 source_url, fetched_at, cache_accounting
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            ("test-subset-model", 3.0, 0.75, 12.0, "https://example.com/rates", "2026-10-02T00:00:00Z", "subset"),
+            (
+                "test-subset-model",
+                3.0,
+                0.75,
+                12.0,
+                "https://example.com/rates",
+                "2026-10-02T00:00:00Z",
+                "subset",
+            ),
         )
 
     # In subset accounting:
@@ -101,7 +117,15 @@ def test_acc_03_separate_cache_accounting(tmp_path: Path):
                 source_url, fetched_at, cache_accounting
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            ("test-separate-model", 3.0, 0.75, 12.0, "https://example.com/rates", "2026-10-02T00:00:00Z", "separate"),
+            (
+                "test-separate-model",
+                3.0,
+                0.75,
+                12.0,
+                "https://example.com/rates",
+                "2026-10-02T00:00:00Z",
+                "separate",
+            ),
         )
 
     # In separate accounting:
@@ -139,7 +163,17 @@ def test_acc_04_thinking_tokens_undocumented_billing_unavailable(tmp_path: Path)
                 source_url, fetched_at, cache_accounting, thinking_billed_as, thinking_usd_per_mtok
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            ("test-thinking-undoc", 1.0, 0.25, 4.0, "https://example.com/rates", "2026-10-02T00:00:00Z", "separate", None, None),
+            (
+                "test-thinking-undoc",
+                1.0,
+                0.25,
+                4.0,
+                "https://example.com/rates",
+                "2026-10-02T00:00:00Z",
+                "separate",
+                None,
+                None,
+            ),
         )
         conn.execute(
             """
@@ -148,7 +182,17 @@ def test_acc_04_thinking_tokens_undocumented_billing_unavailable(tmp_path: Path)
                 source_url, fetched_at, cache_accounting, thinking_billed_as, thinking_usd_per_mtok
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            ("test-thinking-doc", 1.0, 0.25, 4.0, "https://example.com/rates", "2026-10-02T00:00:00Z", "separate", "output", None),
+            (
+                "test-thinking-doc",
+                1.0,
+                0.25,
+                4.0,
+                "https://example.com/rates",
+                "2026-10-02T00:00:00Z",
+                "separate",
+                "output",
+                None,
+            ),
         )
 
     # 1. Undocumented thinking token semantics: must NOT guess or silently omit!
@@ -190,7 +234,9 @@ def test_acc_04_thinking_tokens_undocumented_billing_unavailable(tmp_path: Path)
         ("gpt-6-luna", 0.0352),
     ],
 )
-def test_codex_reasoning_is_included_in_output_cost(tmp_path: Path, model, expected_cost):
+def test_codex_reasoning_is_included_in_output_cost(
+    tmp_path: Path, model, expected_cost
+):
     with ledger.get_connection(tmp_path / "codex_pricing.db") as conn:
         ledger.seed_pricing(conn=conn)
         result = ledger.calculate_cost_detailed(
@@ -240,7 +286,9 @@ def test_acc_06_simulation_tagged_separately_empirical_unchanged(tmp_path: Path)
 
     # Record an empirical run with gemini-2.5-pro for baseline and icm
     evidence_file = tmp_path / "sim_ev.ndjson"
-    evidence_file.write_text('{"event": "start"}\n{"event": "complete"}\n', encoding="utf-8")
+    evidence_file.write_text(
+        '{"event": "start"}\n{"event": "complete"}\n', encoding="utf-8"
+    )
     ev_hash = hashlib.sha256(evidence_file.read_bytes()).hexdigest()
 
     run_id = ledger.record_run(
@@ -300,7 +348,9 @@ def test_acc_06_simulation_tagged_separately_empirical_unchanged(tmp_path: Path)
 
     # 3. Assert database row and cumulative empirical totals remain uncorrupted
     cursor = conn.cursor()
-    cursor.execute("SELECT model, is_simulation, cost_usd FROM runs WHERE id = ?", (run_id,))
+    cursor.execute(
+        "SELECT model, is_simulation, cost_usd FROM runs WHERE id = ?", (run_id,)
+    )
     row = dict(cursor.fetchone())
     assert row["model"] == "gemini-2.5-pro"
     assert row["is_simulation"] == 0
@@ -378,7 +428,15 @@ def test_acc_unknown_cache_accounting_mode(tmp_path: Path):
                 source_url, fetched_at, cache_accounting
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            ("test-unknown-cache", 3.0, 0.75, 12.0, "https://example.com/rates", "2026-10-02T00:00:00Z", "unsupported_future_mode"),
+            (
+                "test-unknown-cache",
+                3.0,
+                0.75,
+                12.0,
+                "https://example.com/rates",
+                "2026-10-02T00:00:00Z",
+                "unsupported_future_mode",
+            ),
         )
     res = ledger.calculate_cost_detailed(
         input_tokens=1000,
@@ -427,7 +485,9 @@ def test_acc_06_simulation_on_pure_fixture_task_not_measured(tmp_path: Path):
         exclusion_reasons=["fixture_replay"],
         conn=conn,
     )
-    sim_summary = ledger.task_summary("EXP-FIX-TASK", model_override="gemini-3.8-flash", conn=conn)
+    sim_summary = ledger.task_summary(
+        "EXP-FIX-TASK", model_override="gemini-3.8-flash", conn=conn
+    )
     assert sim_summary["has_measured_data"] is False
     assert sim_summary["measured_runs_count"] == 0
     assert sim_summary["is_simulation"] is True
@@ -484,7 +544,9 @@ def test_pricing_effort_suffix_fallback(tmp_path: Path, suffix: str):
         ("claude-sonnet-5-5-low", "claude-sonnet-5-5"),
     ],
 )
-def test_pricing_real_telemetry_suffix_models(tmp_path: Path, model: str, expected_base: str):
+def test_pricing_real_telemetry_suffix_models(
+    tmp_path: Path, model: str, expected_base: str
+):
     """
     Real-telemetry model ids recorded with effort suffixes resolve to their
     base rate cards.
@@ -576,7 +638,15 @@ def test_pricing_suffix_fallback_preserves_custom_rates(tmp_path: Path, monkeypa
                 source_url, fetched_at, cache_accounting
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            ("custom-model", 9.0, 9.0, 9.0, "https://example.com/custom", "2026-01-01T00:00:00Z", "separate"),
+            (
+                "custom-model",
+                9.0,
+                9.0,
+                9.0,
+                "https://example.com/custom",
+                "2026-01-01T00:00:00Z",
+                "separate",
+            ),
         )
 
     calls = []
@@ -690,7 +760,15 @@ def test_cli_diagnose_per_arm_metrics_and_zero_pass_rep06(tmp_path: Path):
 
     ledger_script = Path(__file__).resolve().parents[2] / "scripts" / "ledger.py"
     proc = subprocess.run(
-        [sys.executable, str(ledger_script), "diagnose", "--db", str(db_file), "--task", "DIAG-01"],
+        [
+            sys.executable,
+            str(ledger_script),
+            "diagnose",
+            "--db",
+            str(db_file),
+            "--task",
+            "DIAG-01",
+        ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -744,7 +822,10 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
         conn=conn,
     )
     with conn:
-        conn.execute("UPDATE runs SET cost_usd = NULL, cost_status = 'unavailable' WHERE id = ?", (rid_eligible,))
+        conn.execute(
+            "UPDATE runs SET cost_usd = NULL, cost_status = 'unavailable' WHERE id = ?",
+            (rid_eligible,),
+        )
 
     # 2. Live complete run with genuinely unknown model (must remain unavailable)
     rid_unknown = ledger.record_run(
@@ -776,7 +857,10 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
         conn=conn,
     )
     with conn:
-        conn.execute("UPDATE runs SET cost_usd = NULL, cost_status = 'unavailable' WHERE id = ?", (rid_fixture,))
+        conn.execute(
+            "UPDATE runs SET cost_usd = NULL, cost_status = 'unavailable' WHERE id = ?",
+            (rid_fixture,),
+        )
 
     # 4. Simulated run missing cost (must NEVER be mutated)
     rid_sim = ledger.record_run(
@@ -794,7 +878,10 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
         conn=conn,
     )
     with conn:
-        conn.execute("UPDATE runs SET cost_usd = NULL, cost_status = 'simulation' WHERE id = ?", (rid_sim,))
+        conn.execute(
+            "UPDATE runs SET cost_usd = NULL, cost_status = 'simulation' WHERE id = ?",
+            (rid_sim,),
+        )
 
     # 5. Incomplete live run (cost_status='incomplete' and partial_telemetry) (must NEVER be mutated)
     rid_incomplete = ledger.record_run(
@@ -813,7 +900,10 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
         conn=conn,
     )
     with conn:
-        conn.execute("UPDATE runs SET cost_usd = NULL, cost_status = 'incomplete' WHERE id = ?", (rid_incomplete,))
+        conn.execute(
+            "UPDATE runs SET cost_usd = NULL, cost_status = 'incomplete' WHERE id = ?",
+            (rid_incomplete,),
+        )
 
     conn.close()
 
@@ -831,14 +921,25 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
     assert "Eligible live complete runs to reprice: 1" in dry_proc.stdout
 
     conn = ledger.get_connection(db_file)
-    r1_before = dict(conn.execute("SELECT cost_status, cost_usd FROM runs WHERE id = ?", (rid_eligible,)).fetchone())
+    r1_before = dict(
+        conn.execute(
+            "SELECT cost_status, cost_usd FROM runs WHERE id = ?", (rid_eligible,)
+        ).fetchone()
+    )
     assert r1_before["cost_status"] == "unavailable"
     assert r1_before["cost_usd"] is None
     conn.close()
 
     # Now --apply
     apply_proc = subprocess.run(
-        [sys.executable, str(ledger_script), "reprice", "--db", str(db_file), "--apply"],
+        [
+            sys.executable,
+            str(ledger_script),
+            "reprice",
+            "--db",
+            str(db_file),
+            "--apply",
+        ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -848,7 +949,12 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
     assert "Updated 1 run(s)." in apply_proc.stdout
 
     conn = ledger.get_connection(db_file)
-    r1_after = dict(conn.execute("SELECT cost_status, cost_usd, exclusion_reasons FROM runs WHERE id = ?", (rid_eligible,)).fetchone())
+    r1_after = dict(
+        conn.execute(
+            "SELECT cost_status, cost_usd, exclusion_reasons FROM runs WHERE id = ?",
+            (rid_eligible,),
+        ).fetchone()
+    )
     assert r1_after["cost_status"] == "usage_estimate"
     assert r1_after["cost_usd"] == pytest.approx(1.110000)
     assert r1_after["exclusion_reasons"] is None
@@ -860,18 +966,28 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
         (rid_sim, "simulation"),
         (rid_incomplete, "incomplete"),
     ):
-        r_other = dict(conn.execute("SELECT cost_status, cost_usd FROM runs WHERE id = ?", (rid,)).fetchone())
+        r_other = dict(
+            conn.execute(
+                "SELECT cost_status, cost_usd FROM runs WHERE id = ?", (rid,)
+            ).fetchone()
+        )
         assert r_other["cost_status"] == expected_status
         assert r_other["cost_usd"] is None
     conn.close()
 
     # Idempotent re-run
     reapply_proc = subprocess.run(
-        [sys.executable, str(ledger_script), "reprice", "--db", str(db_file), "--apply"],
+        [
+            sys.executable,
+            str(ledger_script),
+            "reprice",
+            "--db",
+            str(db_file),
+            "--apply",
+        ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=True,
     )
     assert "Eligible live complete runs to reprice: 0" in reapply_proc.stdout
-

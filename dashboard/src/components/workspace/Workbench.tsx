@@ -53,14 +53,18 @@ const sandboxes = [
   },
 ];
 
-const Workbench = memo(function Workbench({ active = true }: { active?: boolean }) {
+const Workbench = memo(function Workbench({
+  active = true,
+}: {
+  active?: boolean;
+}) {
   const [selected, setSelected] = useState(sandboxes[0].id);
   const [arm, setArm] = useState<"governed" | "baseline">("governed");
   const [revision, setRevision] = useState(0);
   const current = sandboxes.find((sandbox) => sandbox.id === selected)!;
   const activeArm = current.baseline ? arm : "governed";
   const url = getPublicUrl(
-    activeArm === "baseline" ? current.baseline : current.governed,
+    activeArm === "baseline" ? current.baseline : current.governed
   );
   const [wide, setWide] = useState(false);
   return (

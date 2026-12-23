@@ -73,10 +73,15 @@ def test_ast_symbol_threshold_routes_dense_small_file_to_full_icm(tmp_path):
     """A single file <150 LOC with >= SYMBOL_THRESHOLD AST symbols must route to full icm."""
     dense = tmp_path / "dense.py"
     dense.write_text(
-        "".join(f"def fn_{i}(x):\n    return x + {i}\n" for i in range(SYMBOL_THRESHOLD)),
+        "".join(
+            f"def fn_{i}(x):\n    return x + {i}\n" for i in range(SYMBOL_THRESHOLD)
+        ),
         encoding="utf-8",
     )
-    assert len(dense.read_text(encoding="utf-8").splitlines()) < complexity_router.LOC_THRESHOLD
+    assert (
+        len(dense.read_text(encoding="utf-8").splitlines())
+        < complexity_router.LOC_THRESHOLD
+    )
 
     decision = classify_mode("auto", {"target_files": ["dense.py"]}, tmp_path)
     assert decision.loc_source == "file_loc"
@@ -87,7 +92,9 @@ def test_ast_symbol_threshold_routes_dense_small_file_to_full_icm(tmp_path):
 def test_ast_symbol_fallback_allows_simple_small_file_to_icm_lite(tmp_path):
     simple = tmp_path / "simple.py"
     simple.write_text(
-        "".join(f"def fn_{i}(x):\n    return x + {i}\n" for i in range(SYMBOL_THRESHOLD - 1)),
+        "".join(
+            f"def fn_{i}(x):\n    return x + {i}\n" for i in range(SYMBOL_THRESHOLD - 1)
+        ),
         encoding="utf-8",
     )
     decision = classify_mode("auto", {"target_files": ["simple.py"]}, tmp_path)
@@ -180,7 +187,9 @@ def test_compact_repo_map_is_deterministic_and_within_token_budget(tmp_path):
     assert len(enc.encode(map_a)) <= ICM_V2_REPO_MAP_MAX_TOKENS
 
 
-def test_build_mode_prompt_icm_v2_injects_static_ast_prefix_before_instructions(tmp_path):
+def test_build_mode_prompt_icm_v2_injects_static_ast_prefix_before_instructions(
+    tmp_path,
+):
     (tmp_path / "calc.py").write_text(
         "def add(a: int, b: int) -> int:\n    return a + b\n",
         encoding="utf-8",
@@ -194,11 +203,17 @@ def test_build_mode_prompt_icm_v2_injects_static_ast_prefix_before_instructions(
     assert prompt_1.endswith("\n\n" + instructions)
     assert "## Pre-Injected AST Symbol Map" in prompt_1
     assert "def add(a: int, b: int) -> int:" in prompt_1
-    assert prompt_1.index("Loop-Breaker") < prompt_1.index("## Pre-Injected AST Symbol Map")
-    assert prompt_1.index("## Pre-Injected AST Symbol Map") < prompt_1.index(instructions)
+    assert prompt_1.index("Loop-Breaker") < prompt_1.index(
+        "## Pre-Injected AST Symbol Map"
+    )
+    assert prompt_1.index("## Pre-Injected AST Symbol Map") < prompt_1.index(
+        instructions
+    )
 
     # Legacy prompts remain unchanged
-    assert build_mode_prompt(instructions, "baseline", workspace=tmp_path) == instructions
+    assert (
+        build_mode_prompt(instructions, "baseline", workspace=tmp_path) == instructions
+    )
     lite_prompt = build_mode_prompt(instructions, ICM_LITE, workspace=tmp_path)
     assert "Single-Stage Contract" in lite_prompt
     assert "## Pre-Injected AST Symbol Map" not in lite_prompt
@@ -209,16 +224,22 @@ def test_build_mode_prompt_icm_v2_injects_static_ast_prefix_before_instructions(
 # ---------------------------------------------------------------------------
 
 
-def test_runner_live_bench_icm_v2_injects_ast_map_and_logs_scope(tmp_path, monkeypatch, capsys):
+def test_runner_live_bench_icm_v2_injects_ast_map_and_logs_scope(
+    tmp_path, monkeypatch, capsys
+):
     evidence_dir = tmp_path / "evidence"
     db = tmp_path / "runs.db"
     monkeypatch.setattr(runner, "DEFAULT_EVIDENCE_DIR", evidence_dir)
     prepare_workspace = runner.WorkspaceManager.prepare_arm_workspace
 
     def prepare_in_tmp(**kwargs):
-        return prepare_workspace(**{**kwargs, "workspace_root": tmp_path / "workspaces"})
+        return prepare_workspace(
+            **{**kwargs, "workspace_root": tmp_path / "workspaces"}
+        )
 
-    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp)
+    monkeypatch.setattr(
+        runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp
+    )
     monkeypatch.setattr(
         sys,
         "argv",
@@ -249,11 +270,16 @@ def test_runner_live_bench_icm_v2_injects_ast_map_and_logs_scope(tmp_path, monke
 
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT arm FROM runs").fetchall() == [(ICM_V2,)]
-        c_row = conn.execute("SELECT contract_version, contract_hash FROM runs").fetchone()
+        c_row = conn.execute(
+            "SELECT contract_version, contract_hash FROM runs"
+        ).fetchone()
         scope_row = conn.execute(
             "SELECT status, target_path FROM run_events WHERE phase = 'scope'"
         ).fetchone()
-    assert c_row == (ICM_V2, complexity_router.load_contract_registry()[ICM_V2]["sha256"])
+    assert c_row == (
+        ICM_V2,
+        complexity_router.load_contract_registry()[ICM_V2]["sha256"],
+    )
     assert scope_row is not None
     scope_payload = json.loads(scope_row[1])
     assert scope_payload["declared_scope"]["target_files"] == ["config_loader.py"]
@@ -262,7 +288,9 @@ def test_runner_live_bench_icm_v2_injects_ast_map_and_logs_scope(tmp_path, monke
 
 
 def test_run_experiment_cli_supports_icm_v2(tmp_path, monkeypatch):
-    (tmp_path / "widget.py").write_text("def render() -> str:\n    return 'ok'\n", encoding="utf-8")
+    (tmp_path / "widget.py").write_text(
+        "def render() -> str:\n    return 'ok'\n", encoding="utf-8"
+    )
     task = tmp_path / "task.md"
     task.write_text(
         "---\ntask_id: TEST-V2\ntarget_files: ['widget.py']\n---\nFix widget rendering.",
@@ -274,7 +302,17 @@ def test_run_experiment_cli_supports_icm_v2(tmp_path, monkeypatch):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["run_experiment.py", "--task", str(task), "--runs", "1", "--db", str(db), "--mode", "icm-v2"],
+        [
+            "run_experiment.py",
+            "--task",
+            str(task),
+            "--runs",
+            "1",
+            "--db",
+            str(db),
+            "--mode",
+            "icm-v2",
+        ],
     )
     prompts = []
 
@@ -300,7 +338,10 @@ def test_run_experiment_cli_supports_icm_v2(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "name",
-    ["live_TEST-001_icm_v2_run1_123.ndjson", "live_TEST-001_model_icm_v2_run1_123.ndjson"],
+    [
+        "live_TEST-001_icm_v2_run1_123.ndjson",
+        "live_TEST-001_model_icm_v2_run1_123.ndjson",
+    ],
 )
 def test_ledger_imports_orphan_icm_v2_evidence(tmp_path, name):
     evidence_dir = tmp_path / "evidence"
@@ -311,7 +352,9 @@ def test_ledger_imports_orphan_icm_v2_evidence(tmp_path, name):
     )
     db = tmp_path / "runs.db"
 
-    assert ledger.import_orphan_evidence_runs(evidence_dir=evidence_dir, db_path=db) == 1
+    assert (
+        ledger.import_orphan_evidence_runs(evidence_dir=evidence_dir, db_path=db) == 1
+    )
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT arm FROM runs").fetchall() == [(ICM_V2,)]
 
@@ -322,7 +365,11 @@ def test_ledger_and_build_data_accept_icm_v2_as_governed_arm(tmp_path, monkeypat
     evidence.write_text('{"event":"start"}\n', encoding="utf-8")
     evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
-    monkeypatch.setattr(evaluate_all_quality, "evaluate_all", lambda **_: {"tasks": [], "quality_ci": {}})
+    monkeypatch.setattr(
+        evaluate_all_quality,
+        "evaluate_all",
+        lambda **_: {"tasks": [], "quality_ci": {}},
+    )
 
     for task in ("BENCH-V2-1", "BENCH-V2-2", "BENCH-V2-3"):
         for arm, tokens, errors in (("baseline", 2000, 6), (ICM_V2, 800, 1)):
@@ -378,7 +425,11 @@ def test_operational_summary_counts_icm_v2_as_governed(tmp_path):
 
     operational = build_data.build_operational_block(ops_db_path=db)
     assert operational["runs"][1]["arm"] == ICM_V2
-    assert operational["tasks"][0]["icm"] == {"n": 1, "mean_turns": 2.0, "mean_duration_seconds": 4.5}
+    assert operational["tasks"][0]["icm"] == {
+        "n": 1,
+        "mean_turns": 2.0,
+        "mean_duration_seconds": 4.5,
+    }
     assert operational["summary"]["icm"] == {
         "runs": 1,
         "total_turns": 2,
@@ -400,7 +451,9 @@ def test_build_data_shims_are_minimal_wrappers():
 def test_ts_export_wrappers_do_not_double_count_ast_symbols(tmp_path):
     ts = tmp_path / "exports.ts"
     ts.write_text(
-        "".join(f"export function fn{i}(): number {{ return {i}; }}\n" for i in range(5)),
+        "".join(
+            f"export function fn{i}(): number {{ return {i}; }}\n" for i in range(5)
+        ),
         encoding="utf-8",
     )
     assert count_ast_symbols(ts) == 5
@@ -429,17 +482,19 @@ def test_scope_telemetry_counts_only_diff_touched_ast_symbols(tmp_path):
         "def removed_fn():\n    return 3\n",
         encoding="utf-8",
     )
-    scope_comment = runner.scope_telemetry(workspace, snapshot, {"target_files": ["mod.py"]})
+    scope_comment = runner.scope_telemetry(
+        workspace, snapshot, {"target_files": ["mod.py"]}
+    )
     assert scope_comment["actual_scope"]["ast_symbols_touched"] == 0
 
     # Delete removed_fn without touching keep_a or keep_b -> 1 touched symbol
     (workspace / "mod.py").write_text(
-        "# header\n"
-        "def keep_a():\n    return 1\n\n"
-        "def keep_b():\n    return 2\n",
+        "# header\ndef keep_a():\n    return 1\n\ndef keep_b():\n    return 2\n",
         encoding="utf-8",
     )
-    scope_delete = runner.scope_telemetry(workspace, snapshot, {"target_files": ["mod.py"]})
+    scope_delete = runner.scope_telemetry(
+        workspace, snapshot, {"target_files": ["mod.py"]}
+    )
     assert scope_delete["actual_scope"]["ast_symbols_touched"] == 1
 
 
@@ -451,7 +506,9 @@ def test_governed_arms_priority_matches_ledger_for_icm_v2_and_icm_lite():
 def test_exported_arrow_functions_trigger_complexity_escalation(tmp_path):
     ts = tmp_path / "arrows.ts"
     ts.write_text(
-        "".join(f"export const fn{i} = (x: number): number => x + {i};\n" for i in range(10)),
+        "".join(
+            f"export const fn{i} = (x: number): number => x + {i};\n" for i in range(10)
+        ),
         encoding="utf-8",
     )
     assert count_ast_symbols(ts) == 10
@@ -463,9 +520,7 @@ def test_scope_telemetry_counts_decorator_and_typescript_body_edits(tmp_path):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     (snapshot / "dec.py").write_text(
-        "def dec(f):\n    return f\n\n"
-        "@dec\n"
-        "def target():\n    return 1\n",
+        "def dec(f):\n    return f\n\n@dec\ndef target():\n    return 1\n",
         encoding="utf-8",
     )
     (snapshot / "mod.ts").write_text(
@@ -478,9 +533,7 @@ def test_scope_telemetry_counts_decorator_and_typescript_body_edits(tmp_path):
 
     # Decorator-only edit on target() -> 1 touched symbol
     (workspace / "dec.py").write_text(
-        "def dec(f):\n    return f\n\n"
-        "@dec  # updated\n"
-        "def target():\n    return 1\n",
+        "def dec(f):\n    return f\n\n@dec  # updated\ndef target():\n    return 1\n",
         encoding="utf-8",
     )
     # Body-only edit inside TypeScript alpha() -> 1 touched symbol
@@ -489,7 +542,7 @@ def test_scope_telemetry_counts_decorator_and_typescript_body_edits(tmp_path):
         "export function beta(): number {\n  return 2;\n}\n",
         encoding="utf-8",
     )
-    scope = runner.scope_telemetry(workspace, snapshot, {"target_files": ["dec.py", "mod.ts"]})
+    scope = runner.scope_telemetry(
+        workspace, snapshot, {"target_files": ["dec.py", "mod.ts"]}
+    )
     assert scope["actual_scope"]["ast_symbols_touched"] == 2
-
-

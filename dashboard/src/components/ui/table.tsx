@@ -21,7 +21,10 @@ const TableHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <thead
     ref={ref}
-    className={cn("[&_tr]:border-b border-surface-border bg-background/80 text-gray-400", className)}
+    className={cn(
+      "[&_tr]:border-b border-surface-border bg-background/80 text-gray-400",
+      className
+    )}
     {...props}
   />
 ));
@@ -33,7 +36,10 @@ const TableBody = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <tbody
     ref={ref}
-    className={cn("[&_tr:last-child]:border-0 divide-y divide-surface-border/60", className)}
+    className={cn(
+      "[&_tr:last-child]:border-0 divide-y divide-surface-border/60",
+      className
+    )}
     {...props}
   />
 ));
@@ -91,7 +97,10 @@ const TableCell = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <td
     ref={ref}
-    className={cn("px-4 py-2.5 align-middle [&:has([role=checkbox])]:pr-0", className)}
+    className={cn(
+      "px-4 py-2.5 align-middle [&:has([role=checkbox])]:pr-0",
+      className
+    )}
     {...props}
   />
 ));

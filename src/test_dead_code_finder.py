@@ -173,7 +173,9 @@ class TestDeadCodeFinder(unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_find_dead_code_from_file(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".py", delete=False, encoding="utf-8"
+        ) as tmp:
             tmp.write(FIXTURE_UNUSED_PRIVATE_FUNCTION)
             tmp_path = Path(tmp.name)
 
