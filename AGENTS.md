@@ -41,7 +41,7 @@ Autonomous agents must strictly comply with the modular rules defined in `.agent
 ---
 
 ### Local Tier 1 Verification
-Run the Tier 1 Python test suites locally through `scripts/filter_output.py` to match the CI `verify-stack` checks:
+Run the Tier 1 Python test suites locally through `scripts/filter_output.py` to match the parallel CI jobs aggregated by `verify-stack`:
 ```sh
 python3 scripts/filter_output.py -- python3 -m pytest tests/unit/ -v --tb=short
 python3 scripts/filter_output.py -- python3 -m pytest tests/integration/ -v --tb=short
@@ -78,7 +78,7 @@ All scripts are implemented as cross-platform Python 3 utilities with `.ps1` and
 
 ## 4. Local CI Verification & Pre-Commit Hooks
 
-All local verification commands mirror `.github/workflows/ci.yml` (`verify-stack`) and are wrapped with `scripts/filter_output.py` per [`.agents/rules/log-sanitation.md`](.agents/rules/log-sanitation.md).
+All local verification commands mirror the parallel CI jobs in `.github/workflows/ci.yml` (aggregated by `verify-stack`) and are wrapped with `scripts/filter_output.py` per [`.agents/rules/log-sanitation.md`](.agents/rules/log-sanitation.md).
 
 ### Pre-Commit Hooks
 Install Python dependencies (which include pinned `ruff` and `pre-commit`) and enable local git hooks once per clone:
