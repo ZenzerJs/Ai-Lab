@@ -278,6 +278,8 @@
   --muted-on-dark: var(--muted);
   --subtle: #2c2734;
   --line: #40364b;
+  --control-border: #827791;
+  --control-border-hover: #b8afbf;
   --night: #1b1820;
   --iris: #a78bfa;
   --iris-dark: #d0c3ff;
@@ -758,7 +760,9 @@
   animation: pareto-edge-in 320ms var(--ease-out) both;
 }
 .pareto-node circle {
-  transition: opacity 160ms ease, stroke-width 160ms ease;
+  transition:
+    opacity 160ms ease,
+    stroke-width 160ms ease;
 }
 .pareto-focus-ring {
   opacity: 0;
@@ -1300,7 +1304,8 @@
 }
 .orbit-core-halo {
   transform-origin: 205px 130px;
-  animation: orbit-pulse 5.5s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) infinite;
+  animation: orbit-pulse 5.5s var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))
+    infinite;
 }
 .context-orbit[data-motion-paused="true"] .orbit-ring-outer,
 .context-orbit[data-motion-paused="true"] .orbit-ring-inner,
@@ -1367,7 +1372,8 @@
   background: var(--iris-soft);
 }
 .orbit-pill {
-  animation: orbit-pill-in 260ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
+  animation: orbit-pill-in 260ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))
+    both;
   animation-delay: calc(var(--pill-i, 0) * 45ms);
 }
 

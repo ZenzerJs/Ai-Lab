@@ -11,6 +11,8 @@
   --muted-on-dark: #9aa8c2;
   --subtle: #eff1f6;
   --line: #e5e8f0;
+  --control-border: #7a8499;
+  --control-border-hover: #525d73;
   --night: #182137;
   --iris: #6955d8;
   --iris-dark: #5541bc;
@@ -139,13 +141,25 @@ button:disabled {
   outline-offset: 2px;
 }
 input,
-select {
+select,
+textarea {
   min-height: 44px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   color: var(--ink);
   background: var(--paper);
   caret-color: var(--iris);
+  transition: border-color 180ms ease;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--control-border-hover);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--iris);
 }
 select {
   padding: 9px 34px 9px 12px;
@@ -2217,5 +2231,22 @@ code {
       background-color 120ms ease,
       border-color 120ms ease,
       color 120ms ease;
+  }
+  input,
+  select,
+  textarea {
+    transition: border-color 120ms ease;
+  }
+}
+@media (forced-colors: active) {
+  input,
+  select,
+  textarea {
+    border-color: ButtonText;
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline-color: Highlight;
   }
 }
