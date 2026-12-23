@@ -17,23 +17,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify-stack:
+  snapshot-guard:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Lint GitHub Workflows
-        run: >-
-          docker run --rm --network=none --read-only
-          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
-          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
-
       - name: Guard Published Snapshot Changes
-        if: github.event_name == 'pull_request'
         env:
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
@@ -45,6 +39,19 @@ jobs:
               exit 1
             }
           fi
+
+  python-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Lint GitHub Workflows
+        run: >-
+          docker run --rm --network=none --read-only
+          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -65,25 +72,26 @@ jobs:
           python -m pytest tests/unit/ -v --tb=short
           python -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
 
+  python-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
       - name: Run Python Integration Tests
         run: python -m pytest tests/integration/ -v --tb=short
-
-      - name: Set up Node.js
-        id: node
-        timeout-minutes: 2
-        continue-on-error: true
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: dashboard/package-lock.json
-
-      - name: Retry Node.js setup without the npm cache
-        if: steps.node.outcome == 'failure'
-        timeout-minutes: 3
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
 
       - name: Run OKF v0.2 Frontmatter Linter
         run: python scripts/lint_frontmatter.py
@@ -106,6 +114,32 @@ jobs:
           python scripts/run_experiment.py --task MOCK-001 --dry-run
           python scripts/ledger.py summary MOCK-001
 
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        id: node
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Retry Node.js setup without the npm cache
+        if: steps.node.outcome == 'failure'
+        timeout-minutes: 3
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
         env:
@@ -116,8 +150,50 @@ jobs:
           npm run format:check
           npm test
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
       - name: Build Dashboard Data & Compile Vite App
         run: |
           python dashboard/build_data.py
           cd dashboard
           npm run build
+
+  verify-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [snapshot-guard, python-unit, python-integration, dashboard]
+    if: always()
+    steps:
+      - name: Verify All CI Jobs Succeeded
+        env:
+          SNAPSHOT_GUARD_RESULT: ${{ needs.snapshot-guard.result }}
+          PYTHON_UNIT_RESULT: ${{ needs.python-unit.result }}
+          PYTHON_INTEGRATION_RESULT: ${{ needs.python-integration.result }}
+          DASHBOARD_RESULT: ${{ needs.dashboard.result }}
+        run: |
+          failed=0
+          if [ "$SNAPSHOT_GUARD_RESULT" != "success" ] && [ "$SNAPSHOT_GUARD_RESULT" != "skipped" ]; then
+            echo "::error::snapshot-guard did not pass (result: $SNAPSHOT_GUARD_RESULT)"
+            failed=1
+          fi
+          for pair in \
+            "python-unit:$PYTHON_UNIT_RESULT" \
+            "python-integration:$PYTHON_INTEGRATION_RESULT" \
+            "dashboard:$DASHBOARD_RESULT"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::$job did not succeed (result: $result)"
+              failed=1
+            fi
+          done
+          exit "$failed"

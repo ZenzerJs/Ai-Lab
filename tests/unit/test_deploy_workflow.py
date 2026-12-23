@@ -1,7 +1,11 @@
 """Unit tests verifying deploy-dashboard.yml is gated on CI workflow_run completion."""
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -115,7 +119,8 @@ def test_deploy_workflow_preserves_dashboard_build_and_pages_steps():
 
 
 def test_deploy_workflow_matches_ci_toolchain():
-    ci = _load_yaml(CI_WORKFLOW_PATH)["jobs"]["verify-stack"]["steps"]
+    ci_jobs = _load_yaml(CI_WORKFLOW_PATH)["jobs"]
+    ci = [step for job in ci_jobs.values() for step in job.get("steps", [])]
     deploy = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]["build"]["steps"]
     for action, with_keys in (
         ("actions/checkout", ()),
@@ -134,10 +139,81 @@ def test_deploy_workflow_matches_ci_toolchain():
             }
 
 
+def test_ci_workflow_verify_stack_aggregates_parallel_worker_jobs():
+    ci_workflow = _load_yaml(CI_WORKFLOW_PATH)
+    jobs = ci_workflow["jobs"]
+    expected_workers = ["snapshot-guard", "python-unit", "python-integration", "dashboard"]
+
+    for worker in expected_workers:
+        assert worker in jobs, f"Missing worker job: {worker}"
+        assert "needs" not in jobs[worker], f"Worker job {worker} must run in parallel without needs"
+
+    assert jobs["snapshot-guard"]["if"] == "github.event_name == 'pull_request'"
+    for full_history_job in ("snapshot-guard", "dashboard"):
+        checkout_steps = _action_steps(jobs[full_history_job]["steps"], "actions/checkout")
+        assert len(checkout_steps) == 1
+        assert checkout_steps[0].get("with", {}).get("fetch-depth") == 0
+
+    dashboard_runs = [step.get("run", "") for step in jobs["dashboard"]["steps"]]
+    npm_test_idx = next(i for i, cmd in enumerate(dashboard_runs) if "npm test" in cmd)
+    build_data_idx = next(
+        i for i, cmd in enumerate(dashboard_runs) if "python dashboard/build_data.py" in cmd
+    )
+    assert npm_test_idx < build_data_idx, "npm test must run before dashboard/build_data.py"
+
+    verify_job = jobs["verify-stack"]
+    assert verify_job["if"] == "always()"
+    assert set(verify_job["needs"]) == set(expected_workers)
+
+    steps = verify_job["steps"]
+    assert len(steps) == 1
+    env = steps[0].get("env", {})
+    assert env == {
+        "SNAPSHOT_GUARD_RESULT": "${{ needs.snapshot-guard.result }}",
+        "PYTHON_UNIT_RESULT": "${{ needs.python-unit.result }}",
+        "PYTHON_INTEGRATION_RESULT": "${{ needs.python-integration.result }}",
+        "DASHBOARD_RESULT": "${{ needs.dashboard.result }}",
+    }
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not available to execute verify-stack aggregator script")
+
+    script = steps[0]["run"]
+    cases = [
+        ({"SNAPSHOT_GUARD_RESULT": "success", "PYTHON_UNIT_RESULT": "success", "PYTHON_INTEGRATION_RESULT": "success", "DASHBOARD_RESULT": "success"}, 0),
+        ({"SNAPSHOT_GUARD_RESULT": "skipped", "PYTHON_UNIT_RESULT": "success", "PYTHON_INTEGRATION_RESULT": "success", "DASHBOARD_RESULT": "success"}, 0),
+        ({"SNAPSHOT_GUARD_RESULT": "failure", "PYTHON_UNIT_RESULT": "success", "PYTHON_INTEGRATION_RESULT": "success", "DASHBOARD_RESULT": "success"}, 1),
+        ({"SNAPSHOT_GUARD_RESULT": "cancelled", "PYTHON_UNIT_RESULT": "success", "PYTHON_INTEGRATION_RESULT": "success", "DASHBOARD_RESULT": "success"}, 1),
+        ({"SNAPSHOT_GUARD_RESULT": "success", "PYTHON_UNIT_RESULT": "failure", "PYTHON_INTEGRATION_RESULT": "success", "DASHBOARD_RESULT": "success"}, 1),
+        ({"SNAPSHOT_GUARD_RESULT": "success", "PYTHON_UNIT_RESULT": "success", "PYTHON_INTEGRATION_RESULT": "cancelled", "DASHBOARD_RESULT": "success"}, 1),
+        ({"SNAPSHOT_GUARD_RESULT": "success", "PYTHON_UNIT_RESULT": "success", "PYTHON_INTEGRATION_RESULT": "success", "DASHBOARD_RESULT": "skipped"}, 1),
+    ]
+    for env_overrides, expected_rc in cases:
+        proc = subprocess.run(
+            [bash, "-e", "-c", script],
+            env={**os.environ, **env_overrides},
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == expected_rc, (
+            f"Unexpected return code for {env_overrides}: got {proc.returncode}, "
+            f"expected {expected_rc}. stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        )
+
+
 def test_workflow_job_timeouts_leave_deployment_in_the_separate_workflow():
     ci_jobs = _load_yaml(CI_WORKFLOW_PATH)["jobs"]
     pages_jobs = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]
-    assert set(ci_jobs) == {"verify-stack"}
-    assert ci_jobs["verify-stack"]["timeout-minutes"] == 15
+    expected_ci_timeouts = {
+        "snapshot-guard": 5,
+        "python-unit": 10,
+        "python-integration": 10,
+        "dashboard": 10,
+        "verify-stack": 5,
+    }
+    assert set(ci_jobs) == set(expected_ci_timeouts)
+    for job_name, expected_timeout in expected_ci_timeouts.items():
+        assert ci_jobs[job_name]["timeout-minutes"] == expected_timeout
     assert pages_jobs["build"]["timeout-minutes"] == 10
     assert pages_jobs["deploy"]["timeout-minutes"] == 5
