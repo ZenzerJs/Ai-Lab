@@ -451,4 +451,3 @@ def test_normalize_task_run_refs_nonstandard_types_fallback():
 
     normalized = build_data._normalize_task_run_refs(tasks, base_runs)
     assert normalized[0]["arms"]["icm"]["runs"] == [10]
-
