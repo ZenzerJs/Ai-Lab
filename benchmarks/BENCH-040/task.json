@@ -1,0 +1,21 @@
+{
+  "task_id": "BENCH-040",
+  "name": "Large Modular Analytics & Query Pipeline",
+  "category": "large_repo_refactoring",
+  "target_files": [
+    "planner.py",
+    "aggregator.py",
+    "window.py",
+    "joiner.py",
+    "serializer.py"
+  ],
+  "description": "Repair 5 core defects in a 52-file modular analytics & query pipeline (triggers >50-file staged routing).",
+  "expected_broken_reason": "query_pipeline_violation",
+  "planted_defect": [
+    "planner.optimize_steps pushes filters to the end",
+    "aggregator.group_sum fails on None values",
+    "window.sliding_mean divides partial windows by full size",
+    "joiner.inner_join drops duplicate right-key matches",
+    "serializer.serialize_rows emits non-canonical unsorted JSON"
+  ]
+}

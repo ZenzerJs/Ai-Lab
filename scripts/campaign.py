@@ -17,11 +17,13 @@ Implements Phase 4 specifications:
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -31,6 +33,8 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 # Ensure UTF-8 output encoding
@@ -604,6 +608,246 @@ def execute_campaign_mock(
 # Live Campaign Batch Execution (REP-01, REP-02, REP-09)
 # ---------------------------------------------------------------------------
 
+class CampaignLockError(RuntimeError):
+    """Raised when another live coordinator already holds the campaign lock."""
+    pass
+
+
+def acquire_campaign_lock(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    pid: Optional[int] = None,
+) -> int:
+    """Acquire an exclusive SQLite lock for ``campaign_id`` and quarantine crashed in-flight slots."""
+    current_pid = int(pid if pid is not None else os.getpid())
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT pid, started_at FROM campaign_locks WHERE campaign_id = ?",
+            (campaign_id,),
+        ).fetchone()
+        if row is not None:
+            existing_pid = int(row["pid"])
+            if existing_pid != current_pid and runner._pid_alive(existing_pid):
+                conn.rollback()
+                raise CampaignLockError(
+                    f"Campaign '{campaign_id}' is already locked by live PID {existing_pid}"
+                )
+        conn.execute(
+            """
+            UPDATE campaign_slots
+            SET status = 'ambiguous',
+                error_message = COALESCE(error_message, 'coordinator_crashed_in_flight'),
+                updated_at = ?
+            WHERE campaign_id = ? AND status IN ('claimed', 'running')
+            """,
+            (now_iso, campaign_id),
+        )
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO campaign_locks (campaign_id, pid, started_at)
+            VALUES (?, ?, ?)
+            """,
+            (campaign_id, current_pid, now_iso),
+        )
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    return current_pid
+
+
+def release_campaign_lock(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    pid: Optional[int] = None,
+) -> None:
+    """Release ``campaign_id`` lock if still owned by ``pid``."""
+    current_pid = int(pid if pid is not None else os.getpid())
+    try:
+        with conn:
+            conn.execute(
+                "DELETE FROM campaign_locks WHERE campaign_id = ? AND pid = ?",
+                (campaign_id, current_pid),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def sync_campaign_slots(
+    conn: sqlite3.Connection,
+    manifest: CampaignManifest,
+) -> Dict[str, Dict[str, Any]]:
+    """Validate immutable ``plan_hash`` and seed missing manifest slots as ``pending``."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        existing_rows = conn.execute(
+            "SELECT * FROM campaign_slots WHERE campaign_id = ?",
+            (manifest.campaign_id,),
+        ).fetchall()
+        for row in existing_rows:
+            if row["plan_hash"] != manifest.manifest_hash:
+                conn.rollback()
+                raise ValueError(
+                    f"Plan hash mismatch for existing campaign_id '{manifest.campaign_id}'; "
+                    "refusing to mutate locked campaign plan."
+                )
+
+        existing_ids = {row["slot_id"] for row in existing_rows}
+        for slot in manifest.slots:
+            if slot.slot_id not in existing_ids:
+                conn.execute(
+                    """
+                    INSERT INTO campaign_slots (
+                        campaign_id, slot_id, plan_hash, planned_order, task_id,
+                        arm, model, repetition_index, status, attempt_id, run_id,
+                        estimated_cost_usd, error_message, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, ?)
+                    """,
+                    (
+                        manifest.campaign_id,
+                        slot.slot_id,
+                        manifest.manifest_hash,
+                        slot.planned_order,
+                        slot.task_id,
+                        slot.arm,
+                        slot.model,
+                        slot.repetition_index,
+                        now_iso,
+                    ),
+                )
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+
+    rows = conn.execute(
+        "SELECT * FROM campaign_slots WHERE campaign_id = ?",
+        (manifest.campaign_id,),
+    ).fetchall()
+    return {row["slot_id"]: dict(row) for row in rows}
+
+
+def claim_campaign_slot(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    slot_id: str,
+    attempt_id: str,
+    budget_usd: Optional[float] = None,
+    slot_cap_usd: float = 0.50,
+) -> Tuple[bool, str]:
+    """Transactionally claim a ``pending`` slot if within the spend circuit breaker."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT status FROM campaign_slots WHERE campaign_id = ? AND slot_id = ?",
+            (campaign_id, slot_id),
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False, "skip_missing"
+        status = str(row["status"])
+        if status != "pending":
+            conn.rollback()
+            return False, f"skip_{status}"
+
+        if budget_usd is not None:
+            settled_row = conn.execute(
+                """
+                SELECT COALESCE(SUM(estimated_cost_usd), 0.0) AS settled
+                FROM campaign_slots
+                WHERE campaign_id = ?
+                  AND status IN ('completed', 'failed', 'timed_out', 'ambiguous')
+                """,
+                (campaign_id,),
+            ).fetchone()
+            settled = float(settled_row["settled"] or 0.0)
+            ambiguous_unpriced_row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM campaign_slots
+                WHERE campaign_id = ?
+                  AND status = 'ambiguous'
+                  AND estimated_cost_usd IS NULL
+                """,
+                (campaign_id,),
+            ).fetchone()
+            ambiguous_unpriced = int(ambiguous_unpriced_row["cnt"] or 0)
+            in_flight_row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM campaign_slots
+                WHERE campaign_id = ?
+                  AND status IN ('claimed', 'running')
+                """,
+                (campaign_id,),
+            ).fetchone()
+            in_flight = int(in_flight_row["cnt"] or 0)
+            projected_spend = settled + (ambiguous_unpriced + in_flight + 1) * float(slot_cap_usd)
+            if projected_spend > float(budget_usd) + 1e-9:
+                conn.rollback()
+                return False, "budget_ceiling_reached"
+
+        cur = conn.execute(
+            """
+            UPDATE campaign_slots
+            SET status = 'claimed', attempt_id = ?, updated_at = ?
+            WHERE campaign_id = ? AND slot_id = ? AND status = 'pending'
+            """,
+            (attempt_id, now_iso, campaign_id, slot_id),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return False, "skip_contended"
+        conn.commit()
+        return True, "claimed"
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+
+
+def finalize_campaign_slot(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    slot_id: str,
+    attempt_id: str,
+    status: str,
+    run_id: Optional[int] = None,
+    cost_usd: Optional[float] = None,
+    error_message: Optional[str] = None,
+) -> bool:
+    """Fence slot finalization by ``attempt_id`` so stale workers cannot overwrite newer state."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with conn:
+        cur = conn.execute(
+            """
+            UPDATE campaign_slots
+            SET status = ?, run_id = ?, estimated_cost_usd = ?, error_message = ?, updated_at = ?
+            WHERE campaign_id = ? AND slot_id = ? AND attempt_id = ?
+            """,
+            (status, run_id, cost_usd, error_message, now_iso, campaign_id, slot_id, attempt_id),
+        )
+    return cur.rowcount == 1
+
+
+def _accepts_kwarg(fn: Callable, name: str) -> bool:
+    """Return True if ``fn`` accepts keyword argument ``name`` or ``**kwargs``."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == name:
+            return True
+    return False
+
+
 def execute_campaign_batch(
     manifest: CampaignManifest,
     db_path: Optional[Path] = None,
@@ -611,6 +855,10 @@ def execute_campaign_batch(
     cli_cmd: str = "agy",
     timeout_seconds: int = 180,
     run_callable: Optional[Callable] = None,
+    budget_usd: Optional[float] = None,
+    slot_cap_usd: float = 0.50,
+    suspend_on_missing_telemetry: bool = False,
+    workers: int = 1,
 ) -> Dict[str, Any]:
     """
     Execute a pre-planned campaign manifest batch in strictly ascending ``planned_order``.
@@ -666,8 +914,79 @@ def execute_campaign_batch(
 
     results: List[Dict[str, Any]] = []
     status_counts: Dict[str, int] = {}
+    skipped_count = 0
+    halted_reason: Optional[str] = None
+    max_workers = max(1, int(workers))
+    results_lock = threading.Lock()
+    stop_event = threading.Event()
 
-    for slot in ordered_slots:
+    state_db = (
+        db_path
+        if db_path is not None
+        else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
+    )
+    state_conn: Optional[sqlite3.Connection] = None
+    lock_pid: Optional[int] = None
+    slot_rows: Dict[str, Dict[str, Any]] = {}
+
+    if state_db is not None:
+        state_conn = ledger.get_connection(state_db)
+        try:
+            lock_pid = acquire_campaign_lock(state_conn, manifest.campaign_id)
+            slot_rows = sync_campaign_slots(state_conn, manifest)
+        except Exception:
+            if lock_pid is not None:
+                release_campaign_lock(state_conn, manifest.campaign_id, lock_pid)
+            state_conn.close()
+            raise
+
+    def _run_one_slot(slot: CampaignSlot, shared_conn: Optional[sqlite3.Connection]) -> bool:
+        """Execute one slot; returns False when the campaign should halt."""
+        nonlocal skipped_count, halted_reason
+        if stop_event.is_set():
+            return False
+
+        target_slot = slots_by_id[slot.slot_id]
+        attempt_id: Optional[str] = None
+        use_per_call_conn = shared_conn is None and state_db is not None
+
+        if state_db is not None:
+            attempt_id = f"{manifest.campaign_id}:{slot.slot_id}:{uuid.uuid4().hex[:8]}"
+            claim_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
+            try:
+                assert claim_conn is not None
+                claimed, claim_reason = claim_campaign_slot(
+                    claim_conn,
+                    manifest.campaign_id,
+                    slot.slot_id,
+                    attempt_id,
+                    budget_usd=budget_usd,
+                    slot_cap_usd=slot_cap_usd,
+                )
+            finally:
+                if use_per_call_conn and claim_conn is not None:
+                    claim_conn.close()
+            if not claimed:
+                if claim_reason == "budget_ceiling_reached":
+                    with results_lock:
+                        if halted_reason is None:
+                            halted_reason = "budget_ceiling_reached"
+                    stop_event.set()
+                    return False
+                with results_lock:
+                    skipped_count += 1
+                    row_info = slot_rows.get(slot.slot_id)
+                    if row_info is not None:
+                        target_slot.status = str(row_info["status"])
+                        target_slot.execution_status = str(row_info["status"])
+                        if row_info.get("run_id") is not None:
+                            target_slot.run_id = row_info["run_id"]
+                        if row_info.get("estimated_cost_usd") is not None:
+                            target_slot.cost_usd = row_info["estimated_cost_usd"]
+                        if row_info.get("error_message") is not None:
+                            target_slot.error_message = row_info["error_message"]
+                return True
+
         outcome: Dict[str, Any] = {
             "slot_id": slot.slot_id,
             "planned_order": slot.planned_order,
@@ -677,8 +996,8 @@ def execute_campaign_batch(
             "model": slot.model,
             "cache_condition": slot.cache_condition,
             "repetition_index": slot.repetition_index,
+            "attempt_id": attempt_id,
         }
-        target_slot = slots_by_id[slot.slot_id]
         try:
             call_kwargs: Dict[str, Any] = {
                 "task_id": slot.task_id,
@@ -694,6 +1013,13 @@ def execute_campaign_batch(
             routing_mode = ARM_ROUTING_MODES.get(slot.arm)
             if routing_mode is not None:
                 call_kwargs["mode"] = routing_mode
+            if attempt_id is not None:
+                if run_callable is None or _accepts_kwarg(runner_fn, "manifest_id"):
+                    call_kwargs["manifest_id"] = manifest.campaign_id
+                if run_callable is None or _accepts_kwarg(runner_fn, "slot_id"):
+                    call_kwargs["slot_id"] = slot.slot_id
+                if run_callable is None or _accepts_kwarg(runner_fn, "attempt_id"):
+                    call_kwargs["attempt_id"] = attempt_id
             res = runner_fn(**call_kwargs)
             exec_status = str(res.get("execution_status") or "completed")
             outcome.update({
@@ -707,24 +1033,43 @@ def execute_campaign_batch(
                 "error_message": None,
                 "result": res,
             })
-            target_slot.status = exec_status
-            target_slot.execution_status = exec_status
-            target_slot.verification_status = res.get("verification_status")
-            target_slot.run_id = res.get("run_id")
-            target_slot.cost_usd = res.get("cost_usd")
-            target_slot.cost_status = res.get("cost_status")
-            target_slot.source_kind = "live"
-            if res.get("observed_cache_condition"):
-                target_slot.observed_cache_condition = str(res["observed_cache_condition"])
-            target_slot.evidence_ref = res.get("evidence_ref")
-            target_slot.evidence_hash = res.get("evidence_hash")
-            usage = res.get("usage")
-            if isinstance(usage, dict):
-                target_slot.input_tokens = usage.get("input_tokens")
-                target_slot.output_tokens = usage.get("output_tokens")
-                target_slot.thinking_tokens = usage.get("thinking_tokens")
-                target_slot.cache_read_tokens = usage.get("cache_read_tokens")
-                target_slot.total_tokens = usage.get("total_tokens")
+            with results_lock:
+                target_slot.status = exec_status
+                target_slot.execution_status = exec_status
+                target_slot.verification_status = res.get("verification_status")
+                target_slot.run_id = res.get("run_id")
+                target_slot.cost_usd = res.get("cost_usd")
+                target_slot.cost_status = res.get("cost_status")
+                target_slot.source_kind = "live"
+                if res.get("observed_cache_condition"):
+                    target_slot.observed_cache_condition = str(res["observed_cache_condition"])
+                target_slot.evidence_ref = res.get("evidence_ref")
+                target_slot.evidence_hash = res.get("evidence_hash")
+                usage = res.get("usage")
+                if isinstance(usage, dict):
+                    target_slot.input_tokens = usage.get("input_tokens")
+                    target_slot.output_tokens = usage.get("output_tokens")
+                    target_slot.thinking_tokens = usage.get("thinking_tokens")
+                    target_slot.cache_read_tokens = usage.get("cache_read_tokens")
+                    target_slot.total_tokens = usage.get("total_tokens")
+
+            if state_db is not None and attempt_id is not None:
+                fin_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
+                try:
+                    assert fin_conn is not None
+                    finalize_campaign_slot(
+                        fin_conn,
+                        manifest.campaign_id,
+                        slot.slot_id,
+                        attempt_id,
+                        status=exec_status,
+                        run_id=res.get("run_id"),
+                        cost_usd=res.get("cost_usd"),
+                        error_message=None,
+                    )
+                finally:
+                    if use_per_call_conn and fin_conn is not None:
+                        fin_conn.close()
 
             # Link the recorded ledger run to this slot so campaign reports reconcile it
             # (REP-02/Finding 4): manifest_id + notes.slot_id/planned_order/cache strata.
@@ -764,6 +1109,19 @@ def execute_campaign_batch(
                         link_conn.close()
                 except sqlite3.Error:
                     pass  # Bookkeeping failure must never drop an executed attempt.
+
+            if (
+                suspend_on_missing_telemetry
+                and exec_status == "completed"
+                and res.get("cost_usd") is None
+            ):
+                with results_lock:
+                    status_counts[exec_status] = status_counts.get(exec_status, 0) + 1
+                    results.append(outcome)
+                    if halted_reason is None:
+                        halted_reason = "missing_telemetry"
+                stop_event.set()
+                return False
         except subprocess.TimeoutExpired as exc:
             outcome.update({
                 "execution_status": "timed_out",
@@ -774,9 +1132,25 @@ def execute_campaign_batch(
                 "error_message": f"Timed out after {timeout_seconds}s: {exc}",
                 "result": None,
             })
-            target_slot.status = "timed_out"
-            target_slot.execution_status = "timed_out"
-            target_slot.error_message = outcome["error_message"]
+            with results_lock:
+                target_slot.status = "timed_out"
+                target_slot.execution_status = "timed_out"
+                target_slot.error_message = outcome["error_message"]
+            if state_db is not None and attempt_id is not None:
+                fin_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
+                try:
+                    assert fin_conn is not None
+                    finalize_campaign_slot(
+                        fin_conn,
+                        manifest.campaign_id,
+                        slot.slot_id,
+                        attempt_id,
+                        status="timed_out",
+                        error_message=outcome["error_message"],
+                    )
+                finally:
+                    if use_per_call_conn and fin_conn is not None:
+                        fin_conn.close()
         except Exception as exc:  # REP-02: failed attempts are retained, never dropped.
             outcome.update({
                 "execution_status": "failed",
@@ -787,12 +1161,62 @@ def execute_campaign_batch(
                 "error_message": f"{type(exc).__name__}: {exc}",
                 "result": None,
             })
-            target_slot.status = "failed"
-            target_slot.execution_status = "failed"
-            target_slot.error_message = outcome["error_message"]
+            with results_lock:
+                target_slot.status = "failed"
+                target_slot.execution_status = "failed"
+                target_slot.error_message = outcome["error_message"]
+            if state_db is not None and attempt_id is not None:
+                fin_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
+                try:
+                    assert fin_conn is not None
+                    finalize_campaign_slot(
+                        fin_conn,
+                        manifest.campaign_id,
+                        slot.slot_id,
+                        attempt_id,
+                        status="failed",
+                        error_message=outcome["error_message"],
+                    )
+                finally:
+                    if use_per_call_conn and fin_conn is not None:
+                        fin_conn.close()
 
-        status_counts[outcome["execution_status"]] = status_counts.get(outcome["execution_status"], 0) + 1
-        results.append(outcome)
+        with results_lock:
+            status_counts[outcome["execution_status"]] = status_counts.get(outcome["execution_status"], 0) + 1
+            results.append(outcome)
+        return True
+
+    try:
+        if max_workers <= 1:
+            for slot in ordered_slots:
+                if not _run_one_slot(slot, state_conn):
+                    break
+        else:
+            # Group by task_id so arms of the same task run strictly in planned_order
+            # on a single worker, preventing cross-arm concurrency or cache races.
+            task_chains: Dict[str, List[CampaignSlot]] = {}
+            for slot in ordered_slots:
+                task_chains.setdefault(slot.task_id, []).append(slot)
+            ordered_chains = sorted(
+                task_chains.values(),
+                key=lambda chain: chain[0].planned_order,
+            )
+
+            def _run_task_chain(chain: List[CampaignSlot]) -> None:
+                for s in chain:
+                    if not _run_one_slot(s, None):
+                        break
+
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [pool.submit(_run_task_chain, chain) for chain in ordered_chains]
+                for fut in futures:
+                    fut.result()
+            results.sort(key=lambda r: r["planned_order"])
+    finally:
+        if state_conn is not None:
+            if lock_pid is not None:
+                release_campaign_lock(state_conn, manifest.campaign_id, lock_pid)
+            state_conn.close()
 
     return {
         "manifest_id": manifest.campaign_id,
@@ -800,6 +1224,8 @@ def execute_campaign_batch(
         "dry_run": False,
         "total_slots": len(ordered_slots),
         "executed_count": len(results),
+        "skipped_count": skipped_count,
+        "halted_reason": halted_reason,
         "status_counts": status_counts,
         "execution_plan": execution_plan,
         "results": results,
@@ -1946,6 +2372,10 @@ def main() -> None:
     exec_parser.add_argument("--dry-run", action="store_true", help="Print ordered execution plan without any provider calls")
     exec_parser.add_argument("--cli", default="agy", help="CLI executable for live runs (default: agy)")
     exec_parser.add_argument("--timeout", type=int, default=180, help="Timeout seconds per run (default: 180)")
+    exec_parser.add_argument("--budget-usd", type=float, default=None, help="Conservative campaign spend circuit breaker ceiling in USD")
+    exec_parser.add_argument("--slot-cap-usd", type=float, default=0.50, help="Per-slot conservative spend reservation in USD (default: 0.50)")
+    exec_parser.add_argument("--suspend-on-missing-telemetry", action="store_true", help="Halt campaign if a completed slot reports no cost_usd")
+    exec_parser.add_argument("--workers", type=int, default=1, help="Max concurrent workers across disjoint task chains (default: 1)")
 
     # Command: report
     report_parser = subparsers.add_parser("report", help="Generate campaign report from manifest or database")
@@ -1986,6 +2416,10 @@ def main() -> None:
                 dry_run=args.dry_run,
                 cli_cmd=args.cli,
                 timeout_seconds=args.timeout,
+                budget_usd=args.budget_usd,
+                slot_cap_usd=args.slot_cap_usd,
+                suspend_on_missing_telemetry=args.suspend_on_missing_telemetry,
+                workers=args.workers,
             )
         except ValueError as exc:
             print(f"✗ {exc}", file=sys.stderr)
