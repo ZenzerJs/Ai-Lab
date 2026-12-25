@@ -31,8 +31,12 @@ const {
   modelFamilySummaries,
   suitePairs,
   pairedDiffStats,
+  computeIdealZoneMetrics,
 } = require('../src/lib/analytics.ts');
-const snapshot = JSON.parse(fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8'));
+const { hydrateDashboardPayload } = require('../src/lib/hydrate.ts');
+const snapshot = hydrateDashboardPayload(
+  JSON.parse(fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8')),
+);
 
 const run = (overrides) => ({
   id: 1,
@@ -190,7 +194,10 @@ test('every governed arm of every published suite yields a stats object or nothi
       const stats = pairedDiffStats(suitePairs(task, name));
       if (stats) {
         assert.ok(stats.n >= 1);
-        assert.ok(stats.meanBaseline > 0);
+        assert.ok(stats.meanBaseline >= 0);
+        if (stats.meanBaseline === 0) {
+          assert.equal(stats.meanDeltaPct, null);
+        }
       }
     }
   }
@@ -241,4 +248,33 @@ test('Analytics page stays robust on empty and unpriced payloads', () => {
   );
   assert.match(unpricedOnly, /Unpriced only/);
   assert.match(unpricedOnly, /model family/i);
+});
+
+test('computeIdealZoneMetrics isolates each ICM tier strictly against matched baseline runs', () => {
+  const zones = computeIdealZoneMetrics(snapshot.runs);
+  for (const arm of ['icm_lite', 'icm_v3', 'icm_staged']) {
+    const z = zones[arm];
+    assert.ok(z.matchedSeries > 0, `${arm} has matched series`);
+    assert.ok(z.baseRuns >= z.basePassed);
+    assert.ok(z.govRuns >= z.govPassed);
+    assert.ok(z.passDeltaPp != null && Number.isFinite(z.passDeltaPp));
+    assert.ok(z.toolSavingsPct != null && Number.isFinite(z.toolSavingsPct));
+    assert.ok(
+      z.costPerPassSavingsPct != null && Number.isFinite(z.costPerPassSavingsPct),
+    );
+    assert.ok(
+      z.durationSavingsPct != null && Number.isFinite(z.durationSavingsPct),
+    );
+    assert.ok(Math.abs(z.passDeltaPp - (z.govPassRate - z.basePassRate)) < 1e-9);
+  }
+
+  const liteOnly = snapshot.runs.filter(
+    (r) => r.arm === 'baseline' || r.arm === 'icm_lite',
+  );
+  const isolated = computeIdealZoneMetrics(liteOnly);
+  assert.ok(isolated.icm_lite.matchedSeries > 0);
+  assert.equal(isolated.icm_v3.matchedSeries, 0);
+  assert.equal(isolated.icm_v3.govRuns, 0);
+  assert.equal(isolated.icm_staged.matchedSeries, 0);
+  assert.equal(isolated.icm_staged.govRuns, 0);
 });

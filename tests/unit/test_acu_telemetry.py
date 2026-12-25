@@ -16,10 +16,10 @@ for p in (str(SCRIPTS_DIR), str(DASHBOARD_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import build_data
-import ledger
-import pricing
-import runner
+import build_data  # noqa: E402
+import ledger  # noqa: E402
+import pricing  # noqa: E402
+import runner  # noqa: E402
 
 
 class _FakeHTTPResponse:

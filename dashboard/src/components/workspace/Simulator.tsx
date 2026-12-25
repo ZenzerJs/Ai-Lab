@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { memo, useState } from "react";
 import { ArrowUpRight, Check, Cpu, Info, RotateCcw } from "lucide-react";
 import { DashboardPayload, ModelCascadeItem, ScaleMode } from "../../types";
-import { deriveDataForModel } from "../../lib/recalculate";
 import { finite } from "../../lib/workspace";
 import { formatCurrency, formatSignedPercent } from "../../lib/formatters";
 import { ModelIdentity, ProviderIcon } from "./ProviderIcon";
+import { AccessibleLabel } from "./SrOnly";
 
 function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
   const multiplier = scale === "100m" ? 100 : scale === "10m" ? 10 : 1;
@@ -27,13 +27,9 @@ function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
   };
 }
 
-export default function Simulator({ data }: { data: DashboardPayload }) {
+const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) {
   const [selected, setSelected] = useState("recorded");
   const [scale, setScale] = useState<ScaleMode>("1x");
-  const derived = useMemo(
-    () => deriveDataForModel(data, selected),
-    [data, selected],
-  );
   const selectedCascade = data.cascade?.find((item) => item.model === selected);
   const recorded = data.cumulative;
   const comparison = selectedCascade
@@ -60,6 +56,10 @@ export default function Simulator({ data }: { data: DashboardPayload }) {
       : null;
   const isSimulation = selected !== "recorded" || scale !== "1x";
   const pricing = data.pricing.find((rate) => rate.model === selected);
+  const repricedRunCount =
+    selected !== "recorded" && data.has_data && pricing
+      ? data.runs.length
+      : null;
   const noUsableComparison = selected !== "recorded" && !selectedCascade;
   const baseline = noUsableComparison ? null : comparison.baseline;
   const governed = noUsableComparison ? null : comparison.governed;
@@ -205,9 +205,9 @@ export default function Simulator({ data }: { data: DashboardPayload }) {
             {pricing.provider_note}
           </p>
         )}
-        {selected !== "recorded" && derived && (
+        {repricedRunCount !== null && (
           <p className="panel-note">
-            Repriced {derived.runs.length} source records. Unavailable costs
+            Repriced {repricedRunCount} source records. Unavailable costs
             remain unavailable.
           </p>
         )}
@@ -290,7 +290,6 @@ export default function Simulator({ data }: { data: DashboardPayload }) {
                       <button
                         className={`button ${selected === item.model ? "button-primary" : "button-outline"}`}
                         onClick={() => setSelected(item.model)}
-                        aria-label={`Simulate ${item.model}`}
                         aria-pressed={selected === item.model}
                       >
                         {selected === item.model ? (
@@ -298,7 +297,10 @@ export default function Simulator({ data }: { data: DashboardPayload }) {
                         ) : (
                           <ArrowUpRight size={15} />
                         )}{" "}
-                        {selected === item.model ? "Selected" : "Simulate"}
+                        <AccessibleLabel
+                          visible={selected === item.model ? "Selected" : "Simulate"}
+                          srSuffix={item.model}
+                        />
                       </button>
                     </td>
                   </tr>
@@ -315,4 +317,6 @@ export default function Simulator({ data }: { data: DashboardPayload }) {
       </section>
     </>
   );
-}
+});
+
+export default Simulator;

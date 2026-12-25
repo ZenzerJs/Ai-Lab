@@ -7,9 +7,10 @@ from data/usage.db and writes dashboard/public/data.json.
 Gracefully handles empty databases by generating valid schema structures.
 """
 
+import itertools
 import json
+import math
 import os
-import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -23,9 +24,9 @@ SCRIPTS_DIR = WORKSPACE_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
-import campaign
-from complexity_router import (
+import ledger  # noqa: E402
+import campaign  # noqa: E402
+from complexity_router import (  # noqa: E402
     ARM_TO_CONTRACT_ID,
     ICM_LITE,
     ICM_STAGED,
@@ -83,40 +84,56 @@ def get_build_identity() -> str:
 
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
-    if not text:
-        return text
-    # Windows user paths (both backslash and forward slash)
-    cleaned = re.sub(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]", lambda _: r".../...", text)
-    # Unix user paths
-    cleaned = re.sub(r"/(?:home|Users)/[^/]+/", lambda _: ".../", cleaned)
-    # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = re.sub(
-        r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
-        lambda _: "[REDACTED_SECRET]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    # Provider-specific key tokens:
-    # Google AI Studio / Gemini: AIzaSy...
-    cleaned = re.sub(r"AIzaSy[a-zA-Z0-9_-]{30,}", "[REDACTED_SECRET]", cleaned)
-    # Anthropic API Key: sk-ant-...
-    cleaned = re.sub(r"sk-ant-[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = re.sub(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = re.sub(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})", "[REDACTED_SECRET]", cleaned)
-    return cleaned
+    return ledger.sanitize_export_text(text)
+
+
+_CACHE_MISSING = object()
 
 
 def sanitize_export_payload(obj: Any) -> Any:
-    """Recursively sanitize string values across nested dictionary and list structures."""
-    if isinstance(obj, str):
-        return sanitize_export_text(obj)
-    elif isinstance(obj, dict):
-        return {k: sanitize_export_payload(v) for k, v in obj.items()}
-    elif isinstance(obj, list):
-        return [sanitize_export_payload(item) for item in obj]
-    return obj
+    """Recursively sanitize string keys and values across nested dictionary and list structures."""
+    cache: Dict[str, Any] = {}
+
+    def _sanitize_str(text: str) -> Optional[str]:
+        cached = cache.get(text, _CACHE_MISSING)
+        if cached is not _CACHE_MISSING:
+            return cached
+        cleaned = sanitize_export_text(text)
+        cache[text] = cleaned
+        return cleaned
+
+    def _walk(value: Any) -> Any:
+        if isinstance(value, str):
+            return _sanitize_str(value)
+        if isinstance(value, dict):
+            new_dict: Optional[Dict[Any, Any]] = None
+            for idx, (k, v) in enumerate(value.items()):
+                new_k = _sanitize_str(k) if isinstance(k, str) else k
+                new_v = _walk(v)
+                if new_dict is None:
+                    if new_k is k and new_v is v:
+                        continue
+                    new_dict = dict(itertools.islice(value.items(), idx))
+                if new_k in new_dict:
+                    raise ValueError("Distinct export keys collide after redaction")
+                new_dict[new_k] = new_v
+            return value if new_dict is None else new_dict
+        if isinstance(value, tuple):
+            return tuple(_walk(item) for item in value)
+        if isinstance(value, list):
+            new_list: Optional[List[Any]] = None
+            for idx, item in enumerate(value):
+                new_item = _walk(item)
+                if new_list is None:
+                    if new_item is not item:
+                        new_list = list(value[:idx])
+                        new_list.append(new_item)
+                else:
+                    new_list.append(new_item)
+            return value if new_list is None else new_list
+        return value
+
+    return _walk(obj)
 
 
 def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any]:
@@ -247,16 +264,20 @@ def build_operational_block(ops_db_path: Optional[Path] = None) -> Dict[str, Any
 
 def compute_bootstrap_ci(baseline_vals: List[float], icm_vals: List[float], num_resamples: int = 10000) -> Optional[List[float]]:
     """Compute 95% bootstrap confidence interval for percentage change."""
-    if len(baseline_vals) < 3 or len(baseline_vals) != len(icm_vals):
+    if len(baseline_vals) < 3 or len(baseline_vals) != len(icm_vals) or num_resamples <= 0:
         return None
     import random
     rng = random.Random(9)
-    n = len(baseline_vals)
+    choices = rng.choices
+    pairs = list(zip(baseline_vals, icm_vals))
+    n = len(pairs)
     deltas = []
     for _ in range(num_resamples):
-        indices = [rng.randint(0, n - 1) for _ in range(n)]
-        b_sum = sum(baseline_vals[i] for i in indices)
-        i_sum = sum(icm_vals[i] for i in indices)
+        b_sum = 0.0
+        i_sum = 0.0
+        for b_val, i_val in choices(pairs, k=n):
+            b_sum += b_val
+            i_sum += i_val
         if b_sum > 0:
             deltas.append((b_sum - i_sum) / b_sum * 100.0)
     if not deltas:
@@ -927,6 +948,97 @@ def build_iteration_lineage(
     }
 
 
+_JSON_STANDARD_TYPES = frozenset((type(None), bool, int, float, str, list, dict))
+
+
+def _json_values_equal(left: Any, right: Any) -> bool:
+    """Compare JSON-serializable values with exact JSON type semantics."""
+    left_type = type(left)
+    right_type = type(right)
+    if left_type is right_type:
+        if left_type is str or left_type is int or left_type is bool or left is None:
+            return left == right
+        if left_type is float:
+            if left == right:
+                return left != 0.0 or math.copysign(1.0, left) == math.copysign(1.0, right)
+            return math.isnan(left) and math.isnan(right)
+        if left_type is list:
+            return len(left) == len(right) and all(
+                _json_values_equal(a, b) for a, b in zip(left, right)
+            )
+        if left_type is dict:
+            if len(left) != len(right):
+                return False
+            if all(type(k) is str for k in left) and all(type(k) is str for k in right):
+                for key, left_val in left.items():
+                    if key not in right or not _json_values_equal(left_val, right[key]):
+                        return False
+                return True
+            return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
+                right, sort_keys=True, separators=(",", ":")
+            )
+    elif left_type in _JSON_STANDARD_TYPES and right_type in _JSON_STANDARD_TYPES:
+        return False
+
+    return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
+        right, sort_keys=True, separators=(",", ":")
+    )
+
+
+def _normalize_task_run_refs(
+    tasks: List[Dict[str, Any]],
+    runs: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Reference top-level runs without losing task-specific fields or field absence."""
+    runs_by_id = {
+        run["id"]: run
+        for run in runs
+        if isinstance(run.get("id"), int) and not isinstance(run["id"], bool)
+    }
+
+    def _to_refs(items: List[Any]) -> List[Any]:
+        refs: List[Any] = []
+        for item in items:
+            if isinstance(item, dict):
+                run_id = item.get("id")
+                if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id in runs_by_id:
+                    original = runs_by_id[run_id]
+                    changed = {
+                        key: value
+                        for key, value in item.items()
+                        if key not in original or not _json_values_equal(value, original[key])
+                    }
+                    removed = [key for key in original if key not in item]
+                    refs.append([run_id, changed, removed] if changed or removed else run_id)
+                else:
+                    refs.append(item)
+            else:
+                refs.append(item)
+        return refs
+
+    normalized: List[Dict[str, Any]] = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            normalized.append(task)
+            continue
+        task_copy = dict(task)
+        arms = task.get("arms")
+        if isinstance(arms, dict):
+            arms_copy: Dict[str, Any] = {}
+            for arm_name, arm_stats in arms.items():
+                if isinstance(arm_stats, dict) and isinstance(arm_stats.get("runs"), list):
+                    arm_copy = dict(arm_stats)
+                    arm_copy["runs"] = _to_refs(arm_stats["runs"])
+                    arms_copy[arm_name] = arm_copy
+                else:
+                    arms_copy[arm_name] = arm_stats
+            task_copy["arms"] = arms_copy
+        if isinstance(task.get("excluded_runs"), list):
+            task_copy["excluded_runs"] = _to_refs(task["excluded_runs"])
+        normalized.append(task_copy)
+    return normalized
+
+
 def build_data_payload(
     db_path: Optional[Path] = None,
     capture_policy: str = "approved",
@@ -934,17 +1046,15 @@ def build_data_payload(
     """Extract and structure data for the local dashboard using shared ledger helpers."""
     conn = ledger.get_connection(db_path)
     try:
-        # Fetch pricing
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pricing")
-        pricing_rows = [dict(r) for r in cursor.fetchall()]
+        # Load pricing and runs once into an immutable snapshot with pre-validated provenance
+        snapshot = ledger.LedgerSnapshot.from_connection(conn, capture_policy=capture_policy)
+        pricing_rows = [dict(r) for r in snapshot.pricing_rows]
 
-        # Fetch cumulative metrics via shared helper
-        cum = ledger.cumulative_savings(conn=conn, db_path=db_path, capture_policy=capture_policy)
+        # Fetch cumulative metrics via shared helper backed by the snapshot
+        cum = ledger.cumulative_savings(snapshot=snapshot, capture_policy=capture_policy)
 
-        # Fetch all runs without task-prefix bias
-        cursor.execute("SELECT * FROM runs ORDER BY id ASC")
-        raw_runs = [dict(r) for r in cursor.fetchall()]
+        # Working copies of all runs in id ASC order without task-prefix bias
+        raw_runs = [dict(r) for r in snapshot.runs]
 
         ordered_models, hidden_models, show_if_recorded = _load_pricing_display_config()
         order_index = {m: idx for idx, m in enumerate(ordered_models)}
@@ -966,7 +1076,8 @@ def build_data_payload(
         task_pairs: Dict[Tuple[str, str], Dict[int, Dict[str, Any]]] = {}
         processed_runs: List[Dict[str, Any]] = []
 
-        for r in raw_runs:
+        for idx, r in enumerate(raw_runs):
+            raw_proxy = snapshot.runs[idx]
             is_row_partial = (r.get("cost_status") == "incomplete") or (
                 isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
             )
@@ -976,8 +1087,7 @@ def build_data_payload(
                 r["output_tokens"],
                 r["model"],
                 thinking_tokens=r.get("thinking_tokens"),
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 is_simulation=bool(r.get("is_simulation", 0)),
                 is_partial=is_row_partial,
             )
@@ -992,7 +1102,19 @@ def build_data_payload(
             r["source_kind"] = r.get("source_kind") or "unknown"
             r["evidence_status"] = r.get("evidence_status") or "unverified"
 
-            elig = ledger.evaluate_run_eligibility(r, capture_policy=capture_policy)
+            prov = (
+                snapshot.get_provenance(raw_proxy)
+                if (
+                    r["source_kind"] == raw_proxy.get("source_kind")
+                    and r["evidence_status"] == raw_proxy.get("evidence_status")
+                )
+                else None
+            )
+            elig = ledger.evaluate_run_eligibility(
+                r,
+                capture_policy=capture_policy,
+                provenance=prov,
+            )
             r["is_eligible"] = elig["is_eligible"]
             r["is_comparison_eligible"] = elig["is_comparison_eligible"]
             r["reporting_category"] = elig["category"]
@@ -1000,7 +1122,15 @@ def build_data_payload(
             r["_provenance_valid"] = elig["provenance_valid"]
             r["_is_cost_complete"] = elig["is_cost_complete"]
 
-            public_r = ledger.to_public_run(r)
+            pre_sanitized = (
+                snapshot.get_sanitized_fields(raw_proxy)
+                if (
+                    r.get("evidence_ref") == raw_proxy.get("evidence_ref")
+                    and r.get("notes") == raw_proxy.get("notes")
+                )
+                else None
+            )
+            public_r = ledger.to_public_run(r, pre_sanitized=pre_sanitized)
             processed_runs.append(public_r)
 
             # Only pair eligible measured runs for timeline (requires comparison eligibility)
@@ -1052,9 +1182,14 @@ def build_data_payload(
 
         # Multi-model cascade
         cascade: List[Dict[str, Any]] = []
+        cascade_by_model = ledger.batch_cascade_savings(
+            snapshot=snapshot,
+            model_ids=[p["model"] for p in simulator_pricing_rows],
+            capture_policy=capture_policy,
+        )
         for p in simulator_pricing_rows:
             m = p["model"]
-            m_cum = ledger.cumulative_savings(conn=conn, db_path=db_path, model_override=m, capture_policy=capture_policy)
+            m_cum = cascade_by_model[m]
             cascade.append({
                 "model": m,
                 "is_simulation": True,
@@ -1086,8 +1221,7 @@ def build_data_payload(
         campaign_rep = None
         try:
             campaign_rep = campaign.generate_campaign_report(
-                conn=conn,
-                db_path=db_path,
+                snapshot=snapshot,
                 strict_manifest=False,
                 capture_policy=capture_policy,
             )
@@ -1128,6 +1262,13 @@ def build_data_payload(
 
         iteration_lineage = build_iteration_lineage(raw_runs, pricing_rows)
 
+        cumulative_summary = {k: v for k, v in cum.items() if k != "tasks"}
+        campaign_summary = (
+            {k: v for k, v in campaign_rep.items() if k not in ("all_attempts", "by_task")}
+            if isinstance(campaign_rep, dict)
+            else campaign_rep
+        )
+
         payload = {
             "schema_version": "1.0",
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -1137,7 +1278,7 @@ def build_data_payload(
             "is_simulation": False,
             "headline": headline_block,
             "declared_benchmarks": declared_benchmarks,
-            "cumulative": cum,
+            "cumulative": cumulative_summary,
             "tasks": cum.get("tasks", []),
             "runs": processed_runs,
             "timeline": timeline,
@@ -1145,10 +1286,15 @@ def build_data_payload(
             "cascade": cascade,
             "operational": ops_block,
             "quality_rubric": quality_block,
-            "campaign": campaign_rep,
+            "campaign": campaign_summary,
             "iteration_lineage": iteration_lineage,
         }
-        return sanitize_export_payload(payload)
+        sanitized = sanitize_export_payload(payload)
+        sanitized = {
+            **sanitized,
+            "tasks": _normalize_task_run_refs(sanitized["tasks"], sanitized["runs"]),
+        }
+        return sanitized
     finally:
         conn.close()
 
@@ -1161,10 +1307,9 @@ def export_data(
     """Export the payload to static data.json."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
     data = build_data_payload(db_path=db_path, capture_policy=capture_policy)
-    raw_json = json.dumps(data, indent=2)
-    sanitized_json = sanitize_export_text(raw_json) or raw_json
+    raw_json = json.dumps(data, separators=(",", ":"))
     with open(output_file, "w", encoding="utf-8") as f:
-        f.write(sanitized_json)
+        f.write(raw_json)
     print(f"✓ Dashboard data exported to: {output_file} ({len(data['runs'])} runs, {len(data['tasks'])} tasks)")
     return output_file
 
@@ -1198,7 +1343,6 @@ def main():
                     "total_runs": 0,
                     "has_measured_data": False,
                     "is_demo_report": True,
-                    "tasks": [],
                 },
                 "tasks": [],
                 "runs": [],
@@ -1209,7 +1353,7 @@ def main():
                 "iteration_lineage": {"has_data": False, "versions": [], "contracts": []},
             }
             with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(placeholder, f, indent=2)
+                f.write(json.dumps(placeholder, separators=(",", ":")))
             print(f"✓ No database — wrote empty placeholder: {out_path}")
         return
 

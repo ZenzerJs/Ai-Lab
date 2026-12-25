@@ -5,8 +5,6 @@ from pathlib import Path
 import tempfile
 
 from src.dead_code_finder import (
-    DeadCodeFinder,
-    DeadCodeFinding,
     FindingType,
     find_dead_code,
     find_dead_code_from_file,

@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -36,8 +37,9 @@ WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
-from complexity_router import ICM_LITE, ICM_V2, MODES, build_mode_prompt, resolve_mode
+import ledger  # noqa: E402
+from complexity_router import ICM_LITE, ICM_V2, MODES, build_mode_prompt, resolve_mode  # noqa: E402
+from runner import sanitize_subprocess_env  # noqa: E402
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -308,7 +310,35 @@ def execute_dry_run(
     return recorded_run_ids
 
 
-def execute_verification(verify_cmd: Optional[str], target_repo_path: Path) -> str:
+DEFAULT_VERIFICATION_TIMEOUT = 45
+SHELL_CONTROL_OPERATORS = frozenset({"&&", "||", ";", "|", ">", "<", "`", "$"})
+
+
+def _parse_verify_cmd(verify_cmd: str, posix: Optional[bool] = None) -> List[str]:
+    """Parse a verification command string into an argv list without invoking a shell."""
+    use_posix = (os.name != "nt") if posix is None else posix
+    tokens = shlex.split(verify_cmd, posix=use_posix)
+    if not tokens:
+        raise ValueError("Verification command produced an empty argument list.")
+    if any(tok in SHELL_CONTROL_OPERATORS for tok in tokens):
+        raise ValueError("Shell control operators are not permitted in verify_cmd.")
+    if not use_posix:
+        stripped_tokens: List[str] = []
+        for tok in tokens:
+            if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'"):
+                tok = tok[1:-1]
+            stripped_tokens.append(tok)
+        tokens = stripped_tokens
+    if not tokens[0].strip():
+        raise ValueError("Verification command executable is empty.")
+    return tokens
+
+
+def execute_verification(
+    verify_cmd: Optional[str],
+    target_repo_path: Path,
+    timeout: float = DEFAULT_VERIFICATION_TIMEOUT,
+) -> str:
     """
     Execute dynamic automated verification command and evaluate honest pass/fail status.
     Returns 'passed', 'failed', or 'not_run'.
@@ -316,16 +346,22 @@ def execute_verification(verify_cmd: Optional[str], target_repo_path: Path) -> s
     if not verify_cmd or not str(verify_cmd).strip():
         return "not_run"
     try:
+        cmd_args = _parse_verify_cmd(str(verify_cmd))
+    except ValueError:
+        return "failed"
+    try:
         proc = subprocess.run(
-            verify_cmd,
-            shell=True,
+            cmd_args,
+            shell=False,
             cwd=str(target_repo_path),
+            env=sanitize_subprocess_env(os.environ),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
+            timeout=timeout,
         )
         return "passed" if proc.returncode == 0 else "failed"
-    except Exception:
+    except (subprocess.TimeoutExpired, Exception):
         return "failed"
 
 
@@ -566,7 +602,7 @@ def main():
         sys.exit(1)
 
     print("=" * 72)
-    print(f"  ANTIGRAVITY A/B EXPERIMENT RUNNER")
+    print("  ANTIGRAVITY A/B EXPERIMENT RUNNER")
     print(f"  Task ID:        {task_id}")
     print(f"  Model:          {task['model']}")
     print(f"  Arm:            {arm_to_run.upper()}")

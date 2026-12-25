@@ -8,14 +8,29 @@ on:
     # labeled/unlabeled: re-run so the snapshot guard sees data-publish label changes
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+permissions:
+  contents: read
+
+# Supersede stale PR checks while keeping push runs independent.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify-stack:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Lint GitHub Workflows
+        run: >-
+          docker run --rm --network=none --read-only
+          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
 
       - name: Guard Published Snapshot Changes
         if: github.event_name == 'pull_request'
@@ -32,7 +47,7 @@ jobs:
           fi
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -42,17 +57,33 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Run Python Linter (Ruff)
+        run: ruff check scripts/ src/ tests/ dashboard/build_data.py
+
       - name: Run Python Unit Tests
         run: |
           python -m pytest tests/unit/ -v --tb=short
           python -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
 
+      - name: Run Python Integration Tests
+        run: python -m pytest tests/integration/ -v --tb=short
+
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        id: node
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: dashboard/package-lock.json
+
+      - name: Retry Node.js setup without the npm cache
+        if: steps.node.outcome == 'failure'
+        timeout-minutes: 3
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
 
       - name: Run OKF v0.2 Frontmatter Linter
         run: python scripts/lint_frontmatter.py
@@ -60,7 +91,15 @@ jobs:
       - name: Smoke-Test Filter Output Script
         run: |
           python scripts/filter_output.py -- python -c "print('test passing')"
-          python scripts/filter_output.py -- python -c "import sys; sys.stderr.write('err\n'); sys.exit(1)" || true
+          rc=0
+          python scripts/filter_output.py -- python -c "import sys; sys.stderr.write('err\n'); sys.exit(1)" || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "Expected exit code 1 from filter_output.py, got $rc" >&2
+            exit 1
+          fi
+          rc=0
+          python scripts/filter_output.py -- python -c "import sys; sys.exit(7)" || rc=$?
+          test "$rc" -eq 7
 
       - name: Test Dry-Run A/B Benchmark & Ledger
         run: |
@@ -69,8 +108,12 @@ jobs:
 
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
+        env:
+          FORMAT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          npm ci
+          npm ci --prefer-offline
+          npm run lint
+          npm run format:check
           npm test
 
       - name: Build Dashboard Data & Compile Vite App

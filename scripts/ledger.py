@@ -15,9 +15,12 @@ import os
 import re
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -61,30 +64,46 @@ def base_model_id(model: str) -> str:
     return model
 
 
+_RE_WIN_USER_PATH = re.compile(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]")
+_RE_UNIX_USER_PATH = re.compile(r"/(?:home|Users)/[^/]+/")
+_RE_GENERIC_SECRET = re.compile(
+    r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
+    flags=re.IGNORECASE,
+)
+_RE_GEMINI_KEY = re.compile(r"AIzaSy[a-zA-Z0-9_-]{30,}")
+_RE_ANTHROPIC_KEY = re.compile(r"sk-ant-[a-zA-Z0-9_-]{20,}")
+_RE_OPENAI_KEY = re.compile(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}")
+_RE_GITHUB_TOKEN = re.compile(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})")
+_RE_PATH_SPLIT = re.compile(r"[\\/]")
+
+
 def sanitize_export_text(text: Optional[str]) -> Optional[str]:
     """Redact private file paths and sentinel secrets from public export."""
-    if not text:
+    if not text or len(text) < 5:
         return text
+    cleaned = text
     # Windows user paths (both backslash and forward slash)
-    cleaned = re.sub(r"[A-Za-z]:[\\/][Uu]sers[\\/][^\\/]+[\\/]", lambda _: r".../...", text)
+    if ":" in cleaned and ("/" in cleaned or "\\" in cleaned):
+        cleaned = _RE_WIN_USER_PATH.sub(r".../...", cleaned)
     # Unix user paths
-    cleaned = re.sub(r"/(?:home|Users)/[^/]+/", lambda _: ".../", cleaned)
+    if "/" in cleaned:
+        cleaned = _RE_UNIX_USER_PATH.sub(".../", cleaned)
     # Generic key-value secret patterns: api_key=..., key: ..., token: ..., secret=..., password=...
-    cleaned = re.sub(
-        r"(?:(?:api[_-]?)?key|secret|token|password|auth|bearer)\s*[:=]\s*[^\s,;\"'}{]+",
-        lambda _: "[REDACTED_SECRET]",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
+    if ":" in cleaned or "=" in cleaned:
+        cleaned = _RE_GENERIC_SECRET.sub("[REDACTED_SECRET]", cleaned)
     # Provider-specific key tokens:
     # Google AI Studio / Gemini: AIzaSy...
-    cleaned = re.sub(r"AIzaSy[a-zA-Z0-9_-]{30,}", "[REDACTED_SECRET]", cleaned)
-    # Anthropic API Key: sk-ant-...
-    cleaned = re.sub(r"sk-ant-[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
-    # OpenAI API Key: sk-... (including sk-proj-...)
-    cleaned = re.sub(r"sk-(?:proj-)?[a-zA-Z0-9_-]{20,}", "[REDACTED_SECRET]", cleaned)
+    if "AIzaSy" in cleaned:
+        cleaned = _RE_GEMINI_KEY.sub("[REDACTED_SECRET]", cleaned)
+    if "sk-" in cleaned:
+        # Anthropic API Key: sk-ant-...
+        if "sk-ant-" in cleaned:
+            cleaned = _RE_ANTHROPIC_KEY.sub("[REDACTED_SECRET]", cleaned)
+        # OpenAI API Key: sk-... (including sk-proj-...)
+        cleaned = _RE_OPENAI_KEY.sub("[REDACTED_SECRET]", cleaned)
     # GitHub Token: ghp_..., gho_..., github_pat_...
-    cleaned = re.sub(r"(?:gh[pours]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{50,})", "[REDACTED_SECRET]", cleaned)
+    if "gh" in cleaned or "github_pat_" in cleaned:
+        cleaned = _RE_GITHUB_TOKEN.sub("[REDACTED_SECRET]", cleaned)
     return cleaned
 
 
@@ -133,7 +152,11 @@ PUBLIC_RUN_KEYS = {
 }
 
 
-def to_public_run(run: Dict[str, Any], sanitize: bool = True) -> Dict[str, Any]:
+def to_public_run(
+    run: Dict[str, Any],
+    sanitize: bool = True,
+    pre_sanitized: Optional[Tuple[Optional[str], Optional[str]]] = None,
+) -> Dict[str, Any]:
     """Convert an internal run dict to an allowlisted sanitized public representation."""
     out = {}
     for k in PUBLIC_RUN_KEYS:
@@ -150,12 +173,19 @@ def to_public_run(run: Dict[str, Any], sanitize: bool = True) -> Dict[str, Any]:
             pass
 
     if sanitize:
-        if out.get("evidence_ref"):
-            ref_str = str(out["evidence_ref"])
-            filename = re.split(r"[\\/]", ref_str)[-1]
-            out["evidence_ref"] = sanitize_export_text(filename)
-        if out.get("notes"):
-            out["notes"] = sanitize_export_text(str(out["notes"]))
+        if pre_sanitized is not None:
+            san_ev, san_notes = pre_sanitized
+            if out.get("evidence_ref"):
+                out["evidence_ref"] = san_ev
+            if out.get("notes"):
+                out["notes"] = san_notes
+        else:
+            if out.get("evidence_ref"):
+                ref_str = str(out["evidence_ref"])
+                filename = _RE_PATH_SPLIT.split(ref_str)[-1]
+                out["evidence_ref"] = sanitize_export_text(filename)
+            if out.get("notes"):
+                out["notes"] = sanitize_export_text(str(out["notes"]))
 
     return out
 
@@ -266,6 +296,61 @@ def _extract_target_path(step_update: Dict[str, Any]) -> Optional[str]:
 def _is_numeric_nonbool(value: Any) -> bool:
     """Return True if value is a finite int/float and not a bool."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def parse_ndjson_events(
+    stream: Any,
+) -> Tuple[List[Dict[str, Any]], Optional[TelemetryValidationError]]:
+    """
+    Decode raw NDJSON lines once into a list of valid event dicts.
+
+    Pre-parsed dict items pass through unchanged without invoking ``json.loads``.
+    Returns ``(events, first_error)`` where ``first_error`` is the first
+    ``TelemetryValidationError`` (with 1-based line number) encountered on any
+    malformed JSON or non-object item, or ``None`` if all items are valid.
+    """
+    raw_items = _iter_ndjson_lines(stream)
+    events: List[Dict[str, Any]] = []
+    first_error: Optional[TelemetryValidationError] = None
+
+    for idx, raw_item in enumerate(raw_items, start=1):
+        if isinstance(raw_item, dict):
+            events.append(raw_item)
+            continue
+
+        if not isinstance(raw_item, str):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(raw_item).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        line = raw_item.strip()
+        if not line:
+            continue
+
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}",
+                    line_number=idx,
+                )
+            continue
+
+        if not isinstance(event, dict):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        events.append(event)
+
+    return events, first_error
 
 
 def _deduplicate_step_updates(raw_lines: List[Any]) -> List[Dict[str, Any]]:
@@ -512,7 +597,7 @@ def extract_ndjson_cache_diagnostics(
         cache_bust_count = busts
 
     if tool_calls_count is None:
-        tool_calls_count = extract_ndjson_tool_metrics(raw_lines)["tool_calls_count"]
+        tool_calls_count = sum(1 for step in ordered_steps if step.get("step_type") == "tool")
 
     if (
         llm_calls_count is not None
@@ -535,6 +620,8 @@ def extract_ndjson_cache_diagnostics(
 def validate_and_parse_telemetry(
     stream: Any,
     adapter_name: Optional[str] = None,
+    *,
+    events_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Parse and validate NDJSON telemetry event stream.
@@ -570,24 +657,35 @@ def validate_and_parse_telemetry(
     cumulative_usage: Optional[Dict[str, Any]] = None
     turn_usages: List[Dict[str, Any]] = []
     has_run_complete = False
+    parsed_events: List[Dict[str, Any]] = []
 
     for idx, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
+        if isinstance(raw_line, dict):
+            event = raw_line
+        elif isinstance(raw_line, str):
+            line = raw_line.strip()
+            if not line:
+                continue
 
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise TelemetryValidationError(
-                f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
-            ) from exc
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
+                ) from exc
 
-        if not isinstance(event, dict):
+            if not isinstance(event, dict):
+                raise TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+        else:
             raise TelemetryValidationError(
-                f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                f"Line {idx}: Event must be a JSON object, got {type(raw_line).__name__}",
                 line_number=idx,
             )
+
+        parsed_events.append(event)
 
         if "task_id" in event and event["task_id"]:
             task_id = str(event["task_id"])
@@ -711,6 +809,22 @@ def validate_and_parse_telemetry(
             if dur is not None:
                 duration_seconds = dur
 
+        ev_type = str(event.get("type") or event.get("event") or "").lower()
+
+        raw_acus = event.get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("usage"), dict):
+            raw_acus = event["usage"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("devin_session"), dict):
+            raw_acus = event["devin_session"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("result"), dict):
+            res_dict = event["result"]
+            raw_acus = res_dict.get("acus_consumed")
+            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
+                raw_acus = res_dict["usage"].get("acus_consumed")
+
+        is_turn_event = ev_type == "turn" or "turn" in event
+        is_result_event = ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event
+
         # Deduplication (TEL-04)
         ev_id = event.get("event_id") or event.get("id")
         if ev_id is not None:
@@ -725,24 +839,14 @@ def validate_and_parse_telemetry(
                         event_data=event,
                     )
             seen_event_ids[ev_id_str] = event
-        else:
+        elif is_turn_event or is_result_event or raw_acus is not None:
             event_hash = json.dumps(event, sort_keys=True)
             if event_hash in seen_event_lines:
                 continue  # Exact line duplication replayed
             seen_event_lines.add(event_hash)
+        else:
+            continue
 
-        ev_type = str(event.get("type") or event.get("event") or "").lower()
-
-        raw_acus = event.get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("usage"), dict):
-            raw_acus = event["usage"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("devin_session"), dict):
-            raw_acus = event["devin_session"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("result"), dict):
-            res_dict = event["result"]
-            raw_acus = res_dict.get("acus_consumed")
-            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
-                raw_acus = res_dict["usage"].get("acus_consumed")
         if raw_acus is not None:
             try:
                 acus_consumed = validate_acus_consumed(raw_acus)
@@ -754,7 +858,7 @@ def validate_and_parse_telemetry(
                 ) from exc
 
         # Turn event
-        if ev_type == "turn" or "turn" in event:
+        if is_turn_event:
             t = _check_int(event.get("turn", 0), "turn")
             if t and t > num_turns:
                 num_turns = t
@@ -787,7 +891,7 @@ def validate_and_parse_telemetry(
                     turn_usages.append(turn_u)
 
         # Run complete / summary / agy result event
-        if ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event:
+        if is_result_event:
             res_obj = event.get("result") if isinstance(event.get("result"), dict) else event
             if "num_turns" in res_obj and res_obj["num_turns"] is not None:
                 nt = _check_int(res_obj["num_turns"], "num_turns")
@@ -899,7 +1003,9 @@ def validate_and_parse_telemetry(
             "cache_read_tokens": False,
         }
 
-    tool_metrics = extract_ndjson_tool_metrics(lines)
+    tool_metrics = extract_ndjson_tool_metrics(parsed_events)
+    if events_out is not None:
+        events_out.extend(parsed_events)
 
     return {
         "task_id": task_id,
@@ -923,9 +1029,21 @@ def validate_and_parse_telemetry(
     }
 
 
+_EVIDENCE_HASH_CHUNK_BYTES = 64 * 1024
+
+
+def _hash_evidence_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(_EVIDENCE_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def validate_evidence_file(
     file_path: Any,
     expected_hash: Optional[str] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Validate a referenced evidence artifact.
@@ -939,68 +1057,151 @@ def validate_evidence_file(
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
+    cache_key: Optional[Tuple[str, Optional[str]]] = None
+    if evidence_cache is not None:
+        cache_key = (os.path.abspath(os.fspath(file_path)), expected_hash)
+        cached = evidence_cache.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+
     path = Path(file_path)
-    if not path.is_file():
-        return {
+    try:
+        actual_hash = _hash_evidence_file(path)
+    except (FileNotFoundError, IsADirectoryError):
+        result = {
             "status": "missing",
             "is_valid": False,
             "exclusion_reason": "evidence_file_missing",
             "actual_hash": None,
             "expected_hash": expected_hash,
         }
-    try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            while chunk := f.read(65536):
-                h.update(chunk)
-        actual_hash = h.hexdigest()
+        if evidence_cache is not None and cache_key is not None:
+            evidence_cache[cache_key] = result
+            return dict(result)
+        return result
     except (OSError, PermissionError) as exc:
-        return {
-            "status": "unreadable",
-            "is_valid": False,
-            "exclusion_reason": f"evidence_file_unreadable: {exc}",
-            "actual_hash": None,
-            "expected_hash": expected_hash,
-        }
+        if not path.is_file():
+            result = {
+                "status": "missing",
+                "is_valid": False,
+                "exclusion_reason": "evidence_file_missing",
+                "actual_hash": None,
+                "expected_hash": expected_hash,
+            }
+        else:
+            result = {
+                "status": "unreadable",
+                "is_valid": False,
+                "exclusion_reason": f"evidence_file_unreadable: {exc}",
+                "actual_hash": None,
+                "expected_hash": expected_hash,
+            }
+        if evidence_cache is not None and cache_key is not None:
+            evidence_cache[cache_key] = result
+            return dict(result)
+        return result
 
     if expected_hash:
         if actual_hash.lower() != expected_hash.lower():
-            return {
+            result = {
                 "status": "invalid",
                 "is_valid": False,
                 "exclusion_reason": "evidence_hash_mismatch",
                 "actual_hash": actual_hash,
                 "expected_hash": expected_hash,
             }
+            if evidence_cache is not None and cache_key is not None:
+                evidence_cache[cache_key] = result
+                return dict(result)
+            return result
 
-    return {
+    result = {
         "status": "verified",
         "is_valid": True,
         "exclusion_reason": None,
         "actual_hash": actual_hash,
         "expected_hash": expected_hash or actual_hash,
     }
+    if evidence_cache is not None and cache_key is not None:
+        evidence_cache[cache_key] = result
+        return dict(result)
+    return result
 
 
-def evaluate_run_eligibility(
-    run: Dict[str, Any],
+_MAX_IO_WORKERS = min(4, max(2, (os.cpu_count() or 2) // 2))
+_PARALLEL_IO_THRESHOLD = 16
+
+
+def _io_worker_count(item_count: int) -> int:
+    if item_count < _PARALLEL_IO_THRESHOLD:
+        return 1
+    return min(item_count, _MAX_IO_WORKERS)
+
+
+def _validate_evidence_chunk(
+    chunk: List[Tuple[Tuple[str, Optional[str]], Path, Any]],
+) -> List[Tuple[Tuple[str, Optional[str]], Dict[str, Any]]]:
+    return [
+        (cache_key, validate_evidence_file(p, ev_hash))
+        for cache_key, p, ev_hash in chunk
+    ]
+
+
+def _resolve_evidence_file_path(ev_ref: Any) -> Path:
+    """Resolve an evidence reference path against CWD or DEFAULT_ROOT."""
+    p = Path(ev_ref)
+    if not p.is_file() and not p.is_absolute():
+        candidate = DEFAULT_ROOT / p
+        if candidate.is_file():
+            p = candidate
+    return p
+
+
+def evaluate_run_provenance(
+    run: Mapping[str, Any],
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    _resolved_path_cache: Optional[Dict[str, Tuple[Path, bool, Optional[str]]]] = None,
 ) -> Dict[str, Any]:
     """
-    Shared eligibility, provenance validation, cost completeness, and correctness evaluation rules.
-    Decouples provenance validity, correctness evaluation, cost completeness, and comparison eligibility (Finding 1 & 5).
+    Evaluate cost-independent provenance validity and base reporting category for a run.
+    Optionally deduplicates disk SHA-256 checks via ``evidence_cache`` keyed by
+    ``(resolved_path, expected_hash)``.
     """
     provenance_reasons: List[str] = []
-    cost_reasons: List[str] = []
-    execution_reasons: List[str] = []
-    correctness_reasons: List[str] = []
 
     source_kind = str(run.get("source_kind", "unknown")).lower()
     evidence_status = str(run.get("evidence_status", "unverified")).lower()
     is_simulation = bool(run.get("is_simulation", 0))
-    cost_status = str(run.get("cost_status", "unknown")).lower()
 
     policy = (capture_policy or run.get("capture_policy") or "approved").lower()
+
+    def _resolve_and_check(ev_ref: Any) -> Tuple[Path, bool, Optional[str]]:
+        if _resolved_path_cache is not None:
+            ref_key = str(ev_ref)
+            cached_path = _resolved_path_cache.get(ref_key)
+            if cached_path is not None:
+                return cached_path
+            p = _resolve_evidence_file_path(ev_ref)
+            exists = p.is_file()
+            resolved_str = str(p.resolve()) if exists else None
+            entry = (p, exists, resolved_str)
+            _resolved_path_cache[ref_key] = entry
+            return entry
+        p = _resolve_evidence_file_path(ev_ref)
+        exists = p.is_file()
+        resolved_str = str(p.resolve()) if exists else None
+        return (p, exists, resolved_str)
+
+    def _validate_cached(p: Path, ev_hash: Optional[str], resolved_str: Optional[str] = None) -> Dict[str, Any]:
+        if evidence_cache is None:
+            return validate_evidence_file(p, ev_hash)
+        cache_key = (resolved_str if resolved_str is not None else str(p.resolve()), ev_hash)
+        cached = evidence_cache.get(cache_key)
+        if cached is None:
+            cached = validate_evidence_file(p, ev_hash)
+            evidence_cache[cache_key] = cached
+        return cached
 
     category = "measured"
     if source_kind == "fixture":
@@ -1028,13 +1229,9 @@ def evaluate_run_eligibility(
                 provenance_reasons.append("evidence_hash_missing")
                 category = "historical"
             else:
-                p = Path(ev_ref)
-                if not p.is_file() and not p.is_absolute():
-                    candidate = DEFAULT_ROOT / p
-                    if candidate.is_file():
-                        p = candidate
-                if p.is_file():
-                    val = validate_evidence_file(p, ev_hash)
+                p, exists, resolved_str = _resolve_and_check(ev_ref)
+                if exists:
+                    val = _validate_cached(p, ev_hash, resolved_str)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -1052,13 +1249,9 @@ def evaluate_run_eligibility(
                 else:
                     provenance_reasons.append("unverified_evidence")
             elif ev_ref and ev_hash:
-                p = Path(ev_ref)
-                if not p.is_file() and not p.is_absolute():
-                    candidate = DEFAULT_ROOT / p
-                    if candidate.is_file():
-                        p = candidate
-                if p.is_file():
-                    val = validate_evidence_file(p, ev_hash)
+                p, exists, resolved_str = _resolve_and_check(ev_ref)
+                if exists:
+                    val = _validate_cached(p, ev_hash, resolved_str)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -1072,6 +1265,55 @@ def evaluate_run_eligibility(
             category = "simulation"
 
     provenance_valid = (len(provenance_reasons) == 0 and category == "measured")
+
+    # Pre-parse stored exclusion reasons once per run (cost-independent)
+    stored_reasons_parsed: List[Any] = []
+    stored_reasons = run.get("exclusion_reasons")
+    if stored_reasons:
+        if isinstance(stored_reasons, str):
+            try:
+                parsed_r = json.loads(stored_reasons)
+                if isinstance(parsed_r, list):
+                    stored_reasons_parsed.extend(parsed_r)
+            except Exception:
+                pass
+        elif isinstance(stored_reasons, list):
+            stored_reasons_parsed.extend(stored_reasons)
+
+    return {
+        "provenance_valid": provenance_valid,
+        "base_category": category,
+        "provenance_reasons": tuple(provenance_reasons),
+        "stored_reasons": tuple(stored_reasons_parsed),
+    }
+
+
+def evaluate_run_eligibility(
+    run: Mapping[str, Any],
+    capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    provenance: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Shared eligibility, provenance validation, cost completeness, and correctness evaluation rules.
+    Decouples provenance validity, correctness evaluation, cost completeness, and comparison eligibility (Finding 1 & 5).
+    When precomputed ``provenance`` is supplied, skips disk evidence hashing and evaluates only
+    cost completeness, execution status, correctness, and exclusion reasons in memory.
+    """
+    prov = (
+        provenance
+        if provenance is not None
+        else evaluate_run_provenance(run, capture_policy=capture_policy, evidence_cache=evidence_cache)
+    )
+    provenance_reasons: List[str] = list(prov["provenance_reasons"])
+    category: str = str(prov["base_category"])
+    provenance_valid: bool = bool(prov["provenance_valid"])
+
+    cost_reasons: List[str] = []
+    execution_reasons: List[str] = []
+    correctness_reasons: List[str] = []
+
+    cost_status = str(run.get("cost_status", "unknown")).lower()
 
     # Cost completeness evaluation
     input_tokens = run.get("input_tokens")
@@ -1100,19 +1342,22 @@ def evaluate_run_eligibility(
         is_correct = False
         correctness_reasons.append(f"verification_{verif_status}")
 
-    # Parse stored exclusion reasons
-    stored_reasons_parsed = []
-    stored_reasons = run.get("exclusion_reasons")
-    if stored_reasons:
-        if isinstance(stored_reasons, str):
-            try:
-                parsed_r = json.loads(stored_reasons)
-                if isinstance(parsed_r, list):
-                    stored_reasons_parsed.extend(parsed_r)
-            except Exception:
-                pass
-        elif isinstance(stored_reasons, list):
-            stored_reasons_parsed.extend(stored_reasons)
+    # Parse stored exclusion reasons (reuse pre-parsed tuple when provenance came from snapshot)
+    if "stored_reasons" in prov and provenance is not None:
+        stored_reasons_parsed = list(prov["stored_reasons"])
+    else:
+        stored_reasons_parsed = []
+        stored_reasons = run.get("exclusion_reasons")
+        if stored_reasons:
+            if isinstance(stored_reasons, str):
+                try:
+                    parsed_r = json.loads(stored_reasons)
+                    if isinstance(parsed_r, list):
+                        stored_reasons_parsed.extend(parsed_r)
+                except Exception:
+                    pass
+            elif isinstance(stored_reasons, list):
+                stored_reasons_parsed.extend(stored_reasons)
 
     # Measurement exclusion reasons: provenance, cost, and execution issues (NOT correctness failures)
     measurement_exclusion_reasons: List[str] = []
@@ -1125,7 +1370,10 @@ def evaluate_run_eligibility(
         if r_item not in all_reasons:
             all_reasons.append(r_item)
 
-    if (not provenance_valid or not is_cost_complete) and category == "measured":
+    # A staged run without its planned handoff measures a different procedure.
+    # Keep verified evidence and cost, but exclude it from measured comparisons.
+    missing_staged_plan = "phase1_plan_missing" in stored_reasons_parsed
+    if (not provenance_valid or not is_cost_complete or missing_staged_plan) and category == "measured":
         category = "historical"
 
     is_measurement_eligible = bool(category == "measured" and exec_status in ("completed", "") and is_cost_complete)
@@ -1646,8 +1894,467 @@ def _declared_pricing_models() -> Set[str]:
     return set(models) if isinstance(models, dict) else set()
 
 
-def get_pricing(model: str, conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Retrieve pricing rates for a given model from DB, auto-seeding if needed."""
+def _load_declared_pricing_rows() -> Dict[str, Dict[str, Any]]:
+    """Load declared pricing rows from config/PRICING.json normalized to DB column names."""
+    with open(DEFAULT_PRICING_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    models = data.get("models") or {}
+    if not isinstance(models, dict):
+        return {}
+    rows: Dict[str, Dict[str, Any]] = {}
+    for model_id, rates in models.items():
+        if not isinstance(rates, dict):
+            continue
+        rows[model_id] = {
+            "model": model_id,
+            "input_usd_per_mtok": float(rates["input_usd_per_mtok"]),
+            "cache_read_usd_per_mtok": float(rates["cache_read_usd_per_mtok"]),
+            "output_usd_per_mtok": float(rates["output_usd_per_mtok"]),
+            "source_url": str(rates["source_url"]),
+            "fetched_at": str(rates.get("fetched_at", "")),
+            "pricing_mode": rates.get("pricing_mode"),
+            "provider_note": rates.get("provider_note"),
+            "cache_accounting": rates.get("cache_accounting", "separate"),
+            "thinking_usd_per_mtok": (
+                float(rates["thinking_usd_per_mtok"]) if "thinking_usd_per_mtok" in rates else None
+            ),
+            "thinking_billed_as": rates.get("thinking_billed_as"),
+        }
+    return rows
+
+
+def _run_arm_index_sort_key(row: Mapping[str, Any]) -> Tuple[bool, str, bool, Any]:
+    """Match SQLite ORDER BY arm, run_index (NULLs first)."""
+    arm = row.get("arm")
+    ridx = row.get("run_index")
+    return (arm is not None, str(arm) if arm is not None else "", ridx is not None, ridx if ridx is not None else 0)
+
+
+class LedgerSnapshot:
+    """
+    Immutable in-memory read model of the ledger ``runs`` and ``pricing`` tables.
+
+    Constructed once per export or reporting call, pre-validating evidence files
+    and provenance fields once per unique ``(resolved_path, expected_hash)`` so
+    all downstream aggregations, cascade simulations, and campaign reports run
+    purely in memory without repeated SQL queries or disk SHA-256 checks.
+    """
+
+    __slots__ = (
+        "_capture_policy",
+        "_runs",
+        "_pricing_rows",
+        "_pricing_by_model",
+        "_runs_by_task_model",
+        "_runs_by_task",
+        "_task_model_keys",
+        "_provenance_by_run_obj",
+        "_provenance_by_run_id",
+        "_run_by_id",
+        "_sanitized_fields_by_run_obj",
+        "_source_kind_counts",
+        "_evidence_status_counts",
+        "_frozen",
+    )
+
+    def __init__(
+        self,
+        *,
+        runs: Sequence[Mapping[str, Any]],
+        pricing_rows: Sequence[Mapping[str, Any]],
+        evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+        capture_policy: str = "approved",
+    ) -> None:
+        object.__setattr__(self, "_frozen", False)
+        policy_norm = (capture_policy or "approved").lower()
+        object.__setattr__(self, "_capture_policy", policy_norm)
+
+        frozen_pricing_rows: Tuple[Mapping[str, Any], ...] = tuple(
+            MappingProxyType(dict(p)) for p in pricing_rows
+        )
+        pricing_map: Dict[str, Mapping[str, Any]] = {}
+        for p in frozen_pricing_rows:
+            mdl = p.get("model")
+            if mdl is not None:
+                pricing_map[str(mdl)] = p
+
+        frozen_runs: Tuple[Mapping[str, Any], ...] = tuple(
+            MappingProxyType(dict(r)) for r in runs
+        )
+
+        # Pre-validate provenance once per run with per-snapshot evidence deduplication
+        if evidence_cache is None:
+            evidence_cache = {}
+        resolved_path_cache: Dict[str, Tuple[Path, bool, Optional[str]]] = {}
+        parent_resolved_cache: Dict[Path, Path] = {}
+        pending_validations: List[Tuple[Tuple[str, Optional[str]], Path, Any]] = []
+        seen_pending: Set[Tuple[str, Optional[str]]] = set()
+
+        for r in frozen_runs:
+            if str(r.get("source_kind", "unknown")).lower() != "live":
+                continue
+            ev_ref = r.get("evidence_ref")
+            ev_hash = r.get("evidence_hash")
+            if not ev_ref or not ev_hash:
+                continue
+            eff_policy = (capture_policy or r.get("capture_policy") or "approved").lower()
+            if eff_policy not in ("approved", "strict", "enforced"):
+                if str(r.get("evidence_status", "unverified")).lower() != "verified":
+                    continue
+            ref_key = str(ev_ref)
+            cached_path = resolved_path_cache.get(ref_key)
+            if cached_path is None:
+                p = _resolve_evidence_file_path(ev_ref)
+                exists = p.is_file()
+                if exists:
+                    if p.is_symlink():
+                        resolved_str: Optional[str] = str(p.resolve())
+                    else:
+                        parent = p.parent
+                        resolved_parent = parent_resolved_cache.get(parent)
+                        if resolved_parent is None:
+                            resolved_parent = parent.resolve()
+                            parent_resolved_cache[parent] = resolved_parent
+                        resolved_str = str(resolved_parent / p.name)
+                else:
+                    resolved_str = None
+                cached_path = (p, exists, resolved_str)
+                resolved_path_cache[ref_key] = cached_path
+            else:
+                p, exists, resolved_str = cached_path
+            if not exists or resolved_str is None:
+                continue
+            cache_key = (resolved_str, ev_hash)
+            if cache_key not in evidence_cache and cache_key not in seen_pending:
+                seen_pending.add(cache_key)
+                pending_validations.append((cache_key, p, ev_hash))
+
+        workers = _io_worker_count(len(pending_validations))
+        if workers <= 1:
+            for cache_key, p, ev_hash in pending_validations:
+                evidence_cache[cache_key] = validate_evidence_file(p, ev_hash)
+        else:
+            chunk_size = (len(pending_validations) + workers - 1) // workers
+            chunks = [
+                pending_validations[i : i + chunk_size]
+                for i in range(0, len(pending_validations), chunk_size)
+            ]
+            with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
+                for chunk_results in executor.map(_validate_evidence_chunk, chunks):
+                    for cache_key, val_result in chunk_results:
+                        evidence_cache[cache_key] = val_result
+
+        prov_by_obj: Dict[int, Mapping[str, Any]] = {}
+        prov_by_id: Dict[int, Mapping[str, Any]] = {}
+        run_by_id: Dict[int, Mapping[str, Any]] = {}
+        sanitized_by_obj: Dict[int, Tuple[Optional[str], Optional[str]]] = {}
+
+        grouped_tm: Dict[Tuple[Any, Any], List[Mapping[str, Any]]] = {}
+        grouped_task: Dict[Any, List[Mapping[str, Any]]] = {}
+
+        source_kind_counts: Dict[Any, int] = {}
+        evidence_status_counts: Dict[Any, int] = {}
+        has_source_kind_col = bool(frozen_runs) and ("source_kind" in frozen_runs[0])
+        has_evidence_status_col = bool(frozen_runs) and ("evidence_status" in frozen_runs[0])
+
+        for r in frozen_runs:
+            prov = MappingProxyType(
+                evaluate_run_provenance(
+                    r,
+                    capture_policy=capture_policy,
+                    evidence_cache=evidence_cache,
+                    _resolved_path_cache=resolved_path_cache,
+                )
+            )
+            prov_by_obj[id(r)] = prov
+            rid = r.get("id")
+            if rid is not None:
+                prov_by_id[rid] = prov
+                run_by_id[rid] = r
+
+            raw_ev_ref = r.get("evidence_ref")
+            san_ev = sanitize_export_text(_RE_PATH_SPLIT.split(str(raw_ev_ref))[-1]) if raw_ev_ref else None
+            raw_notes = r.get("notes")
+            san_notes = sanitize_export_text(str(raw_notes)) if raw_notes else None
+            sanitized_by_obj[id(r)] = (san_ev, san_notes)
+
+            tid = r.get("task_id")
+            mdl = r.get("model")
+            grouped_tm.setdefault((tid, mdl), []).append(r)
+            grouped_task.setdefault(tid, []).append(r)
+
+            if has_source_kind_col:
+                sk = r["source_kind"]
+                source_kind_counts[sk] = source_kind_counts.get(sk, 0) + 1
+            if has_evidence_status_col:
+                es = r["evidence_status"]
+                evidence_status_counts[es] = evidence_status_counts.get(es, 0) + 1
+
+        if frozen_runs and not has_source_kind_col:
+            source_kind_counts = {"unknown": len(frozen_runs)}
+        if frozen_runs and not has_evidence_status_col:
+            evidence_status_counts = {"unverified": len(frozen_runs)}
+
+        sorted_tm_keys = tuple(
+            sorted(
+                grouped_tm.keys(),
+                key=lambda tm: (
+                    tm[0] is not None,
+                    str(tm[0]) if tm[0] is not None else "",
+                    tm[1] is not None,
+                    str(tm[1]) if tm[1] is not None else "",
+                ),
+            )
+        )
+        frozen_runs_by_tm = MappingProxyType(
+            {
+                k: tuple(sorted(v, key=_run_arm_index_sort_key))
+                for k, v in grouped_tm.items()
+            }
+        )
+        frozen_runs_by_task = MappingProxyType(
+            {
+                k: tuple(sorted(v, key=_run_arm_index_sort_key))
+                for k, v in grouped_task.items()
+            }
+        )
+
+        object.__setattr__(self, "_runs", frozen_runs)
+        object.__setattr__(self, "_pricing_rows", frozen_pricing_rows)
+        object.__setattr__(self, "_pricing_by_model", MappingProxyType(pricing_map))
+        object.__setattr__(self, "_runs_by_task_model", frozen_runs_by_tm)
+        object.__setattr__(self, "_runs_by_task", frozen_runs_by_task)
+        object.__setattr__(self, "_task_model_keys", sorted_tm_keys)
+        object.__setattr__(self, "_provenance_by_run_obj", MappingProxyType(prov_by_obj))
+        object.__setattr__(self, "_provenance_by_run_id", MappingProxyType(prov_by_id))
+        object.__setattr__(self, "_run_by_id", MappingProxyType(run_by_id))
+        object.__setattr__(self, "_sanitized_fields_by_run_obj", MappingProxyType(sanitized_by_obj))
+        object.__setattr__(self, "_source_kind_counts", MappingProxyType(source_kind_counts))
+        object.__setattr__(self, "_evidence_status_counts", MappingProxyType(evidence_status_counts))
+        object.__setattr__(self, "_frozen", True)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if getattr(self, "_frozen", False):
+            raise AttributeError("LedgerSnapshot is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("LedgerSnapshot is immutable")
+
+    @classmethod
+    def from_connection(
+        cls,
+        conn: sqlite3.Connection,
+        capture_policy: str = "approved",
+        *,
+        task_id: Optional[str] = None,
+        model_filter: Optional[str] = None,
+        extra_models: Iterable[str] = (),
+    ) -> "LedgerSnapshot":
+        """Load ``pricing`` and ``runs`` once from SQLite into an immutable snapshot."""
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM pricing")
+        pricing_rows = [dict(r) for r in cursor.fetchall()]
+
+        if task_id is not None and model_filter is not None:
+            cursor.execute(
+                "SELECT * FROM runs WHERE task_id = ? AND model = ? ORDER BY id ASC",
+                (task_id, model_filter),
+            )
+        elif task_id is not None:
+            cursor.execute(
+                "SELECT * FROM runs WHERE task_id = ? ORDER BY id ASC",
+                (task_id,),
+            )
+        else:
+            cursor.execute("SELECT * FROM runs ORDER BY id ASC")
+        raw_runs = [dict(r) for r in cursor.fetchall()]
+
+        # Match get_pricing auto-seed semantics only when a needed declared model is absent
+        present_models = {str(p["model"]) for p in pricing_rows if p.get("model") is not None}
+        needed_models: Set[str] = {str(r["model"]) for r in raw_runs if r.get("model")}
+        for em in extra_models:
+            if em:
+                needed_models.add(str(em))
+        unresolved = {m for m in needed_models if m not in present_models}
+        if unresolved:
+            try:
+                declared = _declared_pricing_models()
+                missing_declared = declared - present_models
+                if any(m in missing_declared or base_model_id(m) in missing_declared for m in unresolved):
+                    seed_pricing(conn=conn)
+                    cursor.execute("SELECT * FROM pricing")
+                    pricing_rows = [dict(r) for r in cursor.fetchall()]
+            except Exception:
+                pass
+
+        return cls(runs=raw_runs, pricing_rows=pricing_rows, capture_policy=capture_policy)
+
+    @classmethod
+    def from_db(
+        cls,
+        db_path: Optional[Path] = None,
+        conn: Optional[sqlite3.Connection] = None,
+        capture_policy: str = "approved",
+        *,
+        task_id: Optional[str] = None,
+        model_filter: Optional[str] = None,
+        extra_models: Iterable[str] = (),
+    ) -> "LedgerSnapshot":
+        """Construct a snapshot from an existing connection or database path."""
+        should_close = False
+        if conn is None:
+            conn = get_connection(db_path)
+            should_close = True
+        try:
+            return cls.from_connection(
+                conn,
+                capture_policy=capture_policy,
+                task_id=task_id,
+                model_filter=model_filter,
+                extra_models=extra_models,
+            )
+        finally:
+            if should_close:
+                conn.close()
+
+    @property
+    def capture_policy(self) -> str:
+        return self._capture_policy
+
+    @property
+    def runs(self) -> Tuple[Mapping[str, Any], ...]:
+        return self._runs
+
+    @property
+    def pricing_rows(self) -> Tuple[Mapping[str, Any], ...]:
+        return self._pricing_rows
+
+    @property
+    def pricing_by_model(self) -> Mapping[str, Mapping[str, Any]]:
+        return self._pricing_by_model
+
+    @property
+    def runs_by_task_model(self) -> Mapping[Tuple[Any, Any], Tuple[Mapping[str, Any], ...]]:
+        return self._runs_by_task_model
+
+    @property
+    def runs_by_task(self) -> Mapping[Any, Tuple[Mapping[str, Any], ...]]:
+        return self._runs_by_task
+
+    @property
+    def task_model_keys(self) -> Tuple[Tuple[Any, Any], ...]:
+        return self._task_model_keys
+
+    @property
+    def source_kind_counts(self) -> Mapping[Any, int]:
+        return self._source_kind_counts
+
+    @property
+    def evidence_status_counts(self) -> Mapping[Any, int]:
+        return self._evidence_status_counts
+
+    def get_pricing(self, model: str) -> Dict[str, Any]:
+        """Resolve pricing rates in memory with base_model_id fallback."""
+        rates = self._pricing_by_model.get(model)
+        if rates is not None:
+            return dict(rates)
+        base = base_model_id(model)
+        if base != model:
+            rates = self._pricing_by_model.get(base)
+            if rates is not None:
+                return dict(rates)
+        # Fallback for declared models if snapshot was created from an unseeded table
+        try:
+            declared = _load_declared_pricing_rows()
+            if model in declared:
+                return dict(declared[model])
+            if base != model and base in declared:
+                return dict(declared[base])
+        except Exception:
+            pass
+        raise ValueError(
+            f"Pricing not found for model '{model}'. "
+            f"Add rates to config/PRICING.json and re-run seed."
+        )
+
+    def get_provenance(self, run: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+        """Return pre-validated provenance for a snapshot run proxy or run_id."""
+        prov = self._provenance_by_run_obj.get(id(run))
+        if prov is not None:
+            return prov
+        rid = run.get("id")
+        if rid is not None:
+            return self._provenance_by_run_id.get(rid)
+        return None
+
+    def get_provenance_by_run_id(self, run_id: int) -> Optional[Mapping[str, Any]]:
+        """Return pre-validated provenance by database run id."""
+        return self._provenance_by_run_id.get(run_id)
+
+    def get_run_by_id(self, run_id: int) -> Optional[Mapping[str, Any]]:
+        """Return the immutable raw run mapping by database run id."""
+        return self._run_by_id.get(run_id)
+
+    def get_sanitized_fields(self, run: Mapping[str, Any]) -> Optional[Tuple[Optional[str], Optional[str]]]:
+        """Return pre-sanitized (evidence_ref, notes) for a snapshot run proxy."""
+        return self._sanitized_fields_by_run_obj.get(id(run))
+
+    def get_runs_for_task(
+        self,
+        task_id: str,
+        model_filter: Optional[str] = None,
+    ) -> Tuple[Mapping[str, Any], ...]:
+        """Return immutable run tuples sorted by (arm, run_index) for a task (and optional model)."""
+        if model_filter is not None:
+            return self._runs_by_task_model.get((task_id, model_filter), ())
+        return self._runs_by_task.get(task_id, ())
+
+
+def get_pricing(
+    model: str,
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Retrieve pricing rates for a given model from DB (or pricing_cache), auto-seeding if needed."""
+    if pricing_cache is not None:
+        if model in pricing_cache:
+            return dict(pricing_cache[model])
+        base = base_model_id(model)
+        if base != model and base in pricing_cache:
+            return dict(pricing_cache[base])
+
+        # Run auto-seed check only when a declared model is absent from the cache.
+        try:
+            declared = _declared_pricing_models()
+            if model in declared or base in declared:
+                should_close_seed = False
+                seed_conn = conn
+                if seed_conn is None:
+                    seed_conn = get_connection(db_path)
+                    should_close_seed = True
+                try:
+                    seed_pricing(conn=seed_conn)
+                    seed_cursor = seed_conn.cursor()
+                    seed_cursor.execute("SELECT * FROM pricing")
+                    for r in seed_cursor.fetchall():
+                        pricing_cache[r["model"]] = dict(r)
+                finally:
+                    if should_close_seed:
+                        seed_conn.close()
+                if model in pricing_cache:
+                    return dict(pricing_cache[model])
+                if base != model and base in pricing_cache:
+                    return dict(pricing_cache[base])
+        except Exception:
+            pass
+
+        raise ValueError(
+            f"Pricing not found for model '{model}'. "
+            f"Add rates to config/PRICING.json and re-run seed."
+        )
+
     should_close = False
     if conn is None:
         conn = get_connection(db_path)
@@ -1704,6 +2411,8 @@ def calculate_cost_detailed(
     db_path: Optional[Path] = None,
     is_simulation: bool = False,
     is_partial: bool = False,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    snapshot: Optional["LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """
     Compute cache-aware USD cost for token profile with provider semantics.
@@ -1718,7 +2427,7 @@ def calculate_cost_detailed(
         }
 
     try:
-        rates = get_pricing(model, conn=conn, db_path=db_path)
+        rates = snapshot.get_pricing(model) if snapshot is not None else get_pricing(model, conn=conn, db_path=db_path, pricing_cache=pricing_cache)
     except ValueError:
         return {
             "cost_usd": None,
@@ -1729,8 +2438,9 @@ def calculate_cost_detailed(
 
     thinking = thinking_tokens or 0
     thinking_cost = 0.0
-    if thinking > 0:
-        thinking_billed_as = rates.get("thinking_billed_as")
+    thinking_billed_as = rates.get("thinking_billed_as")
+    # Some providers report reasoning as a subset of total output.
+    if thinking > 0 and thinking_billed_as != "included_in_output":
         thinking_rate = rates.get("thinking_usd_per_mtok")
         if thinking_billed_as == "output":
             thinking_cost = thinking * rates["output_usd_per_mtok"]
@@ -2148,6 +2858,65 @@ def record_run_event(
     return event_id
 
 
+def record_run_events(
+    events: Iterable[Mapping[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+) -> int:
+    """Persist multiple provenance / state-transition events for a run in a single SQLite transaction."""
+    event_list = list(events)
+    if not event_list:
+        return 0
+
+    should_close = False
+    if conn is None:
+        conn = get_connection(db_path)
+        should_close = True
+
+    try:
+        default_ts = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (
+                int(ev["run_id"]),
+                int(ev["seq"]),
+                str(ev["phase"]) if ev["phase"] is not None else None,
+                ev.get("tool_name"),
+                ev.get("target_path"),
+                str(ev["status"]) if ev["status"] is not None else None,
+                ev.get("diff_hash"),
+                ev.get("rollback_ref"),
+                ev.get("timestamp") or default_ts,
+            )
+            for ev in event_list
+        ]
+        # "with conn" commits a caller's pending work, and doesn't begin a
+        # transaction in SQLite autocommit mode. Own only the batch here.
+        nested = conn.in_transaction
+        conn.execute("SAVEPOINT batch_run_events" if nested else "BEGIN")
+        try:
+            conn.executemany(
+                """
+                INSERT INTO run_events (
+                    run_id, seq, phase, tool_name, target_path,
+                    status, diff_hash, rollback_ref, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.execute("RELEASE batch_run_events" if nested else "COMMIT")
+        except BaseException:
+            if nested:
+                conn.execute("ROLLBACK TO batch_run_events")
+                conn.execute("RELEASE batch_run_events")
+            else:
+                conn.execute("ROLLBACK")
+            raise
+        return len(rows)
+    finally:
+        if should_close:
+            conn.close()
+
+
 def get_run_events(
     run_id: int,
     conn: Optional[sqlite3.Connection] = None,
@@ -2384,24 +3153,18 @@ def import_orphan_evidence_runs(
             if not lines:
                 continue
 
-            parsed = validate_and_parse_telemetry(lines)
-            tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(lines)
+            events: List[Dict[str, Any]] = []
+            parsed = validate_and_parse_telemetry(lines, events_out=events)
+            tool_m = parsed["tool_metrics"]
             cache_diag = extract_ndjson_cache_diagnostics(
-                lines,
+                events,
                 tool_calls_count=tool_m["tool_calls_count"],
             )
             u = parsed["usage"]
 
             model = "gemini-3.8-flash-low"
             resp_text = ""
-            for raw_line in lines:
-                s = raw_line.strip()
-                if not s:
-                    continue
-                try:
-                    ev_obj = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
+            for ev_obj in events:
                 if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
                     if ev_obj["init"].get("model"):
                         model = str(ev_obj["init"]["model"])
@@ -2699,24 +3462,40 @@ def _compute_arm_efficiency_metrics(arm_rows: List[Dict[str, Any]]) -> Dict[str,
 
 def _compute_task_summary_with_rows(
     task_id: str,
-    conn: sqlite3.Connection,
+    conn: Optional[sqlite3.Connection] = None,
     model_override: Optional[str] = None,
     include_all: bool = False,
     capture_policy: str = "approved",
     model_filter: Optional[str] = None,
+    preloaded_rows: Optional[List[Dict[str, Any]]] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    snapshot: Optional["LedgerSnapshot"] = None,
+    include_task_details: bool = True,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Internal helper returning (task_summary_dict, enriched_rows)."""
-    cursor = conn.cursor()
-    if model_filter is not None:
-        cursor.execute(
-            "SELECT * FROM runs WHERE task_id = ? AND model = ? ORDER BY arm, run_index",
-            (task_id, model_filter),
+    if snapshot is None and preloaded_rows is not None:
+        snapshot = LedgerSnapshot(
+            runs=preloaded_rows,
+            pricing_rows=list(pricing_cache.values()) if pricing_cache is not None else [
+                dict(row) for row in conn.execute("SELECT * FROM pricing")
+            ] if conn is not None else [],
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
         )
-    else:
-        cursor.execute("SELECT * FROM runs WHERE task_id = ? ORDER BY arm, run_index", (task_id,))
-    rows = [dict(r) for r in cursor.fetchall()]
+    if snapshot is None:
+        if conn is None:
+            raise ValueError("Either conn or snapshot must be provided")
+        snapshot = LedgerSnapshot.from_connection(
+            conn,
+            capture_policy=capture_policy,
+            task_id=task_id,
+            model_filter=model_filter,
+            extra_models=(model_override,) if model_override else (),
+        )
 
-    if not rows:
+    raw_proxies = snapshot.get_runs_for_task(task_id, model_filter=model_filter)
+    if not raw_proxies:
         return {
             "task_id": task_id,
             "model": model_filter,
@@ -2734,8 +3513,17 @@ def _compute_task_summary_with_rows(
         }, []
 
     is_sim = (model_override is not None)
+    policy_norm = (capture_policy or "approved").lower()
+    use_snapshot_prov = (snapshot.capture_policy == policy_norm)
+    fallback_evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = (
+        None if use_snapshot_prov else {}
+    )
 
-    for r in rows:
+    rows: List[Dict[str, Any]] = []
+    sanitized_by_row: Dict[int, Optional[Tuple[Optional[str], Optional[str]]]] = {}
+    for raw_proxy in raw_proxies:
+        r = dict(raw_proxy)
+        sanitized_by_row[id(r)] = snapshot.get_sanitized_fields(raw_proxy)
         model_to_use = model_override or r["model"]
         is_row_partial = (r.get("cost_status") == "incomplete") or (
             isinstance(r.get("exclusion_reasons"), str) and "partial_telemetry" in r["exclusion_reasons"]
@@ -2746,7 +3534,7 @@ def _compute_task_summary_with_rows(
             r["output_tokens"],
             model_to_use,
             thinking_tokens=r.get("thinking_tokens"),
-            conn=conn,
+            snapshot=snapshot,
             is_simulation=is_sim or bool(r.get("is_simulation", 0)),
             is_partial=is_row_partial,
         )
@@ -2758,7 +3546,13 @@ def _compute_task_summary_with_rows(
         if r.get("cost_usd") is None or is_sim:
             r["cost_usd"] = cost_info["cost_usd"]
 
-        elig = evaluate_run_eligibility(r, capture_policy=capture_policy)
+        prov = snapshot.get_provenance(raw_proxy) if use_snapshot_prov else None
+        elig = evaluate_run_eligibility(
+            r,
+            capture_policy=capture_policy,
+            provenance=prov,
+            evidence_cache=fallback_evidence_cache,
+        )
         r["is_eligible"] = elig["is_eligible"]
         r["is_measurement_eligible"] = elig["is_measurement_eligible"]
         r["is_comparison_eligible"] = elig["is_comparison_eligible"]
@@ -2771,6 +3565,7 @@ def _compute_task_summary_with_rows(
 
         if is_sim:
             r["is_simulation"] = 1
+        rows.append(r)
 
     # Partition runs
     measured_runs = [r for r in rows if r["reporting_category"] == "measured" and not r.get("is_simulation")]
@@ -2798,6 +3593,39 @@ def _compute_task_summary_with_rows(
         if arm not in arms_data:
             arms_data[arm] = []
         arms_data[arm].append(r)
+
+    if not include_task_details:
+        # Fast aggregate-only path for cascade simulations that only consume savings totals
+        if not active_runs or len(arms_data) == 0:
+            return {
+                "task_id": task_id,
+                "model": model_filter or (rows[0]["model"] if rows else None),
+                "has_measured_data": False,
+                "arms": {},
+                "governed_arm": None,
+            }, rows
+
+        gov_arm = _select_governed_arm(arms_data)
+
+        arms_lite: Dict[str, Any] = {}
+        for arm_name, q_runs in arms_data.items():
+            arms_lite[arm_name] = {
+                "n": len(q_runs),
+                "runs": q_runs,
+            }
+        has_valid_pair_costs = (
+            "baseline" in arms_data
+            and gov_arm is not None
+            and any(r.get("cost_usd") is not None for r in arms_data["baseline"])
+            and any(r.get("cost_usd") is not None for r in arms_data[gov_arm])
+        )
+        return {
+            "task_id": task_id,
+            "model": model_filter or (rows[0]["model"] if rows else None),
+            "has_measured_data": has_measured,
+            "arms": arms_lite,
+            "governed_arm": gov_arm if has_valid_pair_costs else None,
+        }, rows
 
     task_exc_reasons: List[str] = []
     for r in rows:
@@ -2841,7 +3669,7 @@ def _compute_task_summary_with_rows(
         "arms": {},
         "savings": None,
         "excluded_runs": [
-            to_public_run(r)
+            to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r)))
             for r in rows if not r.get("is_comparison_eligible")
         ],
     }
@@ -2934,7 +3762,7 @@ def _compute_task_summary_with_rows(
             "mean_num_turns": (sum(turns) / len(turns)) if turns else 0,
             "mean_duration_seconds": (sum(durations) / len(durations)) if durations else 0.0,
             "cache_hit_ratio": cache_hit_ratio,
-            "runs": [to_public_run(r) for r in qualifying_runs],
+            "runs": [to_public_run(r, pre_sanitized=sanitized_by_row.get(id(r))) for r in qualifying_runs],
         }
 
     is_task_demo = bool(not has_measured and len(rows) > 0)
@@ -2946,7 +3774,7 @@ def _compute_task_summary_with_rows(
 
     # Compare baseline vs governed arm
     gov_arm = None
-    for candidate in ("icm-subagents", "icm", "delegation", "icm_v3", "icm_staged", "icm_v2", "icm_lite"):
+    for candidate in _GOVERNED_ARM_PRIORITY:
         if candidate in summary["arms"] and summary["arms"][candidate]["n"] > 0:
             gov_arm = candidate
             break
@@ -3002,10 +3830,11 @@ def task_summary(
     include_all: bool = False,
     capture_policy: str = "approved",
     model_filter: Optional[str] = None,
+    snapshot: Optional["LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """Calculate per-arm means, error bands, and savings metrics for a task."""
     should_close = False
-    if conn is None:
+    if snapshot is None and conn is None:
         conn = get_connection(db_path)
         should_close = True
 
@@ -3017,10 +3846,11 @@ def task_summary(
             include_all=include_all,
             capture_policy=capture_policy,
             model_filter=model_filter,
+            snapshot=snapshot,
         )
         return summary
     finally:
-        if should_close:
+        if should_close and conn is not None:
             conn.close()
 
 
@@ -3030,16 +3860,39 @@ def cumulative_savings(
     model_override: Optional[str] = None,
     include_mock: bool = False,
     capture_policy: str = "approved",
+    preloaded_runs: Optional[List[Dict[str, Any]]] = None,
+    pricing_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    snapshot: Optional["LedgerSnapshot"] = None,
+    include_task_details: bool = True,
 ) -> Dict[str, Any]:
     """Compute total measured savings across all tasks using shared eligibility."""
     should_close = False
-    if conn is None:
-        conn = get_connection(db_path)
-        should_close = True
+    if snapshot is None and preloaded_runs is not None:
+        snapshot = LedgerSnapshot(
+            runs=preloaded_runs,
+            pricing_rows=list(pricing_cache.values()) if pricing_cache is not None else [
+                dict(row) for row in conn.execute("SELECT * FROM pricing")
+            ] if conn is not None else [],
+            capture_policy=capture_policy,
+            evidence_cache=evidence_cache,
+        )
+    if snapshot is None:
+        if conn is None:
+            conn = get_connection(db_path)
+            should_close = True
+        try:
+            snapshot = LedgerSnapshot.from_connection(
+                conn,
+                capture_policy=capture_policy,
+                extra_models=(model_override,) if model_override else (),
+            )
+        finally:
+            if should_close and conn is not None:
+                conn.close()
+                should_close = False
 
-    cursor = conn.cursor()
-    cursor.execute("SELECT DISTINCT task_id, model FROM runs ORDER BY task_id, model")
-    all_task_models = [(row["task_id"], row["model"]) for row in cursor.fetchall()]
+    all_task_models = snapshot.task_model_keys
 
     is_sim = (model_override is not None)
 
@@ -3069,22 +3922,24 @@ def cumulative_savings(
     for tid, model_name in all_task_models:
         s, enriched_rows = _compute_task_summary_with_rows(
             tid,
-            conn=conn,
             model_override=model_override,
             capture_policy=capture_policy,
             model_filter=model_name,
+            snapshot=snapshot,
+            include_task_details=include_task_details,
         )
-        task_summaries.append(s)
-        all_enriched_rows.extend(enriched_rows)
+        if include_task_details:
+            task_summaries.append(s)
+            all_enriched_rows.extend(enriched_rows)
 
-        total_fixture_count += s.get("fixture_runs_count", 0)
-        total_historical_count += s.get("historical_runs_count", 0)
-        total_imported_count += s.get("imported_runs_count", 0)
-        total_simulated_count += s.get("simulated_runs_count", 0)
-        total_passed_count += s.get("passed_runs_count", 0)
-        total_failed_count += s.get("failed_runs_count", 0)
-        total_cost_incomplete_count += s.get("cost_incomplete_runs_count", 0)
-        total_comparison_eligible_count += s.get("comparison_eligible_runs_count", 0)
+            total_fixture_count += s.get("fixture_runs_count", 0)
+            total_historical_count += s.get("historical_runs_count", 0)
+            total_imported_count += s.get("imported_runs_count", 0)
+            total_simulated_count += s.get("simulated_runs_count", 0)
+            total_passed_count += s.get("passed_runs_count", 0)
+            total_failed_count += s.get("failed_runs_count", 0)
+            total_cost_incomplete_count += s.get("cost_incomplete_runs_count", 0)
+            total_comparison_eligible_count += s.get("comparison_eligible_runs_count", 0)
 
         gov_arm = s.get("governed_arm")
         if s.get("has_measured_data") and "baseline" in s.get("arms", {}) and gov_arm and gov_arm in s.get("arms", {}):
@@ -3131,6 +3986,33 @@ def cumulative_savings(
         savings_usd_per_mtok = None
         icm_cache_hit_pct = None
         baseline_cache_hit_pct = None
+
+    if not include_task_details:
+        if should_close and conn is not None:
+            conn.close()
+        return {
+            "has_measured_data": has_measured_pairs,
+            "is_simulation": is_sim,
+            "counter_semantics_qualification": (
+                "Token counts represent source model tokenizer outputs; cross-model repricing is an indicative rate-card simulation that does not adjust for target model tokenization ratios, cache threshold semantics, or thinking token billing differences."
+                if is_sim else None
+            ),
+            "total_runs": total_measured_runs,
+            "total_baseline_cost_usd": total_baseline_cost if has_measured_pairs else None,
+            "total_icm_cost_usd": total_icm_cost if has_measured_pairs else None,
+            "total_baseline_tokens": total_baseline_tokens if has_measured_pairs else None,
+            "total_icm_tokens": total_icm_tokens if has_measured_pairs else None,
+            "cumulative_savings_usd": measured_savings_usd,
+            "cumulative_savings_percent": savings_pct,
+            "pct_saved_usd": savings_pct,
+            "baseline_cache_hit_pct": baseline_cache_hit_pct,
+            "icm_cache_hit_pct": icm_cache_hit_pct,
+            "cost_per_mtok_baseline": cost_per_mtok_base,
+            "cost_per_mtok_icm": cost_per_mtok_icm,
+            "savings_usd_per_mtok": savings_usd_per_mtok,
+            "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
+            "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+        }
 
     # Compute per-arm counts across all task summaries
     per_arm_counts: Dict[str, Dict[str, Any]] = {}
@@ -3188,23 +4070,8 @@ def cumulative_savings(
 
     is_demo = bool(not has_measured_pairs and (total_fixture_count > 0 or total_historical_count > 0 or total_imported_count > 0 or total_simulated_count > 0 or total_scheduled > 0))
 
-    cursor.execute("PRAGMA table_info(runs)")
-    table_cols = {row[1] for row in cursor.fetchall()}
-    if "source_kind" in table_cols:
-        cursor.execute("SELECT source_kind, count(*) as c FROM runs GROUP BY source_kind")
-        source_kind_counts = {row["source_kind"]: row["c"] for row in cursor.fetchall()}
-    else:
-        cursor.execute("SELECT count(*) as c FROM runs")
-        total_c = cursor.fetchone()["c"]
-        source_kind_counts = {"unknown": total_c} if total_c > 0 else {}
-
-    if "evidence_status" in table_cols:
-        cursor.execute("SELECT evidence_status, count(*) as c FROM runs GROUP BY evidence_status")
-        evidence_status_counts = {row["evidence_status"]: row["c"] for row in cursor.fetchall()}
-    else:
-        cursor.execute("SELECT count(*) as c FROM runs")
-        total_c = cursor.fetchone()["c"]
-        evidence_status_counts = {"unverified": total_c} if total_c > 0 else {}
+    source_kind_counts = dict(snapshot.source_kind_counts)
+    evidence_status_counts = dict(snapshot.evidence_status_counts)
 
     result = {
         "has_measured_data": has_measured_pairs,
@@ -3254,10 +4121,368 @@ def cumulative_savings(
         "tasks": task_summaries,
     }
 
-    if should_close:
+    if should_close and conn is not None:
         conn.close()
 
     return result
+
+
+_GOVERNED_ARM_PRIORITY: Tuple[str, ...] = (
+    "icm-subagents",
+    "icm",
+    "delegation",
+    "icm_v3",
+    "icm_staged",
+    "icm_v2",
+    "icm_lite",
+)
+
+_SIMULATION_COUNTER_SEMANTICS_QUALIFICATION = (
+    "Token counts represent source model tokenizer outputs; cross-model repricing is an "
+    "indicative rate-card simulation that does not adjust for target model tokenization "
+    "ratios, cache threshold semantics, or thinking token billing differences."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _ArmTokenProfile:
+    """Pre-aggregated paired token totals for one arm (baseline or governed)."""
+
+    input_tokens: int = 0
+    subset_uncached_input_tokens: int = 0
+    cache_read_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    total_tokens: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _CascadeTokenProfile:
+    """Model-invariant paired token profile computed in one pass over a LedgerSnapshot."""
+
+    baseline: _ArmTokenProfile
+    governed: _ArmTokenProfile
+    total_runs: int
+    pair_count: int
+    has_measured_pairs: bool
+    has_thinking_tokens: bool
+    baseline_cache_hit_pct: Optional[float]
+    icm_cache_hit_pct: Optional[float]
+
+
+def _select_governed_arm(arms_data: Mapping[str, Sequence[Any]]) -> Optional[str]:
+    """Select the canonical governed arm using the shared priority order."""
+    for candidate in _GOVERNED_ARM_PRIORITY:
+        if candidate in arms_data and len(arms_data[candidate]) > 0:
+            return candidate
+    for arm_name in sorted(arms_data):
+        if arm_name != "baseline" and len(arms_data[arm_name]) > 0:
+            return arm_name
+    return None
+
+
+def _aggregate_cascade_token_profile(
+    snapshot: "LedgerSnapshot",
+    capture_policy: str = "approved",
+) -> _CascadeTokenProfile:
+    """
+    Compute model-invariant simulation eligibility, governed arm selection, and
+    paired `(baseline, governed)` token totals in a single pass over `snapshot`.
+
+    Reuses `evaluate_run_eligibility` once per run without mutating `snapshot`
+    or its underlying run mappings.
+    """
+    policy_norm = (capture_policy or "approved").lower()
+    use_snapshot_prov = snapshot.capture_policy == policy_norm
+    fallback_evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = (
+        None if use_snapshot_prov else {}
+    )
+
+    b_input = 0
+    b_subset_uncached = 0
+    b_cache_read = 0
+    b_output = 0
+    b_thinking = 0
+    b_total = 0
+
+    g_input = 0
+    g_subset_uncached = 0
+    g_cache_read = 0
+    g_output = 0
+    g_thinking = 0
+    g_total = 0
+
+    total_runs = 0
+    pair_count = 0
+    has_thinking_tokens = False
+
+    for tid, model_name in snapshot.task_model_keys:
+        raw_proxies = snapshot.get_runs_for_task(tid, model_filter=model_name)
+        if not raw_proxies:
+            continue
+
+        arms_data: Dict[str, List[Mapping[str, Any]]] = {}
+        for raw_proxy in raw_proxies:
+            has_tokens = (
+                raw_proxy.get("input_tokens") is not None
+                and raw_proxy.get("output_tokens") is not None
+            )
+            sim_run = dict(raw_proxy)
+            sim_run["cost_status"] = "simulation" if has_tokens else "unavailable"
+            prov = snapshot.get_provenance(raw_proxy) if use_snapshot_prov else None
+            elig = evaluate_run_eligibility(
+                sim_run,
+                capture_policy=capture_policy,
+                provenance=prov,
+                evidence_cache=fallback_evidence_cache,
+            )
+            if not (has_tokens and elig["category"] == "measured" and elig["is_comparison_eligible"]):
+                continue
+
+            if (raw_proxy.get("thinking_tokens") or 0) > 0:
+                has_thinking_tokens = True
+
+            arm = str(raw_proxy["arm"]).lower()
+            arms_data.setdefault(arm, []).append(raw_proxy)
+
+        if "baseline" not in arms_data:
+            continue
+
+        gov_arm = _select_governed_arm(arms_data)
+        if gov_arm is None or gov_arm not in arms_data:
+            continue
+
+        b_arm_runs = arms_data["baseline"]
+        g_arm_runs = arms_data[gov_arm]
+        total_runs += len(b_arm_runs) + len(g_arm_runs)
+
+        b_runs = {r["run_index"]: r for r in b_arm_runs}
+        g_runs = {r["run_index"]: r for r in g_arm_runs}
+        common_indexes = sorted(set(b_runs.keys()) & set(g_runs.keys()))
+        for ridx in common_indexes:
+            b_r = b_runs[ridx]
+            g_r = g_runs[ridx]
+
+            bi = b_r.get("input_tokens") or 0
+            bc = b_r.get("cache_read_tokens") or 0
+            b_input += bi
+            b_subset_uncached += max(0, bi - bc)
+            b_cache_read += bc
+            b_output += b_r.get("output_tokens") or 0
+            b_thinking += b_r.get("thinking_tokens") or 0
+            b_total += b_r.get("total_tokens") or 0
+
+            gi = g_r.get("input_tokens") or 0
+            gc = g_r.get("cache_read_tokens") or 0
+            g_input += gi
+            g_subset_uncached += max(0, gi - gc)
+            g_cache_read += gc
+            g_output += g_r.get("output_tokens") or 0
+            g_thinking += g_r.get("thinking_tokens") or 0
+            g_total += g_r.get("total_tokens") or 0
+
+            pair_count += 1
+
+    has_measured_pairs = pair_count > 0
+    if has_measured_pairs:
+        total_base_all_in = b_input + b_cache_read
+        total_icm_all_in = g_input + g_cache_read
+        baseline_cache_hit_pct = (
+            round(b_cache_read / total_base_all_in * 100.0, 1)
+            if total_base_all_in > 0
+            else None
+        )
+        icm_cache_hit_pct = (
+            round(g_cache_read / total_icm_all_in * 100.0, 1)
+            if total_icm_all_in > 0
+            else None
+        )
+    else:
+        baseline_cache_hit_pct = None
+        icm_cache_hit_pct = None
+
+    return _CascadeTokenProfile(
+        baseline=_ArmTokenProfile(
+            input_tokens=b_input,
+            subset_uncached_input_tokens=b_subset_uncached,
+            cache_read_tokens=b_cache_read,
+            output_tokens=b_output,
+            thinking_tokens=b_thinking,
+            total_tokens=b_total,
+        ),
+        governed=_ArmTokenProfile(
+            input_tokens=g_input,
+            subset_uncached_input_tokens=g_subset_uncached,
+            cache_read_tokens=g_cache_read,
+            output_tokens=g_output,
+            thinking_tokens=g_thinking,
+            total_tokens=g_total,
+        ),
+        total_runs=total_runs,
+        pair_count=pair_count,
+        has_measured_pairs=has_measured_pairs,
+        has_thinking_tokens=has_thinking_tokens,
+        baseline_cache_hit_pct=baseline_cache_hit_pct,
+        icm_cache_hit_pct=icm_cache_hit_pct,
+    )
+
+
+def _price_cascade_profile(
+    profile: _CascadeTokenProfile,
+    rates: Mapping[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """
+    Price a pre-aggregated `_CascadeTokenProfile` under one model rate card in O(1) time.
+
+    Returns `None` when the rate card has an unknown `cache_accounting` mode or
+    unspecified thinking pricing while thinking runs exist, signaling the caller
+    to fall back to exact per-run `cumulative_savings`.
+
+    Rounding note: aggregating tokens before 6-decimal rounding avoids per-run
+    iteration per model. Across `P` pairs, each arm's total cost can differ from
+    summing individually 6-decimal-rounded runs by at most `0.5e-6 * P` USD.
+    """
+    cache_mode = rates.get("cache_accounting", "separate")
+    if cache_mode not in ("separate", "subset"):
+        return None
+
+    thinking_billed_as = rates.get("thinking_billed_as")
+    thinking_rate_raw = rates.get("thinking_usd_per_mtok")
+    if thinking_billed_as == "included_in_output":
+        thinking_rate = 0.0
+    elif thinking_billed_as == "output":
+        thinking_rate = float(rates["output_usd_per_mtok"])
+    elif thinking_rate_raw is not None:
+        thinking_rate = float(thinking_rate_raw)
+    elif not profile.has_thinking_tokens:
+        thinking_rate = 0.0
+    else:
+        return None
+
+    has_measured_pairs = profile.has_measured_pairs
+    if has_measured_pairs:
+        input_rate = float(rates["input_usd_per_mtok"])
+        cache_rate = float(rates["cache_read_usd_per_mtok"])
+        output_rate = float(rates["output_usd_per_mtok"])
+
+        b = profile.baseline
+        g = profile.governed
+        b_inp = b.subset_uncached_input_tokens if cache_mode == "subset" else b.input_tokens
+        g_inp = g.subset_uncached_input_tokens if cache_mode == "subset" else g.input_tokens
+
+        b_micro_usd = (
+            b_inp * input_rate
+            + b.cache_read_tokens * cache_rate
+            + b.output_tokens * output_rate
+            + b.thinking_tokens * thinking_rate
+        )
+        g_micro_usd = (
+            g_inp * input_rate
+            + g.cache_read_tokens * cache_rate
+            + g.output_tokens * output_rate
+            + g.thinking_tokens * thinking_rate
+        )
+
+        total_baseline_cost: Optional[float] = round(b_micro_usd / 1_000_000.0, 6)
+        total_icm_cost: Optional[float] = round(g_micro_usd / 1_000_000.0, 6)
+        measured_savings_usd: Optional[float] = total_baseline_cost - total_icm_cost
+        savings_pct: Optional[float] = (
+            (measured_savings_usd / total_baseline_cost * 100.0)
+            if total_baseline_cost > 0
+            else None
+        )
+        cost_per_mtok_base: Optional[float] = (
+            (total_baseline_cost / b.total_tokens * 1_000_000)
+            if b.total_tokens > 0
+            else None
+        )
+        cost_per_mtok_icm: Optional[float] = (
+            (total_icm_cost / g.total_tokens * 1_000_000)
+            if g.total_tokens > 0
+            else None
+        )
+        savings_usd_per_mtok: Optional[float] = (
+            (cost_per_mtok_base - cost_per_mtok_icm)
+            if (cost_per_mtok_base is not None and cost_per_mtok_icm is not None)
+            else None
+        )
+        total_baseline_tokens: Optional[int] = b.total_tokens
+        total_icm_tokens: Optional[int] = g.total_tokens
+    else:
+        total_baseline_cost = None
+        total_icm_cost = None
+        total_baseline_tokens = None
+        total_icm_tokens = None
+        measured_savings_usd = None
+        savings_pct = None
+        cost_per_mtok_base = None
+        cost_per_mtok_icm = None
+        savings_usd_per_mtok = None
+
+    return {
+        "has_measured_data": has_measured_pairs,
+        "is_simulation": True,
+        "counter_semantics_qualification": _SIMULATION_COUNTER_SEMANTICS_QUALIFICATION,
+        "total_runs": profile.total_runs,
+        "total_baseline_cost_usd": total_baseline_cost,
+        "total_icm_cost_usd": total_icm_cost,
+        "total_baseline_tokens": total_baseline_tokens,
+        "total_icm_tokens": total_icm_tokens,
+        "cumulative_savings_usd": measured_savings_usd,
+        "cumulative_savings_percent": savings_pct,
+        "pct_saved_usd": savings_pct,
+        "baseline_cache_hit_pct": profile.baseline_cache_hit_pct,
+        "icm_cache_hit_pct": profile.icm_cache_hit_pct,
+        "cost_per_mtok_baseline": cost_per_mtok_base,
+        "cost_per_mtok_icm": cost_per_mtok_icm,
+        "savings_usd_per_mtok": savings_usd_per_mtok,
+        "projected_savings_10m": (savings_usd_per_mtok * 10) if savings_usd_per_mtok is not None else None,
+        "projected_savings_100m": (savings_usd_per_mtok * 100) if savings_usd_per_mtok is not None else None,
+    }
+
+
+def batch_cascade_savings(
+    snapshot: "LedgerSnapshot",
+    model_ids: Sequence[str],
+    capture_policy: str = "approved",
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Compute simulated spend cascade savings across an ordered sequence of models
+    in one aggregation pass over `snapshot` plus O(1) pricing per model.
+
+    Models with missing pricing (`model_rate_absent`), unknown `cache_accounting`,
+    or unspecified thinking pricing when thinking runs exist fall back to exact
+    per-run `cumulative_savings` semantics.
+
+    Note on rounding: for fast-path models, tokens are summed across `P` paired
+    runs before 6-decimal rounding, so total arm cost can differ from summing
+    individually rounded per-run costs by at most `0.5e-6 * P` USD.
+    """
+    if not model_ids:
+        return {}
+
+    profile = _aggregate_cascade_token_profile(snapshot, capture_policy=capture_policy)
+    results: Dict[str, Dict[str, Any]] = {}
+
+    for model_id in model_ids:
+        if model_id in results:
+            continue
+        try:
+            rates = snapshot.get_pricing(model_id)
+        except ValueError:
+            rates = None
+
+        priced = _price_cascade_profile(profile, rates) if rates is not None else None
+        if priced is None:
+            priced = cumulative_savings(
+                snapshot=snapshot,
+                model_override=model_id,
+                capture_policy=capture_policy,
+                include_task_details=False,
+            )
+        results[model_id] = priced
+
+    return results
 
 
 def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[Path] = None) -> None:
@@ -3268,13 +4493,20 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
         should_close = True
 
     try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pricing ORDER BY input_usd_per_mtok ASC")
-        pricing_rows = [dict(r) for r in cursor.fetchall()]
+        snapshot = LedgerSnapshot.from_connection(conn)
+        pricing_rows = sorted(
+            (dict(r) for r in snapshot.pricing_rows),
+            key=lambda r: r.get("input_usd_per_mtok", 0.0),
+        )
 
         if not pricing_rows:
             print("No pricing models found in ledger.")
             return
+
+        cascade_by_model = batch_cascade_savings(
+            snapshot=snapshot,
+            model_ids=[p["model"] for p in pricing_rows],
+        )
 
         print("=" * 86)
         print("  SPEND CASCADE ACROSS FOUNDATION MODELS (Measured Token Profile)")
@@ -3285,7 +4517,7 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
 
         for p in pricing_rows:
             m = p["model"]
-            cum = cumulative_savings(conn=conn, model_override=m)
+            cum = cascade_by_model[m]
             b_cost = cum["total_baseline_cost_usd"]
             i_cost = cum["total_icm_cost_usd"]
             saved = cum["cumulative_savings_usd"]
@@ -3315,7 +4547,7 @@ def print_cascade(conn: Optional[sqlite3.Connection] = None, db_path: Optional[P
         print("[ENTERPRISE PROJECTIONS @ 1 BILLION TOKENS]")
         for p in pricing_rows:
             m = p["model"]
-            cum = cumulative_savings(conn=conn, model_override=m)
+            cum = cascade_by_model[m]
             saved_1b = (cum["savings_usd_per_mtok"] * 1000.0) if cum["savings_usd_per_mtok"] is not None else None
             base_1b = (cum["cost_per_mtok_baseline"] * 1000.0) if cum["cost_per_mtok_baseline"] is not None else None
             icm_1b = (cum["cost_per_mtok_icm"] * 1000.0) if cum["cost_per_mtok_icm"] is not None else None
@@ -3801,4 +5033,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

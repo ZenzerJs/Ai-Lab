@@ -17,7 +17,8 @@ Implements Phase 4 specifications:
 
 import argparse
 import ast
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 import copy
 import dataclasses
 from dataclasses import dataclass, field
@@ -49,8 +50,8 @@ WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ledger
-import runner
+import ledger  # noqa: E402
+import runner  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Constants & Arm Configurations
@@ -855,19 +856,23 @@ def execute_campaign_batch(
     cli_cmd: str = "agy",
     timeout_seconds: int = 180,
     run_callable: Optional[Callable] = None,
+    max_workers: int = 1,
     budget_usd: Optional[float] = None,
     slot_cap_usd: float = 0.50,
     suspend_on_missing_telemetry: bool = False,
-    workers: int = 1,
+    workers: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Execute a pre-planned campaign manifest batch in strictly ascending ``planned_order``.
+    Execute a campaign and return outcomes in stable planned order.
 
     - Verifies ``manifest.verify_integrity()`` before any slot is touched; raises
       ``ValueError`` on a tampered or unsigned manifest (Finding 4).
-    - Iterates slots in ascending ``slot.planned_order`` so the predeclared
-      randomized arm ordering (REP-01) and ``cache_condition`` stratification
-      (REP-09) are preserved exactly as scheduled.
+    - Iterates slots in ascending ``slot.planned_order`` when ``max_workers == 1``.
+      When ``max_workers > 1``, groups slots into ordered chains by
+      ``(model, task_id)`` so slots in the same chain execute strictly in
+      ascending ``planned_order`` (preserving REP-01 randomized arm ordering and
+      REP-09 ``cache_condition`` stratification) while disjoint chains execute
+      concurrently up to ``max_workers``.
     - ``dry_run=True`` makes zero provider/subprocess calls and returns the exact
       ordered execution plan.
     - ``dry_run=False`` invokes ``run_callable`` (default
@@ -876,10 +881,18 @@ def execute_campaign_batch(
       ``cli_cmd`` and ``timeout_seconds``. ``manifest_id`` and ``planned_order``
       are recorded into every slot outcome, and failed/timed-out attempts are
       never dropped (REP-02).
+    - Opens a single persistent SQLite connection via ``ledger.get_connection``
+      for bookkeeping on the coordinator thread and closes it in a ``finally``
+      block.
 
     Returns a dict with the execution plan, per-slot outcomes, aggregate status
     counts, and (for live runs) the updated manifest copy.
     """
+    if workers is not None:
+        max_workers = workers
+    if max_workers < 1:
+        raise ValueError("max_workers must be >= 1")
+
     if not manifest.manifest_hash or not manifest.verify_integrity():
         raise ValueError(
             "Campaign manifest integrity verification failed: manifest_hash is missing "
@@ -912,81 +925,49 @@ def execute_campaign_batch(
     executed_manifest = copy.deepcopy(manifest)
     slots_by_id = {s.slot_id: s for s in executed_manifest.slots}
 
-    results: List[Dict[str, Any]] = []
-    status_counts: Dict[str, int] = {}
-    skipped_count = 0
-    halted_reason: Optional[str] = None
-    max_workers = max(1, int(workers))
-    results_lock = threading.Lock()
-    stop_event = threading.Event()
-
-    state_db = (
-        db_path
-        if db_path is not None
-        else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
-    )
-    state_conn: Optional[sqlite3.Connection] = None
-    lock_pid: Optional[int] = None
-    slot_rows: Dict[str, Dict[str, Any]] = {}
-
-    if state_db is not None:
-        state_conn = ledger.get_connection(state_db)
+    def _invoke_slot(
+        slot: CampaignSlot,
+        attempt_id: Optional[str] = None,
+    ) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
+        """Run one slot. The coordinator owns manifest and bookkeeping updates."""
+        call_kwargs: Dict[str, Any] = {
+            "task_id": slot.task_id,
+            "arm": slot.arm,
+            "run_index": slot.repetition_index,
+            "model": slot.model,
+            "db_path": db_path,
+            "cli_cmd": cli_cmd,
+            "timeout_seconds": timeout_seconds,
+        }
+        # Arms with a dedicated routing contract dispatch through `mode` so the
+        # runner builds that arm's prompt instead of the generic ICM contract.
+        routing_mode = ARM_ROUTING_MODES.get(slot.arm)
+        if routing_mode is not None:
+            call_kwargs["mode"] = routing_mode
+        if attempt_id is not None:
+            if run_callable is None or _accepts_kwarg(runner_fn, "manifest_id"):
+                call_kwargs["manifest_id"] = manifest.campaign_id
+            if run_callable is None or _accepts_kwarg(runner_fn, "slot_id"):
+                call_kwargs["slot_id"] = slot.slot_id
+            if run_callable is None or _accepts_kwarg(runner_fn, "attempt_id"):
+                call_kwargs["attempt_id"] = attempt_id
         try:
-            lock_pid = acquire_campaign_lock(state_conn, manifest.campaign_id)
-            slot_rows = sync_campaign_slots(state_conn, manifest)
-        except Exception:
-            if lock_pid is not None:
-                release_campaign_lock(state_conn, manifest.campaign_id, lock_pid)
-            state_conn.close()
-            raise
+            res = runner_fn(**call_kwargs)
+            return ("ok", res, None)
+        except subprocess.TimeoutExpired as exc:
+            return ("timed_out", None, f"Timed out after {timeout_seconds}s: {exc}")
+        except Exception as exc:  # REP-02: failed attempts are retained, never dropped.
+            return ("failed", None, f"{type(exc).__name__}: {exc}")
 
-    def _run_one_slot(slot: CampaignSlot, shared_conn: Optional[sqlite3.Connection]) -> bool:
-        """Execute one slot; returns False when the campaign should halt."""
-        nonlocal skipped_count, halted_reason
-        if stop_event.is_set():
-            return False
-
-        target_slot = slots_by_id[slot.slot_id]
-        attempt_id: Optional[str] = None
-        use_per_call_conn = shared_conn is None and state_db is not None
-
-        if state_db is not None:
-            attempt_id = f"{manifest.campaign_id}:{slot.slot_id}:{uuid.uuid4().hex[:8]}"
-            claim_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
-            try:
-                assert claim_conn is not None
-                claimed, claim_reason = claim_campaign_slot(
-                    claim_conn,
-                    manifest.campaign_id,
-                    slot.slot_id,
-                    attempt_id,
-                    budget_usd=budget_usd,
-                    slot_cap_usd=slot_cap_usd,
-                )
-            finally:
-                if use_per_call_conn and claim_conn is not None:
-                    claim_conn.close()
-            if not claimed:
-                if claim_reason == "budget_ceiling_reached":
-                    with results_lock:
-                        if halted_reason is None:
-                            halted_reason = "budget_ceiling_reached"
-                    stop_event.set()
-                    return False
-                with results_lock:
-                    skipped_count += 1
-                    row_info = slot_rows.get(slot.slot_id)
-                    if row_info is not None:
-                        target_slot.status = str(row_info["status"])
-                        target_slot.execution_status = str(row_info["status"])
-                        if row_info.get("run_id") is not None:
-                            target_slot.run_id = row_info["run_id"]
-                        if row_info.get("estimated_cost_usd") is not None:
-                            target_slot.cost_usd = row_info["estimated_cost_usd"]
-                        if row_info.get("error_message") is not None:
-                            target_slot.error_message = row_info["error_message"]
-                return True
-
+    def _record_slot_outcome(
+        slot: CampaignSlot,
+        kind: str,
+        res: Optional[Dict[str, Any]],
+        err_msg: Optional[str],
+        link_conn: Optional[sqlite3.Connection],
+        attempt_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Apply a completed slot result to the manifest and link it on the coordinator thread."""
         outcome: Dict[str, Any] = {
             "slot_id": slot.slot_id,
             "planned_order": slot.planned_order,
@@ -998,29 +979,9 @@ def execute_campaign_batch(
             "repetition_index": slot.repetition_index,
             "attempt_id": attempt_id,
         }
-        try:
-            call_kwargs: Dict[str, Any] = {
-                "task_id": slot.task_id,
-                "arm": slot.arm,
-                "run_index": slot.repetition_index,
-                "model": slot.model,
-                "db_path": db_path,
-                "cli_cmd": cli_cmd,
-                "timeout_seconds": timeout_seconds,
-            }
-            # Arms with a dedicated routing contract dispatch through `mode` so the
-            # runner builds that arm's prompt instead of the generic ICM contract.
-            routing_mode = ARM_ROUTING_MODES.get(slot.arm)
-            if routing_mode is not None:
-                call_kwargs["mode"] = routing_mode
-            if attempt_id is not None:
-                if run_callable is None or _accepts_kwarg(runner_fn, "manifest_id"):
-                    call_kwargs["manifest_id"] = manifest.campaign_id
-                if run_callable is None or _accepts_kwarg(runner_fn, "slot_id"):
-                    call_kwargs["slot_id"] = slot.slot_id
-                if run_callable is None or _accepts_kwarg(runner_fn, "attempt_id"):
-                    call_kwargs["attempt_id"] = attempt_id
-            res = runner_fn(**call_kwargs)
+        target_slot = slots_by_id[slot.slot_id]
+
+        if kind == "ok" and res is not None:
             exec_status = str(res.get("execution_status") or "completed")
             outcome.update({
                 "execution_status": exec_status,
@@ -1033,190 +994,264 @@ def execute_campaign_batch(
                 "error_message": None,
                 "result": res,
             })
-            with results_lock:
-                target_slot.status = exec_status
-                target_slot.execution_status = exec_status
-                target_slot.verification_status = res.get("verification_status")
-                target_slot.run_id = res.get("run_id")
-                target_slot.cost_usd = res.get("cost_usd")
-                target_slot.cost_status = res.get("cost_status")
-                target_slot.source_kind = "live"
-                if res.get("observed_cache_condition"):
-                    target_slot.observed_cache_condition = str(res["observed_cache_condition"])
-                target_slot.evidence_ref = res.get("evidence_ref")
-                target_slot.evidence_hash = res.get("evidence_hash")
-                usage = res.get("usage")
-                if isinstance(usage, dict):
-                    target_slot.input_tokens = usage.get("input_tokens")
-                    target_slot.output_tokens = usage.get("output_tokens")
-                    target_slot.thinking_tokens = usage.get("thinking_tokens")
-                    target_slot.cache_read_tokens = usage.get("cache_read_tokens")
-                    target_slot.total_tokens = usage.get("total_tokens")
+            target_slot.status = exec_status
+            target_slot.execution_status = exec_status
+            target_slot.verification_status = res.get("verification_status")
+            target_slot.run_id = res.get("run_id")
+            target_slot.cost_usd = res.get("cost_usd")
+            target_slot.cost_status = res.get("cost_status")
+            target_slot.source_kind = "live"
+            if res.get("observed_cache_condition"):
+                target_slot.observed_cache_condition = str(res["observed_cache_condition"])
+            target_slot.evidence_ref = res.get("evidence_ref")
+            target_slot.evidence_hash = res.get("evidence_hash")
+            usage = res.get("usage")
+            if isinstance(usage, dict):
+                target_slot.input_tokens = usage.get("input_tokens")
+                target_slot.output_tokens = usage.get("output_tokens")
+                target_slot.thinking_tokens = usage.get("thinking_tokens")
+                target_slot.cache_read_tokens = usage.get("cache_read_tokens")
+                target_slot.total_tokens = usage.get("total_tokens")
 
-            if state_db is not None and attempt_id is not None:
-                fin_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
-                try:
-                    assert fin_conn is not None
-                    finalize_campaign_slot(
-                        fin_conn,
-                        manifest.campaign_id,
-                        slot.slot_id,
-                        attempt_id,
-                        status=exec_status,
-                        run_id=res.get("run_id"),
-                        cost_usd=res.get("cost_usd"),
-                        error_message=None,
-                    )
-                finally:
-                    if use_per_call_conn and fin_conn is not None:
-                        fin_conn.close()
+            if link_conn is not None and attempt_id is not None:
+                finalize_campaign_slot(
+                    link_conn,
+                    manifest.campaign_id,
+                    slot.slot_id,
+                    attempt_id,
+                    status=exec_status,
+                    run_id=res.get("run_id"),
+                    cost_usd=res.get("cost_usd"),
+                    error_message=None,
+                )
 
             # Link the recorded ledger run to this slot so campaign reports reconcile it
             # (REP-02/Finding 4): manifest_id + notes.slot_id/planned_order/cache strata.
             run_id = res.get("run_id")
-            link_db = db_path if db_path is not None else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
-            if link_db is not None and run_id is not None:
+            if link_conn is not None and run_id is not None:
                 try:
-                    link_conn = ledger.get_connection(link_db)
-                    try:
-                        row = link_conn.execute(
-                            "SELECT notes FROM runs WHERE id = ?", (run_id,)
-                        ).fetchone()
-                        parsed_notes: Dict[str, Any] = {}
-                        if row is not None and isinstance(row["notes"], str):
-                            try:
-                                loaded_notes = json.loads(row["notes"])
-                                if isinstance(loaded_notes, dict):
-                                    parsed_notes = loaded_notes
-                            except json.JSONDecodeError:
-                                pass
-                        parsed_notes.update({
-                            "slot_id": slot.slot_id,
-                            "campaign_id": manifest.campaign_id,
-                            "planned_order": slot.planned_order,
-                            "cache_condition": slot.cache_condition,
-                            "intended_cache_condition": slot.intended_cache_condition,
-                            # Honest observation: only what the runner actually measured.
-                            # Never substitute the planned condition (REP-09).
-                            "observed_cache_condition": target_slot.observed_cache_condition,
-                        })
-                        link_conn.execute(
-                            "UPDATE runs SET manifest_id = ?, notes = ? WHERE id = ?",
-                            (manifest.campaign_id, json.dumps(parsed_notes), run_id),
-                        )
-                        link_conn.commit()
-                    finally:
-                        link_conn.close()
+                    row = link_conn.execute(
+                        "SELECT notes FROM runs WHERE id = ?", (run_id,)
+                    ).fetchone()
+                    parsed_notes: Dict[str, Any] = {}
+                    if row is not None and isinstance(row["notes"], str):
+                        try:
+                            loaded_notes = json.loads(row["notes"])
+                            if isinstance(loaded_notes, dict):
+                                parsed_notes = loaded_notes
+                        except json.JSONDecodeError:
+                            pass
+                    parsed_notes.update({
+                        "slot_id": slot.slot_id,
+                        "campaign_id": manifest.campaign_id,
+                        "planned_order": slot.planned_order,
+                        "cache_condition": slot.cache_condition,
+                        "intended_cache_condition": slot.intended_cache_condition,
+                        # Honest observation: only what the runner actually measured.
+                        # Never substitute the planned condition (REP-09).
+                        "observed_cache_condition": target_slot.observed_cache_condition,
+                    })
+                    link_conn.execute(
+                        "UPDATE runs SET manifest_id = ?, notes = ? WHERE id = ?",
+                        (manifest.campaign_id, json.dumps(parsed_notes), run_id),
+                    )
+                    link_conn.commit()
                 except sqlite3.Error:
-                    pass  # Bookkeeping failure must never drop an executed attempt.
-
-            if (
-                suspend_on_missing_telemetry
-                and exec_status == "completed"
-                and res.get("cost_usd") is None
-            ):
-                with results_lock:
-                    status_counts[exec_status] = status_counts.get(exec_status, 0) + 1
-                    results.append(outcome)
-                    if halted_reason is None:
-                        halted_reason = "missing_telemetry"
-                stop_event.set()
-                return False
-        except subprocess.TimeoutExpired as exc:
+                    try:
+                        link_conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                    # Bookkeeping failure must never drop an executed attempt.
+        elif kind == "timed_out":
             outcome.update({
                 "execution_status": "timed_out",
                 "verification_status": None,
                 "run_id": None,
                 "cost_usd": None,
                 "cost_status": None,
-                "error_message": f"Timed out after {timeout_seconds}s: {exc}",
+                "error_message": err_msg,
                 "result": None,
             })
-            with results_lock:
-                target_slot.status = "timed_out"
-                target_slot.execution_status = "timed_out"
-                target_slot.error_message = outcome["error_message"]
-            if state_db is not None and attempt_id is not None:
-                fin_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
-                try:
-                    assert fin_conn is not None
-                    finalize_campaign_slot(
-                        fin_conn,
-                        manifest.campaign_id,
-                        slot.slot_id,
-                        attempt_id,
-                        status="timed_out",
-                        error_message=outcome["error_message"],
-                    )
-                finally:
-                    if use_per_call_conn and fin_conn is not None:
-                        fin_conn.close()
-        except Exception as exc:  # REP-02: failed attempts are retained, never dropped.
+            target_slot.status = "timed_out"
+            target_slot.execution_status = "timed_out"
+            target_slot.error_message = err_msg
+            if link_conn is not None and attempt_id is not None:
+                finalize_campaign_slot(
+                    link_conn,
+                    manifest.campaign_id,
+                    slot.slot_id,
+                    attempt_id,
+                    status="timed_out",
+                    error_message=err_msg,
+                )
+        else:
             outcome.update({
                 "execution_status": "failed",
                 "verification_status": None,
                 "run_id": None,
                 "cost_usd": None,
                 "cost_status": None,
-                "error_message": f"{type(exc).__name__}: {exc}",
+                "error_message": err_msg,
                 "result": None,
             })
-            with results_lock:
-                target_slot.status = "failed"
-                target_slot.execution_status = "failed"
-                target_slot.error_message = outcome["error_message"]
-            if state_db is not None and attempt_id is not None:
-                fin_conn = ledger.get_connection(state_db) if use_per_call_conn else shared_conn
-                try:
-                    assert fin_conn is not None
-                    finalize_campaign_slot(
-                        fin_conn,
-                        manifest.campaign_id,
-                        slot.slot_id,
-                        attempt_id,
-                        status="failed",
-                        error_message=outcome["error_message"],
-                    )
-                finally:
-                    if use_per_call_conn and fin_conn is not None:
-                        fin_conn.close()
+            target_slot.status = "failed"
+            target_slot.execution_status = "failed"
+            target_slot.error_message = err_msg
+            if link_conn is not None and attempt_id is not None:
+                finalize_campaign_slot(
+                    link_conn,
+                    manifest.campaign_id,
+                    slot.slot_id,
+                    attempt_id,
+                    status="failed",
+                    error_message=err_msg,
+                )
 
-        with results_lock:
-            status_counts[outcome["execution_status"]] = status_counts.get(outcome["execution_status"], 0) + 1
-            results.append(outcome)
-        return True
+        return outcome
 
+    skipped_count = 0
+    halted_reason: Optional[str] = None
+    link_db = db_path if db_path is not None else (ledger.DEFAULT_DB_PATH if run_callable is None else None)
+    link_conn: Optional[sqlite3.Connection] = None
+    lock_pid: Optional[int] = None
+    slot_rows: Dict[str, Dict[str, Any]] = {}
+
+    if link_db is not None and ordered_slots:
+        try:
+            link_conn = ledger.get_connection(link_db)
+        except sqlite3.Error:
+            if budget_usd is not None or suspend_on_missing_telemetry:
+                raise
+            link_conn = None
+        if link_conn is not None:
+            try:
+                lock_pid = acquire_campaign_lock(link_conn, manifest.campaign_id)
+                slot_rows = sync_campaign_slots(link_conn, manifest)
+            except Exception:
+                if lock_pid is not None:
+                    release_campaign_lock(link_conn, manifest.campaign_id, lock_pid)
+                link_conn.close()
+                raise
+
+    def _try_claim_slot(slot: CampaignSlot) -> Tuple[bool, Optional[str]]:
+        nonlocal skipped_count, halted_reason
+        if halted_reason is not None:
+            return False, None
+        if link_conn is None:
+            return True, None
+        attempt_id = f"{manifest.campaign_id}:{slot.slot_id}:{uuid.uuid4().hex[:8]}"
+        claimed, claim_reason = claim_campaign_slot(
+            link_conn,
+            manifest.campaign_id,
+            slot.slot_id,
+            attempt_id,
+            budget_usd=budget_usd,
+            slot_cap_usd=slot_cap_usd,
+        )
+        if claimed:
+            return True, attempt_id
+        if claim_reason == "budget_ceiling_reached":
+            halted_reason = "budget_ceiling_reached"
+            return False, None
+        skipped_count += 1
+        row_info = slot_rows.get(slot.slot_id)
+        if row_info is not None:
+            target_slot = slots_by_id[slot.slot_id]
+            target_slot.status = str(row_info["status"])
+            target_slot.execution_status = str(row_info["status"])
+            if row_info.get("run_id") is not None:
+                target_slot.run_id = row_info["run_id"]
+            if row_info.get("estimated_cost_usd") is not None:
+                target_slot.cost_usd = row_info["estimated_cost_usd"]
+            if row_info.get("error_message") is not None:
+                target_slot.error_message = row_info["error_message"]
+        return False, None
+
+    outcomes_by_id: Dict[str, Dict[str, Any]] = {}
     try:
-        if max_workers <= 1:
+        if max_workers == 1 or len(ordered_slots) <= 1:
             for slot in ordered_slots:
-                if not _run_one_slot(slot, state_conn):
+                ok, attempt_id = _try_claim_slot(slot)
+                if not ok:
+                    if halted_reason is not None:
+                        break
+                    continue
+                kind, res, err_msg = _invoke_slot(slot, attempt_id)
+                outcome = _record_slot_outcome(
+                    slot, kind, res, err_msg, link_conn, attempt_id=attempt_id
+                )
+                outcomes_by_id[slot.slot_id] = outcome
+                if (
+                    suspend_on_missing_telemetry
+                    and outcome["execution_status"] == "completed"
+                    and outcome.get("cost_usd") is None
+                ):
+                    halted_reason = "missing_telemetry"
                     break
         else:
-            # Group by task_id so arms of the same task run strictly in planned_order
-            # on a single worker, preventing cross-arm concurrency or cache races.
-            task_chains: Dict[str, List[CampaignSlot]] = {}
+            chains: Dict[Tuple[str, str], deque] = {}
             for slot in ordered_slots:
-                task_chains.setdefault(slot.task_id, []).append(slot)
-            ordered_chains = sorted(
-                task_chains.values(),
-                key=lambda chain: chain[0].planned_order,
+                chain_key = (slot.model, slot.task_id)
+                if chain_key not in chains:
+                    chains[chain_key] = deque()
+                chains[chain_key].append(slot)
+            ready_chains = deque(
+                sorted(chains.keys(), key=lambda ck: chains[ck][0].planned_order)
             )
 
-            def _run_task_chain(chain: List[CampaignSlot]) -> None:
-                for s in chain:
-                    if not _run_one_slot(s, None):
-                        break
+            worker_count = min(max_workers, len(chains))
+            with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                pending: Dict[Future, Tuple[Tuple[str, str], CampaignSlot, Optional[str]]] = {}
 
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                futures = [pool.submit(_run_task_chain, chain) for chain in ordered_chains]
-                for fut in futures:
-                    fut.result()
-            results.sort(key=lambda r: r["planned_order"])
+                def _fill_pool() -> None:
+                    while len(pending) < worker_count and ready_chains and halted_reason is None:
+                        ck = ready_chains.popleft()
+                        q = chains[ck]
+                        while q and halted_reason is None:
+                            candidate = q.popleft()
+                            ok, att_id = _try_claim_slot(candidate)
+                            if ok:
+                                pending[executor.submit(_invoke_slot, candidate, att_id)] = (ck, candidate, att_id)
+                                break
+                            if halted_reason is not None:
+                                break
+
+                _fill_pool()
+                while pending:
+                    done, _ = wait(pending.keys(), return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        chain_key, slot, att_id = pending.pop(fut)
+                        kind, res, err_msg = fut.result()
+                        outcome = _record_slot_outcome(
+                            slot, kind, res, err_msg, link_conn, attempt_id=att_id
+                        )
+                        outcomes_by_id[slot.slot_id] = outcome
+                        if (
+                            suspend_on_missing_telemetry
+                            and outcome["execution_status"] == "completed"
+                            and outcome.get("cost_usd") is None
+                            and halted_reason is None
+                        ):
+                            halted_reason = "missing_telemetry"
+                        if chains[chain_key] and halted_reason is None:
+                            ready_chains.append(chain_key)
+                    _fill_pool()
     finally:
-        if state_conn is not None:
-            if lock_pid is not None:
-                release_campaign_lock(state_conn, manifest.campaign_id, lock_pid)
-            state_conn.close()
+        if link_conn is not None:
+            try:
+                if lock_pid is not None:
+                    release_campaign_lock(link_conn, manifest.campaign_id, lock_pid)
+                link_conn.close()
+            except sqlite3.Error:
+                pass
+
+    results: List[Dict[str, Any]] = [
+        outcomes_by_id[s.slot_id] for s in ordered_slots if s.slot_id in outcomes_by_id
+    ]
+    status_counts: Dict[str, int] = {}
+    for outcome in results:
+        st = outcome["execution_status"]
+        status_counts[st] = status_counts.get(st, 0) + 1
 
     return {
         "manifest_id": manifest.campaign_id,
@@ -1253,14 +1288,78 @@ def _slot_has_valid_cost(slot: CampaignSlot) -> bool:
     return True
 
 
-def _evaluate_slot_eligibility(slot: CampaignSlot, capture_policy: str = "approved") -> Dict[str, Any]:
+def _evaluate_slot_eligibility(
+    slot: CampaignSlot,
+    capture_policy: str = "approved",
+    provenance: Optional[Dict[str, Any]] = None,
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Evaluate slot through shared ledger eligibility rules (Finding 1)."""
     run_dict = slot.to_ledger_run()
-    return ledger.evaluate_run_eligibility(run_dict, capture_policy=capture_policy)
+    return ledger.evaluate_run_eligibility(
+        run_dict,
+        capture_policy=capture_policy,
+        provenance=provenance,
+        evidence_cache=evidence_cache,
+    )
 
 
-def _is_slot_empirical_measured(slot: CampaignSlot, capture_policy: str = "approved") -> bool:
+def _precompute_slot_empirical_map(
+    slots: List[CampaignSlot],
+    capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    snapshot: Optional["ledger.LedgerSnapshot"] = None,
+) -> Dict[int, bool]:
+    """Precompute empirical-measured eligibility once per slot without repeated disk hashing."""
+    policy_norm = (capture_policy or "approved").lower()
+    use_snapshot = snapshot is not None and snapshot.capture_policy == policy_norm
+    if evidence_cache is None:
+        evidence_cache = {}
+    result: Dict[int, bool] = {}
+
+    for slot in slots:
+        sid = id(slot)
+        if sid in result:
+            continue
+        if slot.is_simulation or slot.source_kind != "live":
+            result[sid] = False
+            continue
+
+        prov = None
+        if use_snapshot and slot.run_id is not None:
+            raw_run = snapshot.get_run_by_id(slot.run_id)
+            if (
+                raw_run is not None
+                and str(raw_run.get("source_kind", "unknown")).lower() == str(slot.source_kind or "fixture").lower()
+                and str(raw_run.get("evidence_status", "unverified")).lower()
+                == str(slot.evidence_status or ("verified" if slot.status == "completed" else "unverified")).lower()
+                and bool(raw_run.get("is_simulation", 0)) == bool(slot.is_simulation)
+                and raw_run.get("evidence_ref") == slot.evidence_ref
+                and raw_run.get("evidence_hash") == slot.evidence_hash
+            ):
+                prov = snapshot.get_provenance_by_run_id(slot.run_id)
+
+        elig = _evaluate_slot_eligibility(
+            slot,
+            capture_policy=capture_policy,
+            provenance=prov,
+            evidence_cache=evidence_cache,
+        )
+        result[sid] = bool(elig.get("is_measurement_eligible") and elig.get("category") == "measured")
+
+    return result
+
+
+def _is_slot_empirical_measured(
+    slot: CampaignSlot,
+    capture_policy: str = "approved",
+    empirical_cache: Optional[Dict[int, bool]] = None,
+) -> bool:
     """Determine if a slot qualifies as an empirical measured run under shared ledger rules (Finding 1)."""
+    if empirical_cache is not None:
+        cached = empirical_cache.get(id(slot))
+        if cached is not None:
+            return cached
     if slot.is_simulation or slot.source_kind != "live":
         return False
     elig = _evaluate_slot_eligibility(slot, capture_policy=capture_policy)
@@ -1278,6 +1377,7 @@ def _compute_arm_metrics(
     arm_slots: List[CampaignSlot],
     empirical_only: bool = False,
     capture_policy: str = "approved",
+    empirical_cache: Optional[Dict[int, bool]] = None,
 ) -> Dict[str, Any]:
     """Compute decoupled correctness and cost metrics for a single arm (REP-03, REP-06, REP-07, Findings 1, 2 & 3)."""
     n_scheduled = len(arm_slots)
@@ -1330,13 +1430,15 @@ def _compute_arm_metrics(
 
     # 2. Cost completeness & eligibility (REP-07, Finding 1)
     if empirical_only:
+        if empirical_cache is None:
+            empirical_cache = _precompute_slot_empirical_map(arm_slots, capture_policy=capture_policy)
         cost_eligible_slots = [
             s for s in arm_slots
-            if _is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy)
+            if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
         ]
         cost_excluded_slots = [
             s for s in arm_slots
-            if not (_is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy))
+            if not (_is_slot_cost_eligible(s) and empirical_cache[id(s)])
         ]
     else:
         cost_eligible_slots = [s for s in arm_slots if _is_slot_cost_eligible(s)]
@@ -1346,7 +1448,7 @@ def _compute_arm_metrics(
     for s in cost_excluded_slots:
         if s.status != "completed":
             cost_exclusion_reasons.append(f"status_{s.status}")
-        elif empirical_only and not _is_slot_empirical_measured(s, capture_policy=capture_policy):
+        elif empirical_only and not empirical_cache[id(s)]:
             cost_exclusion_reasons.append("mixed_population_fixture_excluded")
         elif s.input_tokens is None or s.output_tokens is None:
             cost_exclusion_reasons.append("missing_usage_telemetry")
@@ -1376,15 +1478,15 @@ def _compute_arm_metrics(
     if empirical_only:
         executed_with_cost = [
             s for s in executed_slots
-            if _slot_has_valid_cost(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy)
+            if _slot_has_valid_cost(s) and empirical_cache[id(s)]
         ]
         executed_missing_cost = [
             s for s in executed_slots
-            if not (_slot_has_valid_cost(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy))
+            if not (_slot_has_valid_cost(s) and empirical_cache[id(s)])
         ]
         cost_eligible_passed = [
             s for s in passed_slots
-            if _is_slot_cost_eligible(s) and _is_slot_empirical_measured(s, capture_policy=capture_policy)
+            if _is_slot_cost_eligible(s) and empirical_cache[id(s)]
         ]
     else:
         executed_with_cost = [s for s in executed_slots if _slot_has_valid_cost(s)]
@@ -1449,6 +1551,7 @@ def _compute_savings_and_pairs(
     arms_summary: Dict[str, Any],
     empirical_only: bool = False,
     capture_policy: str = "approved",
+    empirical_cache: Optional[Dict[int, bool]] = None,
 ) -> Dict[str, Any]:
     """
     Compute savings, paired differences, and handle edge cases across all evaluated arms:
@@ -1457,6 +1560,8 @@ def _compute_savings_and_pairs(
     - Supports multi-arm comparisons (Arm A vs Arm B, Arm A vs Arm C).
     - Finding 1: When empirical_only is True, fixtures/simulations in mixed populations cannot enter empirical paired differences.
     """
+    if empirical_only and empirical_cache is None:
+        empirical_cache = _precompute_slot_empirical_map(slots, capture_policy=capture_policy)
     comparison_arms = [k for k in arms_summary.keys() if k != "baseline"]
     primary_gov_arm = "icm" if "icm" in comparison_arms else ("delegation" if "delegation" in comparison_arms else (comparison_arms[0] if comparison_arms else None))
 
@@ -1523,12 +1628,12 @@ def _compute_savings_and_pairs(
                 b_cost_ok = (
                     b_s is not None
                     and _is_slot_cost_eligible(b_s)
-                    and (not empirical_only or _is_slot_empirical_measured(b_s, capture_policy=capture_policy))
+                    and (not empirical_only or empirical_cache[id(b_s)])
                 )
                 g_cost_ok = (
                     g_s is not None
                     and _is_slot_cost_eligible(g_s)
-                    and (not empirical_only or _is_slot_empirical_measured(g_s, capture_policy=capture_policy))
+                    and (not empirical_only or empirical_cache[id(g_s)])
                 )
 
                 if (
@@ -1586,8 +1691,11 @@ def _compute_single_stratum_summary(
     stratum_slots: List[CampaignSlot],
     arms: List[str],
     capture_policy: str = "approved",
+    empirical_cache: Optional[Dict[int, bool]] = None,
 ) -> Dict[str, Any]:
     """Compute metrics for a homogenous stratum of slots."""
+    if empirical_cache is None:
+        empirical_cache = _precompute_slot_empirical_map(stratum_slots, capture_policy=capture_policy)
     total_scheduled = len(stratum_slots)
     completed_slots = [s for s in stratum_slots if s.status == "completed"]
     failed_slots = [s for s in stratum_slots if s.status == "failed"]
@@ -1598,7 +1706,10 @@ def _compute_single_stratum_summary(
     total_executed = len(completed_slots) + len(failed_slots) + len(timed_out_slots) + len(interrupted_slots)
 
     # Finding 1: Empirical measurement eligibility via shared ledger rules
-    empirical_measured_slots = [s for s in stratum_slots if _is_slot_empirical_measured(s, capture_policy=capture_policy)]
+    empirical_measured_slots = [
+        s for s in stratum_slots
+        if empirical_cache[id(s)]
+    ]
     has_measured_data = len(empirical_measured_slots) > 0
     is_demo_report = (not has_measured_data) and (total_executed > 0 or any(s.cost_usd is not None for s in stratum_slots))
 
@@ -1616,7 +1727,12 @@ def _compute_single_stratum_summary(
     scheduled_counts: Dict[str, int] = {}
     for arm in arms:
         arm_slots = [s for s in stratum_slots if s.arm == arm]
-        arm_res = _compute_arm_metrics(arm_slots, empirical_only=has_measured_data, capture_policy=capture_policy)
+        arm_res = _compute_arm_metrics(
+            arm_slots,
+            empirical_only=has_measured_data,
+            capture_policy=capture_policy,
+            empirical_cache=empirical_cache,
+        )
         arms_summary[arm] = arm_res
         sample_counts[arm] = arm_res["sample_count"]
         scheduled_counts[arm] = arm_res["n_scheduled"]
@@ -1632,7 +1748,13 @@ def _compute_single_stratum_summary(
     balance_status = "balanced" if is_balanced else "uneven"
 
     # Savings & paired differences
-    sp_res = _compute_savings_and_pairs(stratum_slots, arms_summary, empirical_only=has_measured_data, capture_policy=capture_policy)
+    sp_res = _compute_savings_and_pairs(
+        stratum_slots,
+        arms_summary,
+        empirical_only=has_measured_data,
+        capture_policy=capture_policy,
+        empirical_cache=empirical_cache,
+    )
 
     status = "completed" if has_measured_data else ("demo_report" if is_demo_report else "no_eligible_measured_runs")
     if total_scheduled == 0:
@@ -1674,6 +1796,8 @@ def generate_campaign_report(
     pooling_method: str = "macro_average",  # "macro_average" or "micro_sum"
     strict_manifest: bool = True,
     capture_policy: str = "approved",
+    evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    snapshot: Optional["ledger.LedgerSnapshot"] = None,
 ) -> Dict[str, Any]:
     """
     Generate comprehensive campaign report covering REP-02 through REP-10.
@@ -1712,6 +1836,11 @@ def generate_campaign_report(
     all_runs: List[Dict[str, Any]] = []
     if runs:
         all_runs = list(runs)
+    elif snapshot is not None:
+        if effective_cid:
+            all_runs = [dict(r) for r in snapshot.runs if r.get("manifest_id") == effective_cid]
+        else:
+            all_runs = [dict(r) for r in snapshot.runs]
     elif conn is not None or db_path is not None:
         db_conn = conn or ledger.get_connection(db_path)
         should_close = (conn is None)
@@ -1940,20 +2069,43 @@ def generate_campaign_report(
     cache_conditions_present = sorted(list(set(s.cache_condition for s in active_slots)))
     has_multiple_strata = (len(cache_conditions_present) > 1)
 
+    # Precompute empirical eligibility once per slot (reusing snapshot provenance when available)
+    empirical_cache = _precompute_slot_empirical_map(
+        active_slots,
+        capture_policy=capture_policy,
+        evidence_cache=evidence_cache,
+        snapshot=snapshot,
+    )
+
     # 3. Stratified reporting (REP-09: Cold and warm conditions reported separately)
     strata_reports: Dict[str, Any] = {}
     for cond in cache_conditions_present:
         c_slots = [s for s in active_slots if s.cache_condition == cond]
-        strata_reports[cond] = _compute_single_stratum_summary(c_slots, arms, capture_policy=capture_policy)
+        strata_reports[cond] = _compute_single_stratum_summary(
+            c_slots,
+            arms,
+            capture_policy=capture_policy,
+            empirical_cache=empirical_cache,
+        )
 
     # 4. Task-level breakdown (REP-10: Large and small tasks coexist)
     by_task: Dict[str, Any] = {}
     for tid in tasks:
         t_slots = [s for s in active_slots if s.task_id == tid]
-        by_task[tid] = _compute_single_stratum_summary(t_slots, arms, capture_policy=capture_policy)
+        by_task[tid] = _compute_single_stratum_summary(
+            t_slots,
+            arms,
+            capture_policy=capture_policy,
+            empirical_cache=empirical_cache,
+        )
 
     # 5. Pooled summary with explicit pooling method (REP-10)
-    overall_summary = _compute_single_stratum_summary(active_slots, arms, capture_policy=capture_policy)
+    overall_summary = _compute_single_stratum_summary(
+        active_slots,
+        arms,
+        capture_policy=capture_policy,
+        empirical_cache=empirical_cache,
+    )
 
     # If macro_average requested, average per-task means for pooled summary
     if pooling_method == "macro_average" and len(tasks) > 1:
@@ -1985,6 +2137,7 @@ def generate_campaign_report(
             macro_arms,
             empirical_only=overall_summary["has_measured_data"],
             capture_policy=capture_policy,
+            empirical_cache=empirical_cache,
         )
         overall_summary["savings"] = sp_macro["savings"]
 
@@ -2294,7 +2447,10 @@ def compute_quality_ci(
     """
     dimensions = ["correctness", "engineering", "maintainability", "process", "design", "normalized_pct"]
     results: Dict[str, Any] = {}
+    if iterations < 1:
+        raise ValueError("iterations must be positive")
     rng = random.Random(seed)
+    choices = rng.choices
 
     for dim in dimensions:
         deltas: List[float] = []
@@ -2314,10 +2470,7 @@ def compute_quality_ci(
             continue
 
         mean_delta = round(sum(deltas) / n, 3)
-        boot_means: List[float] = []
-        for _ in range(iterations):
-            sample = [rng.choice(deltas) for _ in range(n)]
-            boot_means.append(sum(sample) / n)
+        boot_means = [sum(choices(deltas, k=n)) / n for _ in range(iterations)]
         boot_means.sort()
 
         low_idx = int(math.floor(0.025 * (iterations - 1)))
@@ -2372,10 +2525,11 @@ def main() -> None:
     exec_parser.add_argument("--dry-run", action="store_true", help="Print ordered execution plan without any provider calls")
     exec_parser.add_argument("--cli", default="agy", help="CLI executable for live runs (default: agy)")
     exec_parser.add_argument("--timeout", type=int, default=180, help="Timeout seconds per run (default: 180)")
+    exec_parser.add_argument("--max-workers", type=int, default=1, help="Maximum concurrent disjoint (model, task_id) chains (default: 1)")
+    exec_parser.add_argument("--workers", type=int, default=None, help="Alias for --max-workers")
     exec_parser.add_argument("--budget-usd", type=float, default=None, help="Conservative campaign spend circuit breaker ceiling in USD")
     exec_parser.add_argument("--slot-cap-usd", type=float, default=0.50, help="Per-slot conservative spend reservation in USD (default: 0.50)")
     exec_parser.add_argument("--suspend-on-missing-telemetry", action="store_true", help="Halt campaign if a completed slot reports no cost_usd")
-    exec_parser.add_argument("--workers", type=int, default=1, help="Max concurrent workers across disjoint task chains (default: 1)")
 
     # Command: report
     report_parser = subparsers.add_parser("report", help="Generate campaign report from manifest or database")
@@ -2416,10 +2570,10 @@ def main() -> None:
                 dry_run=args.dry_run,
                 cli_cmd=args.cli,
                 timeout_seconds=args.timeout,
+                max_workers=args.workers if args.workers is not None else args.max_workers,
                 budget_usd=args.budget_usd,
                 slot_cap_usd=args.slot_cap_usd,
                 suspend_on_missing_telemetry=args.suspend_on_missing_telemetry,
-                workers=args.workers,
             )
         except ValueError as exc:
             print(f"✗ {exc}", file=sys.stderr)

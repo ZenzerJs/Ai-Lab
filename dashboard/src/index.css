@@ -7,14 +7,18 @@
   --canvas: #f5f6fa;
   --paper: #fff;
   --ink: #192238;
-  --muted: #647087;
+  --muted: #525d73;
+  --muted-on-dark: #9aa8c2;
   --subtle: #eff1f6;
   --line: #e5e8f0;
+  --control-border: #7a8499;
+  --control-border-hover: #525d73;
   --night: #182137;
   --iris: #6955d8;
   --iris-dark: #5541bc;
+  --iris-muted: #5b4c82;
   --iris-soft: #eeeafb;
-  --sea: #167a68;
+  --sea: #126959;
   --sea-soft: #e9f5ef;
   --rust: #ab5039;
   --amber: #8a5c1d;
@@ -137,13 +141,25 @@ button:disabled {
   outline-offset: 2px;
 }
 input,
-select {
+select,
+textarea {
   min-height: 44px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   color: var(--ink);
   background: var(--paper);
   caret-color: var(--iris);
+  transition: border-color 180ms ease;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--control-border-hover);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--iris);
 }
 select {
   padding: 9px 34px 9px 12px;
@@ -1138,6 +1154,7 @@ code {
   margin: 14px 0 20px;
 }
 .table-scroll {
+  position: relative;
   overflow-x: auto;
   max-width: 100%;
   overscroll-behavior-x: contain;
@@ -1150,7 +1167,7 @@ code {
 }
 .data-table thead {
   background: #f9fafd;
-  color: #6b758b;
+  color: var(--muted);
   font-size: 12px;
 }
 .data-table th {
@@ -1280,7 +1297,7 @@ code {
   border-radius: 10px;
 }
 .segmented-control button {
-  color: #647087;
+  color: var(--muted);
   background: transparent;
   min-height: 44px;
   padding: 6px 16px;
@@ -1289,7 +1306,8 @@ code {
   white-space: nowrap;
   font-weight: 600;
 }
-.segmented-control button[aria-pressed="true"] {
+.segmented-control button[aria-pressed="true"],
+.segmented-control button[aria-selected="true"] {
   background: var(--paper);
   color: var(--iris);
   box-shadow: 0 1px 4px #24294410;
@@ -1492,7 +1510,7 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #897aaf;
+  color: var(--iris-muted);
   width: 100%;
   margin-bottom: 26px;
 }
@@ -1764,6 +1782,11 @@ code {
 @media (max-width: 767px) {
   body {
     font-size: 16px;
+  }
+  .button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
   }
   .lab-main {
     padding: 28px 20px 36px;
@@ -2214,5 +2237,22 @@ code {
       background-color 120ms ease,
       border-color 120ms ease,
       color 120ms ease;
+  }
+  input,
+  select,
+  textarea {
+    transition: border-color 120ms ease;
+  }
+}
+@media (forced-colors: active) {
+  input,
+  select,
+  textarea {
+    border-color: ButtonText;
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline-color: Highlight;
   }
 }

@@ -14,7 +14,6 @@ manual import adapters:
 """
 
 import argparse
-import copy
 from contextlib import contextmanager
 import dataclasses
 import difflib
@@ -32,11 +31,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -50,10 +50,10 @@ WORKSPACE_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import stat
-import ledger
-import pricing
-from complexity_router import (
+import stat  # noqa: E402
+import ledger  # noqa: E402
+import pricing  # noqa: E402
+from complexity_router import (  # noqa: E402
     ICM_LITE,
     ICM_STAGED,
     ICM_V2,
@@ -67,7 +67,6 @@ from complexity_router import (
     count_ast_symbols,
     extract_ast_symbol_spans,
     resolve_contract_metadata,
-    resolve_mode,
 )
 
 DEVIN_API_BASE_URL = "https://api.devin.ai"
@@ -1279,8 +1278,8 @@ class OfflineExecutionAdapter:
             if self.fixtures_path.exists():
                 lines = self.fixtures_path.read_text(encoding="utf-8").splitlines()
                 events = []
-                for l in lines:
-                    l_str = l.strip()
+                for line in lines:
+                    l_str = line.strip()
                     if not l_str:
                         continue
                     try:
@@ -1474,15 +1473,17 @@ def _persist_run_lifecycle_events(
     phase1_tool_count: Optional[int] = None,
 ) -> None:
     """Persist start, tool transitions, context_reset, verify, scope telemetry, and rollback events to SQLite."""
+    events: List[Dict[str, Any]] = []
     seq = 1
-    ledger.record_run_event(
-        run_id=run_id,
-        seq=seq,
-        phase="start",
-        status="started",
-        diff_hash=pre_hash,
-        timestamp=start_ts,
-        conn=conn,
+    events.append(
+        {
+            "run_id": run_id,
+            "seq": seq,
+            "phase": "start",
+            "status": "started",
+            "diff_hash": pre_hash,
+            "timestamp": start_ts,
+        }
     )
     split_idx = (
         len(tool_events)
@@ -1491,79 +1492,86 @@ def _persist_run_lifecycle_events(
     )
     for ev in tool_events[:split_idx]:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase=str(ev.get("phase") or "tool"),
-            status=str(ev.get("status") or "DONE"),
-            tool_name=ev.get("tool_name"),
-            target_path=ev.get("target_path"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": str(ev.get("phase") or "tool"),
+                "status": str(ev.get("status") or "DONE"),
+                "tool_name": ev.get("tool_name"),
+                "target_path": ev.get("target_path"),
+            }
         )
     if context_reset is not None:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="context_reset",
-            status=str(context_reset.get("status") or "DONE"),
-            tool_name=str(context_reset.get("tool_name") or "context_reset"),
-            target_path=context_reset.get("target_path"),
-            diff_hash=context_reset.get("diff_hash"),
-            rollback_ref=context_reset.get("rollback_ref"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "context_reset",
+                "status": str(context_reset.get("status") or "DONE"),
+                "tool_name": str(context_reset.get("tool_name") or "context_reset"),
+                "target_path": context_reset.get("target_path"),
+                "diff_hash": context_reset.get("diff_hash"),
+                "rollback_ref": context_reset.get("rollback_ref"),
+            }
         )
     for ev in tool_events[split_idx:]:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase=str(ev.get("phase") or "tool"),
-            status=str(ev.get("status") or "DONE"),
-            tool_name=ev.get("tool_name"),
-            target_path=ev.get("target_path"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": str(ev.get("phase") or "tool"),
+                "status": str(ev.get("status") or "DONE"),
+                "tool_name": ev.get("tool_name"),
+                "target_path": ev.get("target_path"),
+            }
         )
     if verif_status != "not_run":
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="verify",
-            status=verif_status,
-            diff_hash=post_hash,
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "verify",
+                "status": verif_status,
+                "diff_hash": post_hash,
+            }
         )
     if scope is not None:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="scope",
-            status="scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
-            target_path=json.dumps(
-                {
-                    "files_touched": scope.get("files_touched"),
-                    "lines_touched": scope.get("lines_touched"),
-                    "declared_files": scope.get("declared_files"),
-                    "loc_source": scope.get("loc_source"),
-                    "declared_scope": scope.get("declared_scope"),
-                    "actual_scope": scope.get("actual_scope"),
-                }
-            ),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "scope",
+                "status": "scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
+                "target_path": json.dumps(
+                    {
+                        "files_touched": scope.get("files_touched"),
+                        "lines_touched": scope.get("lines_touched"),
+                        "declared_files": scope.get("declared_files"),
+                        "loc_source": scope.get("loc_source"),
+                        "declared_scope": scope.get("declared_scope"),
+                        "actual_scope": scope.get("actual_scope"),
+                    }
+                ),
+            }
         )
     if rolled_back:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="rollback",
-            status="rolled_back",
-            diff_hash=restored_hash,
-            rollback_ref=pre_hash,
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "rollback",
+                "status": "rolled_back",
+                "diff_hash": restored_hash,
+                "rollback_ref": pre_hash,
+            }
         )
+    ledger.record_run_events(events, conn=conn)
 
 
 def execute_run_with_lifecycle(
@@ -1995,18 +2003,23 @@ def _build_live_prompt(instructions_text: str, arm: str, workspace: Optional[Pat
     )
 
 
-def _extract_partial_step_usage(lines: List[str]) -> Optional[Dict[str, Optional[int]]]:
+def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Optional[int]]]:
     """Sum per-step agent_response usages when a live stream lacks a final result event."""
     steps: Dict[Any, Dict[str, Any]] = {}
     for raw in lines:
-        s = raw.strip()
-        if not s:
-            continue
-        try:
-            ev = json.loads(s)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(ev, dict) and ev.get("event") == "step_update":
+        if isinstance(raw, dict):
+            ev = raw
+        else:
+            s = str(raw).strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+        if ev.get("event") == "step_update":
             su = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
             idx = su.get("step_index")
             if idx is not None:
@@ -2047,7 +2060,7 @@ _INFRA_ERROR_SIGNALS = (
 
 
 def _resolve_cli_binary(cli_cmd: str) -> str:
-    """Resolve the CLI executable path, checking default Windows agy and gemini.cmd locations."""
+    """Resolve a supported CLI executable path, checking Windows agy and gemini.cmd locations."""
     if _is_gemini_cli(cli_cmd) and os.name == "nt" and not os.path.exists(cli_cmd):
         resolved = shutil.which("gemini.cmd") or shutil.which(cli_cmd)
         if resolved:
@@ -2060,13 +2073,15 @@ def _resolve_cli_binary(cli_cmd: str) -> str:
 
 
 def _is_codex_cli(cmd_bin: str) -> bool:
-    """Return whether a CLI path names OpenAI Codex."""
-    return Path(cmd_bin).stem.lower() == "codex"
+    """Return True if cmd_bin invokes the OpenAI Codex CLI (including .cmd/.ps1 shims)."""
+    basename = re.split(r"[/\\]", str(cmd_bin))[-1]
+    return Path(basename).stem.lower() == "codex"
 
 
 def _is_gemini_cli(cmd_bin: str) -> bool:
-    """Return whether a CLI path names Google Gemini CLI."""
-    return Path(cmd_bin).stem.lower() == "gemini"
+    """Return True if cmd_bin invokes the Google Gemini CLI (including .cmd/.ps1 shims)."""
+    basename = re.split(r"[/\\]", str(cmd_bin))[-1]
+    return Path(basename).stem.lower() == "gemini"
 
 
 def _resolve_gemini_node_argv(cmd_bin: str) -> List[str]:
@@ -2113,46 +2128,53 @@ def _build_cli_command(
     ]
 
 
-def _normalize_codex_events(lines: List[str]) -> List[str]:
-    """Map Codex exec JSONL usage events to the common ledger telemetry schema."""
-    normalized: List[str] = []
+def _normalize_codex_events(lines: Sequence[Any]) -> List[Dict[str, Any]]:
+    """Map Codex exec JSONL events to the common ledger telemetry schema.
+
+    Raw Codex events are retained in evidence. Cached input is reported as a
+    subset of total input, matching OpenAI pricing semantics in the ledger.
+    """
+    normalized: List[Dict[str, Any]] = []
     turn_number = 0
     final_usage: Optional[Dict[str, Any]] = None
     for raw in lines:
-        try:
-            event = json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if not isinstance(event, dict):
-            continue
-        if event.get("type") == "turn.started":
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+        event_type = event.get("type")
+        if event_type == "turn.started":
             turn_number += 1
-        elif event.get("type") == "turn.completed":
+        elif event_type == "turn.completed":
             turn_number = max(1, turn_number)
             usage = event.get("usage")
             if not isinstance(usage, dict):
                 continue
+            input_tokens = usage.get("input_tokens")
+            output_tokens = usage.get("output_tokens")
             cached = usage.get("cached_input_tokens")
             mapped_usage = {
-                "input_tokens": usage.get("input_tokens"),
-                "output_tokens": usage.get("output_tokens"),
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
                 "cache_read_tokens": cached,
                 "thinking_tokens": usage.get("reasoning_output_tokens"),
             }
-            # OpenAI cached input is a subset of input_tokens. Preserve that
-            # basis for the gpt-6-luna price card's subset cache accounting.
-            normalized.append(json.dumps({
-                "type": "turn", "turn": turn_number, "usage": mapped_usage,
-            }))
+            # OpenAI pricing uses cache_read_tokens as a subset of input_tokens.
+            normalized.append({"type": "turn", "turn": turn_number, "usage": mapped_usage})
             final_usage = mapped_usage
     if final_usage is not None:
-        normalized.append(json.dumps({
+        normalized.append({
             "type": "run_complete", "usage": final_usage, "num_turns": turn_number,
-        }))
+        })
     return normalized
 
 
-def _normalize_gemini_events(lines: List[str]) -> List[str]:
+def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
     """Map Gemini CLI stream-json result stats to the common ledger separate schema."""
     def _is_int(value: Any) -> bool:
         return isinstance(value, int) and not isinstance(value, bool)
@@ -2162,12 +2184,15 @@ def _normalize_gemini_events(lines: List[str]) -> List[str]:
     final_event: Optional[Dict[str, Any]] = None
 
     for raw in lines:
-        try:
-            event = json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if not isinstance(event, dict):
-            continue
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
 
         ev_type = event.get("type")
         if ev_type == "tool_use":
@@ -2224,22 +2249,25 @@ def _normalize_gemini_events(lines: List[str]) -> List[str]:
     return [json.dumps(final_event)] if final_event is not None else []
 
 
-def _extract_resolved_model(lines: List[str]) -> Optional[str]:
+def _extract_resolved_model(lines: Sequence[Any]) -> Optional[str]:
     """Extract the provider-reported resolved model identifier from NDJSON output."""
     init_model: Optional[str] = None
     stats_model: Optional[str] = None
     generic_model: Optional[str] = None
 
     for raw in lines:
-        s = raw.strip()
-        if not s:
-            continue
-        try:
-            ev = json.loads(s)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if not isinstance(ev, dict):
-            continue
+        if isinstance(raw, dict):
+            ev = raw
+        else:
+            s = str(raw).strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(ev, dict):
+                continue
 
         ev_type = str(ev.get("type") or ev.get("event") or "").lower()
         if ev_type == "init":
@@ -2263,8 +2291,6 @@ def _extract_resolved_model(lines: List[str]) -> Optional[str]:
                 generic_model = m.strip()
 
     return stats_model or init_model or generic_model
-
-
 def _resolve_evidence_ref(evidence_file: Path) -> str:
     """Return a workspace-relative POSIX path when inside WORKSPACE_ROOT, else str(path)."""
     try:
@@ -2307,6 +2333,7 @@ def _extract_phase1_plan_text(
 ) -> Tuple[str, bool]:
     """Extract compact plan text from Phase 1 NDJSON and cap at ``max_chars``."""
     result_response: Optional[str] = None
+    codex_response: Optional[str] = None
     text_deltas: List[str] = []
     direct_contents: List[str] = []
     dedup_steps: Dict[Any, Dict[str, Any]] = {}
@@ -2365,9 +2392,19 @@ def _extract_phase1_plan_text(
                 c = _extract_content_text(ev.get("content") if "content" in ev else ev.get("response"))
                 if c:
                     direct_contents.append(c)
+        elif ev_type == "item.completed":
+            item = ev.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                msg_text = item.get("text")
+                if not isinstance(msg_text, str) or not msg_text.strip():
+                    msg_text = _extract_content_text(item.get("content"))
+                if msg_text.strip():
+                    codex_response = msg_text
 
     if result_response is not None:
         plan_text = result_response
+    elif codex_response is not None:
+        plan_text = codex_response
     elif text_deltas:
         plan_text = "".join(text_deltas)
     else:
@@ -2384,7 +2421,7 @@ def _extract_phase1_plan_text(
     return plan_text, False
 
 
-def _extract_phase_context_metrics(lines: List[str]) -> Tuple[Optional[int], List[int]]:
+def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int], List[int]]:
     """Return ``(initial_context_tokens, turn2_plus_fresh_inputs)`` from agent_response steps."""
     raw_lines = ledger._iter_ndjson_lines(lines)
     ordered_steps = ledger._deduplicate_step_updates(raw_lines)
@@ -2486,52 +2523,42 @@ def _invoke_cli_phase(
     evidence_ref = _resolve_evidence_ref(evidence_file)
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
+    parsed_events, parse_error = ledger.parse_ndjson_events(stdout_lines)
     if _is_codex_cli(cmd_bin):
-        telemetry_lines = _normalize_codex_events(stdout_lines)
         adapter_name: Optional[str] = "subset"
+        telemetry_events: Sequence[Any] = _normalize_codex_events(parsed_events)
     elif _is_gemini_cli(cmd_bin):
-        telemetry_lines = _normalize_gemini_events(stdout_lines)
         adapter_name = "separate"
+        telemetry_events = _normalize_gemini_events(parsed_events)
     else:
-        telemetry_lines = stdout_lines
         adapter_name = None
+        telemetry_events = parsed_events
     cost_status: Optional[str] = None
-    try:
-        parsed = ledger.validate_and_parse_telemetry(
-            telemetry_lines, adapter_name=adapter_name,
-        )
-    except ledger.TelemetryValidationError:
-        valid_lines = []
-        for raw in telemetry_lines:
-            s = raw.strip()
-            if not s:
-                continue
-            try:
-                obj = json.loads(s)
-                if isinstance(obj, dict):
-                    valid_lines.append(s)
-            except json.JSONDecodeError:
-                continue
-        parsed = ledger.validate_and_parse_telemetry(valid_lines, adapter_name=adapter_name)
+    parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
+    if adapter_name is None and parse_error is not None:
         if "partial_telemetry" not in phase_exclusions:
             phase_exclusions.append("partial_telemetry")
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
     if not parsed["has_usage"] and execution_status in ("timed_out", "failed"):
-        partial_u = _extract_partial_step_usage(telemetry_lines)
+        partial_u = _extract_partial_step_usage(telemetry_events)
         if partial_u is not None:
             usage = partial_u
             cost_status = "incomplete"
             if "partial_telemetry" not in phase_exclusions:
                 phase_exclusions.append("partial_telemetry")
 
-    tool_metrics = ledger.extract_ndjson_tool_metrics(stdout_lines)
+    tool_metrics = (
+        parsed["tool_metrics"]
+        if adapter_name is None
+        else ledger.extract_ndjson_tool_metrics(parsed_events)
+    )
     cache_diagnostics = ledger.extract_ndjson_cache_diagnostics(
-        stdout_lines,
+        parsed_events,
         tool_calls_count=tool_metrics["tool_calls_count"],
     )
-    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(stdout_lines)
+    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(parsed_events)
     duration_seconds = parsed["duration_seconds"] if parsed["duration_seconds"] > 0 else wall_duration
     num_turns = parsed["num_turns"]
 
@@ -2793,7 +2820,7 @@ def _run_staged_two_phase(
     acus_consumed: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run two-session icm_staged (Phase 1 read-only plan -> fresh-context Phase 2 exec)."""
-    ts = int(start_epoch)
+    ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
     exclusion_reasons: List[str] = []
 
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
@@ -2975,7 +3002,7 @@ def run_benchmark_live(
     instructions_text = instructions_path.read_text(encoding="utf-8")
 
     evaluator = ProtectedEvaluator(evaluator_dir)
-    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}"
+    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
     workspace = WorkspaceManager.prepare_arm_workspace(
         snapshot_dir=snapshot_dir,
         arm=arm,
@@ -3039,7 +3066,7 @@ def run_benchmark_live(
                 prompt = _build_live_prompt(instructions_text, arm, workspace=snapshot_dir)
             else:
                 prompt = build_mode_prompt(instructions_text, arm, workspace=snapshot_dir)
-            evidence_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{int(start_epoch)}.ndjson"
+            evidence_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{int(start_epoch)}_{uuid.uuid4().hex}.ndjson"
             exec_bundle = _invoke_cli_phase_with_infra_retry(
                 cmd_bin=cmd_bin,
                 prompt=prompt,

@@ -2,7 +2,6 @@ import hashlib
 import json
 import sqlite3
 from pathlib import Path
-import pytest
 
 import ledger
 import build_data
@@ -104,7 +103,7 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 
     # Get ledger report
     cum_ledger = ledger.cumulative_savings(conn=conn)
-    task_ledger = ledger.task_summary("EXP-MEASURED", conn=conn)
+    ledger.task_summary("EXP-MEASURED", conn=conn)
 
     # Get export payload
     payload = build_data.build_data_payload(db_path=db_file)
@@ -116,7 +115,8 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
     assert len(payload["runs"]) == 5
 
     # Verify cumulative financial metrics agreement
-    assert payload["cumulative"]["has_measured_data"] == cum_ledger["has_measured_data"] == True
+    assert payload["cumulative"]["has_measured_data"] is True
+    assert cum_ledger["has_measured_data"] is True
     assert payload["cumulative"]["total_baseline_cost_usd"] == cum_ledger["total_baseline_cost_usd"]
     assert payload["cumulative"]["total_icm_cost_usd"] == cum_ledger["total_icm_cost_usd"]
     assert payload["cumulative"]["cumulative_savings_usd"] == cum_ledger["cumulative_savings_usd"]
@@ -139,19 +139,23 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 def test_exp_02_export_redacts_private_paths_and_secrets(tmp_path: Path):
     """
     EXP-02: Put sentinel secrets and private paths in raw evidence and notes.
-    Expected: Public export omits them.
+    Expected: Public export (build_data_payload, export_data, and nested string keys) omits all 7 patterns.
     """
     db_file = tmp_path / "exp02.db"
     conn = ledger.get_connection(db_file)
     ledger.seed_pricing(conn=conn)
 
     secret_key = "sk-live_99887766554433221100998877665544"
+    openai_proj_key = "sk-proj-99887766554433221100998877665544"
     github_token = "ghp_1234567890abcdef1234567890abcdef12345678"
+    github_pat = "github_pat_" + ("a1B2c3D4e5" * 5)
     google_key = "AIzaSyDa94_SampleValidGeminiKeySecret12345"
     anthropic_key = "sk-ant-api03-abcdef1234567890abcdef12345678"
+    generic_kv_secret = "super_secret_value_42"
     win_path = r"C:\Users\AliceSmith\Confidential\evidence.ndjson"
     win_fwd_path = "C:/Users/CarolDanvers/evidence2.ndjson"
     unix_path = "/home/bobjones/sensitive/run_trace.ndjson"
+    macos_path = "/Users/diana_prince/private/trace.ndjson"
 
     ledger.record_run(
         task_id="EXP-SEC-01",
@@ -164,31 +168,153 @@ def test_exp_02_export_redacts_private_paths_and_secrets(tmp_path: Path):
         source_kind="live",
         evidence_status="verified",
         evidence_ref=win_path,
-        notes=f"Authorized with token: {github_token} and secret: {secret_key} and google: {google_key} and anthropic: {anthropic_key} on {unix_path} and {win_fwd_path}",
+        notes=(
+            f"Authorized with token: {github_token} and pat {github_pat} "
+            f"and secret: {secret_key} and proj {openai_proj_key} "
+            f"and api_key={generic_kv_secret} "
+            f"and google: {google_key} and anthropic: {anthropic_key} "
+            f"on {unix_path}, {macos_path}, and {win_fwd_path}"
+        ),
         conn=conn,
     )
 
     payload = build_data.build_data_payload(db_path=db_file)
+    out_file = tmp_path / "data.json"
+    build_data.export_data(output_file=out_file, db_path=db_file)
+    exported_text = out_file.read_text(encoding="utf-8")
 
     # Convert entire export payload to string to scan for leaked strings across all nested structures (Finding 3)
-    dumped = json.dumps(payload)
+    for dumped in (json.dumps(payload), exported_text):
+        # 1. Private username paths must NOT be present
+        assert "AliceSmith" not in dumped
+        assert "bobjones" not in dumped
+        assert "CarolDanvers" not in dumped
+        assert "diana_prince" not in dumped
+        assert r"C:\Users\AliceSmith" not in dumped
+        assert "C:/Users/CarolDanvers" not in dumped
+        assert "/home/bobjones" not in dumped
+        assert "/Users/diana_prince" not in dumped
 
-    # 1. Private username paths must NOT be present
-    assert "AliceSmith" not in dumped
-    assert "bobjones" not in dumped
-    assert "CarolDanvers" not in dumped
-    assert r"C:\Users\AliceSmith" not in dumped
-    assert "C:/Users/CarolDanvers" not in dumped
-    assert "/home/bobjones" not in dumped
+        # 2. All 7 secret patterns must be redacted
+        assert secret_key not in dumped
+        assert openai_proj_key not in dumped
+        assert github_token not in dumped
+        assert github_pat not in dumped
+        assert google_key not in dumped
+        assert anthropic_key not in dumped
+        assert generic_kv_secret not in dumped
+        assert "[REDACTED_SECRET]" in dumped
 
-    # 2. Secrets must be redacted
-    assert secret_key not in dumped
-    assert github_token not in dumped
-    assert google_key not in dumped
-    assert anthropic_key not in dumped
-    assert "[REDACTED_SECRET]" in dumped
+    # 3. Nested string dictionary keys are sanitized without mutating shared containers
+    unchanged_child = {"safe_key": "safe_value", "items": ["ok", 42]}
+    nested_input = {
+        "unchanged": unchanged_child,
+        f"/home/bobjones/key_{github_token}": [
+            {f"api_key={generic_kv_secret}": f"{macos_path} {google_key} {anthropic_key} {openai_proj_key} {github_pat}"},
+            win_path,
+        ],
+    }
+    nested_snapshot = json.dumps(nested_input)
+    sanitized_nested = build_data.sanitize_export_payload(nested_input)
+    sanitized_dumped = json.dumps(sanitized_nested)
+
+    # Original input must not be mutated
+    assert json.dumps(nested_input) == nested_snapshot
+    # Unchanged subtree is returned without copying
+    assert sanitized_nested["unchanged"] is unchanged_child
+    assert sanitized_nested["unchanged"]["items"] is unchanged_child["items"]
+    # Secrets and paths in both nested keys and values are redacted
+    for leaked in (
+        "bobjones",
+        "diana_prince",
+        "AliceSmith",
+        github_token,
+        github_pat,
+        generic_kv_secret,
+        google_key,
+        anthropic_key,
+        openai_proj_key,
+    ):
+        assert leaked not in sanitized_dumped
+
+    # 4. Exact 5-char generic secret boundary is still redacted
+    assert build_data.sanitize_export_text("key=x") == "[REDACTED_SECRET]"
+    assert build_data.sanitize_export_text("ok") == "ok"
 
     conn.close()
+
+
+def test_export_data_skips_full_json_rescan_and_memoizes_strings(tmp_path: Path, monkeypatch):
+    """
+    Regression test: export_data must not pass raw_json to sanitize_export_text,
+    sanitize_export_payload must scan each distinct string at most once, and
+    build_data_payload must reuse LedgerSnapshot pre-sanitized run fields.
+    """
+    db_file = tmp_path / "exp_memo.db"
+    conn = ledger.get_connection(db_file)
+    ledger.seed_pricing(conn=conn)
+
+    for idx in range(1, 5):
+        ledger.record_run(
+            task_id="EXP-MEMO-01",
+            arm="baseline" if idx % 2 else "icm",
+            model="gemini-2.5-pro",
+            run_index=idx,
+            timestamp="2026-09-10T12:00:00Z",
+            input_tokens=10_000,
+            output_tokens=1_000,
+            source_kind="live",
+            evidence_status="verified",
+            evidence_ref=f"/home/user/run_{idx}.ndjson",
+            notes="shared repeated note across runs",
+            conn=conn,
+        )
+    conn.close()
+
+    # 1. Verify sanitize_export_payload scans each distinct string once
+    payload_calls = []
+    orig_build_sanitize = build_data.sanitize_export_text
+
+    def tracking_build_sanitize(text):
+        payload_calls.append(text)
+        return orig_build_sanitize(text)
+
+    monkeypatch.setattr(build_data, "sanitize_export_text", tracking_build_sanitize)
+    sample = {
+        "repeated_key": ["same_value", "same_value", "other_value"],
+        "nested": [
+            {"repeated_key": "same_value"},
+            {"repeated_key": "same_value"},
+        ],
+    }
+    build_data.sanitize_export_payload(sample)
+    assert len(payload_calls) == len(set(payload_calls))
+    assert payload_calls.count("same_value") == 1
+    assert payload_calls.count("repeated_key") == 1
+
+    # 2. Verify export_data does not sanitize raw_json and passes pre_sanitized to to_public_run
+    payload_calls.clear()
+    to_public_pre_sanitized = []
+    orig_to_public_run = ledger.to_public_run
+
+    def tracking_to_public_run(run, sanitize=True, pre_sanitized=None):
+        to_public_pre_sanitized.append(pre_sanitized)
+        return orig_to_public_run(run, sanitize=sanitize, pre_sanitized=pre_sanitized)
+
+    monkeypatch.setattr(ledger, "to_public_run", tracking_to_public_run)
+
+    out_file = tmp_path / "memo_data.json"
+    build_data.export_data(output_file=out_file, db_path=db_file)
+    exported_json = out_file.read_text(encoding="utf-8")
+
+    # raw_json must never be passed to sanitize_export_text
+    assert exported_json not in payload_calls
+    assert not any(isinstance(s, str) and s.startswith('{"schema_version":') for s in payload_calls)
+    # Within export_data's sanitize_export_payload pass, every distinct string is scanned once
+    assert len(payload_calls) == len(set(payload_calls))
+    # Every run in build_data_payload reused LedgerSnapshot pre-sanitized fields
+    assert len(to_public_pre_sanitized) >= 4
+    assert all(ps is not None for ps in to_public_pre_sanitized)
 
 
 def test_rep_04_honest_empty_state_when_zero_measured_runs(tmp_path: Path):
@@ -1040,4 +1166,84 @@ def test_iteration_lineage_empty_placeholder_and_secret_redaction(tmp_path: Path
     assert "[REDACTED_SECRET]" in dumped
 
 
+def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
+    """export_data writes compact JSON and omits cumulative.tasks and campaign.all_attempts."""
+    db_file = tmp_path / "compact_export.db"
+    conn = ledger.get_connection(db_file)
+    ledger.seed_pricing(conn=conn)
 
+    ev_file = tmp_path / "compact_ev.ndjson"
+    ev_file.write_text('{"event": "start"}\n{"event": "complete"}\n', encoding="utf-8")
+    ev_hash = hashlib.sha256(ev_file.read_bytes()).hexdigest()
+
+    for arm, inp, out in (("baseline", 10_000, 1_000), ("icm", 5_000, 500)):
+        ledger.record_run(
+            task_id="TASK-COMPACT",
+            arm=arm,
+            model="gemini-2.5-pro",
+            run_index=1,
+            timestamp="2026-11-22T12:00:00Z",
+            input_tokens=inp,
+            output_tokens=out,
+            source_kind="live",
+            evidence_status="verified",
+            evidence_ref=str(ev_file),
+            evidence_hash=ev_hash,
+            verification_status="passed",
+            conn=conn,
+        )
+    conn.close()
+
+    out_file = tmp_path / "data.json"
+    build_data.export_data(output_file=out_file, db_path=db_file)
+    raw_text = out_file.read_text(encoding="utf-8")
+
+    # Compact serialization: no indent=2 pretty-printing
+    assert "\n  " not in raw_text
+    assert "\n" not in raw_text
+
+    exported = json.loads(raw_text)
+    assert raw_text == json.dumps(exported, separators=(",", ":"))
+
+    # Duplicate arrays stripped while preserving top-level tasks and campaign metadata
+    assert "tasks" in exported and len(exported["tasks"]) == 1
+    assert "cumulative" in exported and "tasks" not in exported["cumulative"]
+    assert "campaign" in exported and exported["campaign"] is not None
+    assert "all_attempts" not in exported["campaign"]
+    assert "by_task" not in exported["campaign"]
+    assert "campaign_id" in exported["campaign"]
+    assert "status" in exported["campaign"]
+    assert "total_scheduled" in exported["campaign"]
+
+    # Reconstruct each task record, including task-only metadata and fields
+    # omitted from the task copy, then compare with the uncompressed ledger API.
+    top_runs = {r["id"]: r for r in exported["runs"]}
+
+    def restore(ref):
+        if isinstance(ref, int):
+            return top_runs[ref]
+        run_id, overrides, removed = ref
+        return {k: v for k, v in {**top_runs[run_id], **overrides}.items() if k not in removed}
+
+    task_entry = exported["tasks"][0]
+    for arm_stats in task_entry["arms"].values():
+        assert arm_stats["runs"]
+        arm_stats["runs"] = [restore(ref) for ref in arm_stats["runs"]]
+    task_entry["excluded_runs"] = [restore(ref) for ref in task_entry["excluded_runs"]]
+
+    summary = ledger.task_summary("TASK-COMPACT", db_path=db_file)
+    assert all(isinstance(r, dict) for r in summary["arms"]["baseline"]["runs"])
+    cum = ledger.cumulative_savings(db_path=db_file)
+    assert exported["tasks"] == build_data.sanitize_export_payload(cum["tasks"])
+    for run in task_entry["arms"]["baseline"]["runs"]:
+        assert run["provenance_valid"] is True
+        assert "provenance_valid" not in top_runs[run["id"]]
+
+
+def test_export_rejects_key_collisions_and_redacts_tuple_items():
+    import pytest
+
+    with pytest.raises(ValueError, match="collide after redaction"):
+        build_data.sanitize_export_payload({"/home/alice/x": 1, "/home/bob/x": 2})
+    result = build_data.sanitize_export_payload({"values": ("/home/alice/test",)})
+    assert result["values"] == (".../test",)

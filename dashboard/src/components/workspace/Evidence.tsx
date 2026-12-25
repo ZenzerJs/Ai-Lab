@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowDownUp,
@@ -20,9 +20,45 @@ import {
 import { isPricedRun, pricingSplit } from "../../lib/analytics";
 import { formatArm, formatCurrency, formatPercent, formatTokens } from "../../lib/formatters";
 import { ProviderIcon } from "./ProviderIcon";
+import { AccessibleLabel } from "./SrOnly";
 
-export default function Evidence({ data }: { data: DashboardPayload }) {
+const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
   const runs = useMemo(() => data.runs || [], [data.runs]);
+  const {
+    verifiedCount,
+    eligibleCount,
+    taskOptions,
+    modelOptions,
+    armOptions,
+    sourceOptions,
+    evidenceOptions,
+  } = useMemo(() => {
+    let verified = 0;
+    let eligible = 0;
+    const taskSet = new Set<string>();
+    const modelSet = new Set<string>();
+    const armSet = new Set<string>();
+    const sourceSet = new Set<string>();
+    const evidenceSet = new Set<string>();
+    for (const run of runs) {
+      if (run.evidence_status === "verified") verified += 1;
+      if (run.is_comparison_eligible) eligible += 1;
+      taskSet.add(run.task_id);
+      if (run.model) modelSet.add(run.model);
+      armSet.add(run.arm);
+      sourceSet.add(run.source_kind || "unknown");
+      evidenceSet.add(run.evidence_status || "missing");
+    }
+    return {
+      verifiedCount: verified,
+      eligibleCount: eligible,
+      taskOptions: Array.from(taskSet).sort(),
+      modelOptions: Array.from(modelSet).sort(),
+      armOptions: Array.from(armSet).sort(),
+      sourceOptions: Array.from(sourceSet).sort(),
+      evidenceOptions: Array.from(evidenceSet).sort(),
+    };
+  }, [runs]);
   const {
     priced: pricedCount,
     unpriced: unpricedCount,
@@ -103,16 +139,11 @@ export default function Evidence({ data }: { data: DashboardPayload }) {
         </div>
         <div>
           <span>Verified evidence</span>
-          <strong>
-            {data.runs?.filter((run) => run.evidence_status === "verified")
-              .length || 0}
-          </strong>
+          <strong>{verifiedCount}</strong>
         </div>
         <div>
           <span>Comparison eligible</span>
-          <strong>
-            {data.runs?.filter((run) => run.is_comparison_eligible).length || 0}
-          </strong>
+          <strong>{eligibleCount}</strong>
         </div>
         <div>
           <span>Snapshot</span>
@@ -177,29 +208,25 @@ export default function Evidence({ data }: { data: DashboardPayload }) {
               label: "Task",
               value: task,
               set: setTask,
-              values: Array.from(new Set(data.runs.map((run) => run.task_id))),
+              values: taskOptions,
             },
             {
               label: "Model",
               value: model,
               set: setModel,
-              values: Array.from(
-                new Set(data.runs.map((run) => run.model).filter(Boolean)),
-              ),
+              values: modelOptions,
             },
             {
               label: "Arm",
               value: arm,
               set: setArm,
-              values: Array.from(new Set(data.runs.map((run) => run.arm))),
+              values: armOptions,
             },
             {
               label: "Source",
               value: source,
               set: setSource,
-              values: Array.from(
-                new Set(data.runs.map((run) => run.source_kind || "unknown")),
-              ),
+              values: sourceOptions,
             },
             {
               label: "Cost",
@@ -211,11 +238,7 @@ export default function Evidence({ data }: { data: DashboardPayload }) {
               label: "Evidence status",
               value: evidence,
               set: setEvidence,
-              values: Array.from(
-                new Set(
-                  data.runs.map((run) => run.evidence_status || "missing"),
-                ),
-              ),
+              values: evidenceOptions,
             },
           ].map((filter) => (
             <label className="field-label" key={filter.label}>
@@ -232,7 +255,7 @@ export default function Evidence({ data }: { data: DashboardPayload }) {
                     ? "All statuses"
                     : `All ${filter.label.toLowerCase()}s`}
                 </option>
-                {filter.values.sort().map((value) => (
+                {filter.values.map((value) => (
                   <option value={value} key={value}>
                     {filter.label === "Arm"
                       ? formatArm(value)
@@ -352,8 +375,11 @@ export default function Evidence({ data }: { data: DashboardPayload }) {
                   </td>
                   <td>
                     <details className="run-details">
-                      <summary aria-label={`Inspect run ${run.id}`}>
-                        Inspect
+                      <summary>
+                        <AccessibleLabel
+                          visible="Inspect"
+                          srSuffix={`run ${run.id}`}
+                        />
                       </summary>
                       <dl>
                         <dt>Evidence reference</dt>
@@ -476,4 +502,6 @@ export default function Evidence({ data }: { data: DashboardPayload }) {
       </span>
     </>
   );
-}
+});
+
+export default Evidence;

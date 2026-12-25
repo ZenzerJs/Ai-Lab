@@ -18,7 +18,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 import tiktoken
 from grep_ast import TreeContext, filename_to_lang
@@ -189,7 +189,7 @@ def collect_target_files(target_path: Path, root_path: Path) -> List[Path]:
         return []
 
     for root, dirs, files in os.walk(target_path):
-        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+        dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS)
         for f in sorted(files):
             fp = Path(root, f)
             if filename_to_lang(str(fp)):
@@ -204,24 +204,25 @@ def format_map_candidate(
     partial_lines: Optional[int],
     max_tokens: int,
     enc,
+    *,
+    total_files: Optional[int] = None,
+    estimated_tokens: Optional[int] = None,
 ) -> Tuple[str, int]:
     """Format full repository map candidate with telemetry header and return (rendered_text, token_count)."""
-    total_files = len(file_blocks)
+    effective_total = len(file_blocks) if total_files is None else total_files
     chunks = []
-    included_files_count = num_full_files
 
     for i in range(num_full_files):
         path, content = file_blocks[i]
         chunks.append(f"### {path}\n{content}")
 
     prune_msg = ""
-    if partial_lines is not None and num_full_files < total_files:
+    if partial_lines is not None and num_full_files < len(file_blocks):
         path, content = file_blocks[num_full_files]
         lines = content.splitlines()
         if partial_lines > 0:
             sub = "\n".join(lines[:partial_lines])
             chunks.append(f"### {path}\n{sub}")
-            included_files_count += 1
             if num_full_files > 0:
                 prune_msg = (
                     f"\n\n# [Repo map pruned via binary search: {num_full_files} full files + "
@@ -232,9 +233,9 @@ def format_map_candidate(
                     f"\n\n# [Repo map pruned via binary search: "
                     f"first {partial_lines}/{len(lines)} lines included]"
                 )
-    elif num_full_files < total_files:
+    elif num_full_files < effective_total:
         prune_msg = (
-            f"\n\n# [Repo map pruned via binary search: {num_full_files}/{total_files} files "
+            f"\n\n# [Repo map pruned via binary search: {num_full_files}/{effective_total} files "
             f"included to enforce token budget]"
         )
 
@@ -243,76 +244,257 @@ def format_map_candidate(
         body += prune_msg
 
     # Telemetry header: compute exact token count with header included in total
-    header_prefix = f"# Repository Map (Symbols: {total_files} files | Tokens: "
+    header_prefix = f"# Repository Map (Symbols: {effective_total} files | Tokens: "
     header_suffix = f" / {max_tokens})\n"
-    candidate_tokens = count_tokens(header_prefix + f"0000{header_suffix}" + body, enc)
-    candidate_header = f"# Repository Map (Symbols: {total_files} files | Tokens: {candidate_tokens} / {max_tokens})\n"
+    if estimated_tokens is not None:
+        candidate_tokens = estimated_tokens
+    else:
+        header_est = count_tokens(f"{header_prefix}{max_tokens}{header_suffix}", enc)
+        candidate_tokens = header_est + count_tokens(body, enc)
+
+    candidate_header = f"# Repository Map (Symbols: {effective_total} files | Tokens: {candidate_tokens} / {max_tokens})\n"
     full_output = candidate_header + body
     exact_tokens = count_tokens(full_output, enc)
     if exact_tokens != candidate_tokens:
-        candidate_header = f"# Repository Map (Symbols: {total_files} files | Tokens: {exact_tokens} / {max_tokens})\n"
+        candidate_header = f"# Repository Map (Symbols: {effective_total} files | Tokens: {exact_tokens} / {max_tokens})\n"
         full_output = candidate_header + body
         exact_tokens = count_tokens(full_output, enc)
 
     return full_output, exact_tokens
 
 
-def binary_search_prune(file_blocks: List[Tuple[str, str]], max_tokens: int, enc) -> str:
+def empty_repo_map(max_tokens: int, enc) -> str:
+    """Explain the empty map only when the complete message fits the budget."""
+    message = "# Repository Map: No AST symbols detected."
+    return message if max_tokens > 0 and count_tokens(message, enc) <= max_tokens else ""
+
+
+def _incremental_prune(
+    file_blocks: List[Tuple[str, str]],
+    max_tokens: int,
+    enc,
+    *,
+    total_files: Optional[int] = None,
+    block_token_counts: Optional[List[int]] = None,
+) -> str:
     """
-    Binary search over file blocks and lines to maximize symbol payload
-    while strictly guaranteeing the total emitted output remains <= max_tokens.
+    Incrementally pack file blocks and boundary-file lines within max_tokens using
+    per-entry token accounting, followed by a single exact verification/trim pass.
     """
-    total_files = len(file_blocks)
-    if total_files == 0:
-        return "# Repository Map: No AST symbols detected."
+    if not file_blocks:
+        return empty_repo_map(max_tokens, enc)
 
-    # 1. Check if complete repo map fits
-    full_text, tokens = format_map_candidate(file_blocks, total_files, None, max_tokens, enc)
-    if tokens <= max_tokens:
-        return full_text
+    if max_tokens <= 0:
+        return ""
 
-    # 2. Binary search over number of full files [0, total_files]
-    low = 0
-    high = total_files
-    best_full_files = 0
-    best_text = ""
+    effective_total = len(file_blocks) if total_files is None else total_files
+    cached_tokens: List[Optional[int]] = (
+        list(block_token_counts) if block_token_counts is not None else [None] * len(file_blocks)
+    )
 
-    while low <= high:
-        mid = (low + high) // 2
-        cand_text, cand_tokens = format_map_candidate(file_blocks, mid, None, max_tokens, enc)
-        if cand_tokens <= max_tokens:
-            best_full_files = mid
-            best_text = cand_text
-            low = mid + 1
+    def _get_block_tokens(idx: int) -> int:
+        tok = cached_tokens[idx]
+        if tok is None:
+            path, content = file_blocks[idx]
+            tok = count_tokens(f"### {path}\n{content}\n\n", enc)
+            cached_tokens[idx] = tok
+        return tok
+
+    header_tokens = count_tokens(
+        f"# Repository Map (Symbols: {effective_total} files | Tokens: {max_tokens} / {max_tokens})\n",
+        enc,
+    )
+
+    # 1. Incrementally accumulate full file blocks up to max_tokens
+    used_tokens = header_tokens
+    num_full_files = 0
+    for i in range(len(file_blocks)):
+        bt = _get_block_tokens(i)
+        if used_tokens + bt <= max_tokens:
+            used_tokens += bt
+            num_full_files += 1
         else:
-            high = mid - 1
+            break
 
-    # 3. If there is a boundary file, binary search lines of the next file
-    if best_full_files < total_files:
-        next_path, next_content = file_blocks[best_full_files]
+    # 2. If all files in the repository fit, verify once and return
+    if num_full_files == len(file_blocks) and effective_total == len(file_blocks):
+        full_text, exact_tokens = format_map_candidate(
+            file_blocks,
+            num_full_files,
+            None,
+            max_tokens,
+            enc,
+            total_files=effective_total,
+            estimated_tokens=used_tokens,
+        )
+        if exact_tokens <= max_tokens:
+            return full_text
+        # Rare BPE edge case where exact slightly exceeded incremental estimate: drop last file and prune
+        num_full_files -= 1
+        used_tokens -= _get_block_tokens(num_full_files)
+
+    # 3. Pruning is needed: ensure full files + prune footer fit within max_tokens
+    while num_full_files > 0:
+        prune_msg = (
+            f"\n\n# [Repo map pruned via binary search: {num_full_files}/{effective_total} files "
+            f"included to enforce token budget]"
+        )
+        prune_tokens = count_tokens(prune_msg, enc)
+        if used_tokens + prune_tokens <= max_tokens:
+            break
+        num_full_files -= 1
+        used_tokens -= _get_block_tokens(num_full_files)
+
+    # 4. Incrementally include partial lines of the boundary file if budget remains
+    partial_lines: Optional[int] = None
+    estimated_total = used_tokens
+    if num_full_files < len(file_blocks):
+        next_path, next_content = file_blocks[num_full_files]
         next_lines = next_content.splitlines()
-        l_low = 1
-        l_high = len(next_lines)
-        while l_low <= l_high:
-            l_mid = (l_low + l_high) // 2
-            cand_text, cand_tokens = format_map_candidate(
-                file_blocks, best_full_files, l_mid, max_tokens, enc
-            )
-            if cand_tokens <= max_tokens:
-                best_text = cand_text
-                l_low = l_mid + 1
+        if next_lines:
+            if num_full_files > 0:
+                est_partial_prune = (
+                    f"\n\n# [Repo map pruned via binary search: {num_full_files} full files + "
+                    f"first {len(next_lines)}/{len(next_lines)} lines of {next_path} included]"
+                )
             else:
-                l_high = l_mid - 1
+                est_partial_prune = (
+                    f"\n\n# [Repo map pruned via binary search: "
+                    f"first {len(next_lines)}/{len(next_lines)} lines included]"
+                )
+            partial_prune_tokens = count_tokens(est_partial_prune, enc)
+            file_header_tokens = count_tokens(f"### {next_path}\n", enc)
+            remaining_for_lines = max_tokens - used_tokens - file_header_tokens - partial_prune_tokens
 
-    # 4. Fallback for extremely tight budgets: ensure <= max_tokens
-    if not best_text or count_tokens(best_text, enc) > max_tokens:
-        minimal_header = f"# Repository Map (Symbols: {total_files} files | Tokens: {max_tokens} / {max_tokens})\n"
+            if remaining_for_lines > 0:
+                line_used = 0
+                included_lines = 0
+                for line in next_lines:
+                    lt = count_tokens(line + "\n", enc)
+                    if line_used + lt <= remaining_for_lines:
+                        line_used += lt
+                        included_lines += 1
+                    else:
+                        break
+                if included_lines > 0:
+                    partial_lines = included_lines
+                    estimated_total = used_tokens + file_header_tokens + line_used + partial_prune_tokens
+
+    # 5. Final exact token-budget verification and trim if needed
+    best_text, exact_tokens = format_map_candidate(
+        file_blocks,
+        num_full_files,
+        partial_lines,
+        max_tokens,
+        enc,
+        total_files=effective_total,
+        estimated_tokens=min(estimated_total, max_tokens),
+    )
+
+    while exact_tokens > max_tokens and partial_lines is not None and partial_lines > 0:
+        partial_lines -= 1
+        next_partial = partial_lines if partial_lines > 0 else None
+        best_text, exact_tokens = format_map_candidate(
+            file_blocks,
+            num_full_files,
+            next_partial,
+            max_tokens,
+            enc,
+            total_files=effective_total,
+        )
+        if next_partial is None:
+            partial_lines = None
+
+    while exact_tokens > max_tokens and num_full_files > 0:
+        num_full_files -= 1
+        best_text, exact_tokens = format_map_candidate(
+            file_blocks,
+            num_full_files,
+            None,
+            max_tokens,
+            enc,
+            total_files=effective_total,
+        )
+
+    # 6. Fallback for extremely tight budgets: ensure <= max_tokens
+    if not best_text or exact_tokens > max_tokens:
+        minimal_header = f"# Repository Map (Symbols: {effective_total} files | Tokens: {max_tokens} / {max_tokens})\n"
         best_text = minimal_header
         encoded = enc.encode(best_text)
         if len(encoded) > max_tokens:
             best_text = enc.decode(encoded[:max_tokens])
 
     return best_text
+
+
+def binary_search_prune(
+    file_blocks: List[Tuple[str, str]],
+    max_tokens: int,
+    enc,
+    *,
+    total_files: Optional[int] = None,
+) -> str:
+    """
+    Prune file blocks and lines to maximize symbol payload while strictly
+    guaranteeing the total emitted output remains <= max_tokens.
+    """
+    return _incremental_prune(file_blocks, max_tokens, enc, total_files=total_files)
+
+
+def build_lazy_repo_map(
+    ranked_files: Sequence[Tuple[str, Path]],
+    max_tokens: int,
+    enc,
+    *,
+    extractor: Optional[Callable[[Path], Optional[str]]] = None,
+) -> str:
+    """
+    Lazily parse AST symbols in ranked file order, stopping once the token budget
+    is filled, then emit a strictly token-bounded repository map.
+    """
+    if not ranked_files:
+        return empty_repo_map(max_tokens, enc)
+
+    if max_tokens <= 0:
+        return ""
+
+    extract_fn = extract_symbols_from_file if extractor is None else extractor
+    total_candidates = len(ranked_files)
+    header_reserve = count_tokens(
+        f"# Repository Map (Symbols: {total_candidates} files | Tokens: {max_tokens} / {max_tokens})\n",
+        enc,
+    )
+
+    parsed_blocks: List[Tuple[str, str]] = []
+    block_token_counts: List[int] = []
+    used_tokens = header_reserve
+    remaining_unparsed = total_candidates
+
+    for idx, (rel_path, fp) in enumerate(ranked_files):
+        symbols = extract_fn(fp)
+        remaining_unparsed = total_candidates - idx - 1
+        if not symbols:
+            continue
+
+        block_tokens = count_tokens(f"### {rel_path}\n{symbols}\n\n", enc)
+        parsed_blocks.append((rel_path, symbols))
+        block_token_counts.append(block_tokens)
+        used_tokens += block_tokens
+
+        if used_tokens > max_tokens:
+            break
+
+    if not parsed_blocks:
+        return empty_repo_map(max_tokens, enc)
+
+    effective_total = len(parsed_blocks) + remaining_unparsed
+    return _incremental_prune(
+        parsed_blocks,
+        max_tokens,
+        enc,
+        total_files=effective_total,
+        block_token_counts=block_token_counts,
+    )
 
 
 def main():
@@ -350,23 +532,18 @@ def main():
         sys.stderr.write(f"No parseable source files found in target: {target_path}\n")
         sys.exit(0)
 
-    file_blocks: List[Tuple[str, str]] = []
+    ranked_files: List[Tuple[str, Path]] = []
     for fp in files:
-        symbols = extract_symbols_from_file(fp)
-        if symbols:
-            try:
-                rel_path = fp.relative_to(workspace_root)
-            except ValueError:
-                rel_path = fp
-            file_blocks.append((str(rel_path).replace("\\", "/"), symbols))
+        try:
+            rel_path = fp.relative_to(workspace_root)
+        except ValueError:
+            rel_path = fp
+        ranked_files.append((str(rel_path).replace("\\", "/"), fp))
+    ranked_files.sort(key=lambda item: item[0])
 
-    if not file_blocks:
-        print("# Repository Map: No AST symbols detected.")
-        sys.exit(0)
-
-    # Perform binary-search pruning against max_tokens (strictly bounded)
-    final_output = binary_search_prune(file_blocks, max_tokens, enc)
-    print(final_output)
+    # Lazily parse AST symbols and incrementally prune against max_tokens (strictly bounded)
+    final_output = build_lazy_repo_map(ranked_files, max_tokens, enc)
+    sys.stdout.write(final_output)
 
 
 if __name__ == "__main__":
