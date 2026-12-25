@@ -1,0 +1,21 @@
+{
+  "task_id": "BENCH-037",
+  "name": "Config Cascade & Feature-Flag Rollout Engine",
+  "category": "config_propagation",
+  "target_files": [
+    "merge.py",
+    "list_policy.py",
+    "bucketing.py",
+    "prereqs.py",
+    "diff.py"
+  ],
+  "description": "Repair 5 cross-module defects in a 15-file config cascade, deterministic flag bucketing, prerequisite DAG, and audit diff engine.",
+  "expected_broken_reason": "config_propagation_error",
+  "planted_defect": [
+    "merge.deep_merge mutates base in place",
+    "list_policy.merge_lists ignores replace mode",
+    "bucketing.bucket_for uses non-deterministic hash()",
+    "prereqs.check_prereqs misses prerequisite cycles",
+    "diff.diff_configs omits removed keys"
+  ]
+}

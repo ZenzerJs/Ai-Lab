@@ -1,0 +1,22 @@
+{
+  "task_id": "BENCH-038",
+  "name": "Multi-Stage Schema Migration & Backfill Engine",
+  "category": "database_migrations",
+  "multi_stage": true,
+  "target_files": [
+    "planner.py",
+    "checksum.py",
+    "rollback.py",
+    "backfill.py",
+    "dryrun.py"
+  ],
+  "description": "Multi-stage repair of a 16-file schema migration runner: dependency ordering, checksum drift checks, LIFO rollback, resumable backfill, and dry-run safety.",
+  "expected_broken_reason": "migration_integrity_violation",
+  "planted_defect": [
+    "planner.order_migrations sorts alphabetically",
+    "checksum.verify_checksums ignores drift",
+    "rollback.plan_rollback returns forward order",
+    "backfill.run_backfill replays from index 0",
+    "dryrun.execute_apply mutates state on dry_run=True"
+  ]
+}

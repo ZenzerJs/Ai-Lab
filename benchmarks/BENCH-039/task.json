@@ -1,0 +1,22 @@
+{
+  "task_id": "BENCH-039",
+  "name": "Multi-Stage Provider Rate-Limiter & Circuit-Breaker Gateway",
+  "category": "provider_integration",
+  "multi_stage": true,
+  "target_files": [
+    "sliding_window.py",
+    "token_bucket.py",
+    "breaker.py",
+    "retry_after.py",
+    "fallback.py"
+  ],
+  "description": "Multi-stage repair of a 16-file provider gateway with sliding-window limiter, token bucket, half-open circuit breaker, Retry-After parser, and fallback router.",
+  "expected_broken_reason": "gateway_policy_violation",
+  "planted_defect": [
+    "sliding_window.allow retains exact-boundary timestamps",
+    "token_bucket.consume fails to cap at capacity",
+    "breaker.allow never enters half_open",
+    "retry_after.parse_retry_after truncates floats and crashes on invalid strings",
+    "fallback.select_fallback reverses priority ordering"
+  ]
+}

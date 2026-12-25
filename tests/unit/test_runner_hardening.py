@@ -464,11 +464,12 @@ def test_pid_alive_edge_cases(monkeypatch):
     assert runner._pid_alive(-5) is False
     assert runner._pid_alive(os.getpid()) is True
 
-    def _raise_perm(pid, sig):
-        raise PermissionError("not our process")
+    if os.name != "nt":
+        def _raise_perm(pid, sig):
+            raise PermissionError("not our process")
 
-    monkeypatch.setattr(runner.os, "kill", _raise_perm)
-    assert runner._pid_alive(424242) is True
+        monkeypatch.setattr(runner.os, "kill", _raise_perm)
+        assert runner._pid_alive(424242) is True
 
 
 def test_explicit_invalid_task_id_rejected(tmp_path: Path):
