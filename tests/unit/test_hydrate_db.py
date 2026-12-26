@@ -41,7 +41,89 @@ def test_hydrate_round_trip_matches_snapshot(tmp_path):
     assert len(rebuilt["runs"]) == expected_runs
     assert sum(1 for r in rebuilt["runs"] if r.get("cost_usd") is not None) == expected_priced
     assert rebuilt["iteration_lineage"]["has_data"] is True
-    assert rebuilt["headline"]["sentence"] == original["headline"]["sentence"]
+    # Round-trip the recorded facts, not derived eligibility reason lists or
+    # historical formatting. The frozen snapshot predates corrected headline
+    # wording; hydration must not rewrite its original telemetry to match it.
+    canonical = (
+        "id", "task_id", "model", "arm", "run_index", "timestamp",
+        "execution_status", "verification_status", "source_kind", "is_simulation",
+        "evidence_ref", "evidence_status", "cost_status", "cost_usd",
+        "input_tokens", "cache_read_tokens", "output_tokens", "thinking_tokens",
+        "total_tokens", "manifest_id", "evaluator_hash", "contract_hash",
+    )
+    def facts(payload):
+        return {r["id"]: tuple(r.get(k) for k in canonical) for r in payload["runs"]}
+
+    assert facts(rebuilt) == facts(original)
+    old, new = original["headline"], rebuilt["headline"]
+    for key in (
+        "unique_task_count", "total_run_count", "priced_run_count",
+        "paired_priced_task_count", "pooling_method",
+        "cost_delta_pct", "savings_pct", "macro_average_savings_pct",
+    ):
+        assert old["scope"][key] == new["scope"][key]
+    old_stat = next(s for s in old["stats"] if s["id"] == "cost_reduction")
+    new_stat = next(s for s in new["stats"] if s["id"] == "cost_reduction")
+    for key in ("value", "baseline", "icm", "ci95", "cost_delta_pct", "n_tasks"):
+        assert old_stat[key] == new_stat[key]
+    for key in (
+        "total_baseline_cost_usd", "total_icm_cost_usd",
+        "cumulative_savings_usd", "cumulative_savings_percent",
+    ):
+        assert original["cumulative"][key] == pytest.approx(rebuilt["cumulative"][key])
+
+    # Independently count actual priced pairs using the archived compact run
+    # references. Inventory counts and unpaired runs must stay out of this
+    # denominator; legacy cost-tile sample sizes used broader inventory counts.
+    source_by_id = {r["id"]: r for r in original["runs"]}
+    matched_pairs = []
+    matched_series = 0
+    for task in original["tasks"]:
+        if not task.get("has_measured_data") or not task.get("savings"):
+            continue
+
+        def costs_for(arm):
+            candidates = (
+                source_by_id[ref[0]]
+                for ref in task["arms"].get(arm, {}).get("runs", [])
+            )
+            return {r["run_index"]: r["cost_usd"] for r in candidates}
+
+        baseline = costs_for("baseline")
+        governed = costs_for(task["governed_arm"])
+        pairs = [
+            (baseline[i], governed[i])
+            for i in baseline.keys() & governed.keys()
+            if baseline[i] is not None and governed[i] is not None
+        ]
+        matched_series += bool(pairs)
+        matched_pairs.extend(pairs)
+
+    assert new_stat["n_baseline"] == new_stat["n_icm"] == len(matched_pairs)
+    assert new_stat["n_tasks"] == matched_series
+    assert sum(b for b, _ in matched_pairs) == pytest.approx(rebuilt["cumulative"]["total_baseline_cost_usd"])
+    assert sum(g for _, g in matched_pairs) == pytest.approx(rebuilt["cumulative"]["total_icm_cost_usd"])
+    assert new["scope"]["paired_priced_task_count"] == matched_series
+    assert f"{len(matched_pairs)} matched priced pairs" in new["sentence"]
+    assert f"{matched_series} task/model series" in new["sentence"]
+    assert f"{expected_priced} priced runs" in new["sentence"]
+    assert "Giving each series equal weight" in new["sentence"]
+    assert new_stat["signed_cost_label"] == new["scope"]["signed_cost_label"]
+    delta = new_stat["cost_delta_pct"]
+    signed = f"{delta:+.1f}% cost" if delta else "0.0% cost"
+    assert new_stat["signed_cost_label"] == signed
+    assert signed in new["sentence"]
+
+    # Accept the archive's former wording only when it represents the same
+    # numeric effect. Corrected/new snapshots also round-trip without a rewrite.
+    if old_stat["signed_cost_label"].endswith("% savings"):
+        assert delta < 0
+        assert old_stat["signed_cost_label"] == signed.replace("% cost", "% savings")
+        assert old_stat["signed_cost_label"] in old["sentence"]
+        assert new["sentence"] != old["sentence"]
+    else:
+        assert old_stat["signed_cost_label"] == signed
+
 
 
 def test_hydrate_refuses_overwrite_without_force(tmp_path):

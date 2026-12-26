@@ -410,7 +410,7 @@ def build_headline_block(
                 if savings_pct < 0:
                     return f"+{abs(savings_pct):.1f}% cost"
                 if savings_pct > 0:
-                    return f"-{abs(savings_pct):.1f}% savings"
+                    return f"-{abs(savings_pct):.1f}% cost"
                 return "0.0% cost"
 
             pct = round((tot_b - tot_i) / tot_b * 100.0, 1)
@@ -422,7 +422,7 @@ def build_headline_block(
                 else None
             )
             macro_note = (
-                f"macro_average across {len(task_savings_pcts)} tasks: {_signed_cost(macro_avg_pct)}"
+                f"macro_average across {len(task_savings_pcts)} task/model series: {_signed_cost(macro_avg_pct)}"
                 if macro_avg_pct is not None
                 else "macro_average unavailable"
             )
@@ -441,13 +441,13 @@ def build_headline_block(
             }
             stats.append({
                 "id": "cost_reduction",
-                "label": "Cost Reduction per Task",
+                "label": "Pooled cost change vs baseline",
                 "value": pct,
                 "unit": "%",
                 "baseline": f"${tot_b:.4f}",
                 "icm": f"${tot_i:.4f}",
-                "n_baseline": b_pac.get("cost_eligible") or b_pac.get("completed", 0),
-                "n_icm": n_governed,
+                "n_baseline": len(b_costs),
+                "n_icm": len(i_costs),
                 "n_tasks": n_paired_tasks,
                 "source": "live CLI",
                 "ci95": ci,
@@ -535,11 +535,15 @@ def build_headline_block(
         first = stats[0]
         if first["id"] == "cost_reduction" and scope is not None:
             sentence = (
-                f"Across {scope['unique_task_count']} tasks ({scope['total_run_count']} runs; "
-                f"{scope['priced_run_count']} priced runs across {scope['paired_priced_task_count']} paired tasks; "
-                f"{scope['pooling_note']}), the ICM harness resulted in "
-                f"{scope['signed_cost_label']} ({first['baseline']} vs {first['icm']})."
+                f"Snapshot: {scope['unique_task_count']} tasks, {scope['total_run_count']} runs, "
+                f"{scope['priced_run_count']} priced runs. Across {first['n_baseline']} matched priced pairs "
+                f"in {scope['paired_priced_task_count']} task/model series, pooled estimated cost changed "
+                f"from {first['baseline']} to {first['icm']} ({scope['signed_cost_label']})."
             )
+            if macro_avg_pct is not None:
+                sentence += (
+                    f" Giving each series equal weight instead: {_signed_cost(macro_avg_pct)}."
+                )
         elif first["id"] == "defect_rate":
             sentence = f"Across operational runs, the ICM harness delivered {first['icm']} compared to {first['baseline']} in baseline arm."
 

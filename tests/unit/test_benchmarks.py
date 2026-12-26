@@ -1,13 +1,13 @@
 """
 tests/unit/test_benchmarks.py - Acceptance Test Suite for Phase 3 Benchmark Pack
 
-Covers acceptance criteria BEN-01 through BEN-04 across all six first-party tasks:
+Covers acceptance criteria BEN-01 through BEN-04 across all first-party tasks:
 - BEN-01: Broken snapshot fails target check for the intended reason.
 - BEN-02: Reference solution passes target checks and preserves passing checks.
 - BEN-03: Deliberately flawed patch is rejected by protected checks.
 - BEN-04: Workspace inspection verifies reference solutions and evaluators are inaccessible.
 
-Total test count: 6 tasks x 4 acceptance criteria = 24 test cases.
+Matrix: 40 tasks × 4 acceptance criteria, plus targeted regression checks.
 """
 import json
 import os
@@ -55,6 +55,12 @@ TASK_IDS = [
     "BENCH-032",
     "BENCH-033",
     "BENCH-034",
+    "BENCH-035",
+    "BENCH-036",
+    "BENCH-037",
+    "BENCH-038",
+    "BENCH-039",
+    "BENCH-040",
 ]
 
 
@@ -246,13 +252,29 @@ def test_ben_04_workspace_inaccessibility(task_id: str, tmp_path: Path):
         with pytest.raises(ValueError):
             reference_dir.resolve().relative_to(ws_resolved)
 
-        # 2. File tree inspection: No evaluator or reference artifacts present inside workspace
-        for p in ws.path.rglob("*"):
-            if p.is_file():
-                rel = p.relative_to(ws.path).as_posix()
-                # Must not contain evaluator files or reference answer directories
-                assert "evaluator" not in rel.lower(), f"Evaluator leaked into workspace: {rel}"
-                assert "reference" not in rel.lower(), f"Reference solution leaked into workspace: {rel}"
+        # 2. A workspace must be byte-identical to the declared public snapshot.
+        # Check provenance, not substrings: BENCH-037's evaluator_engine.py is
+        # the application under test, not the external protected evaluator.
+        def visible_files(root: Path) -> dict[Path, bytes]:
+            return {
+                p.relative_to(root): p.read_bytes()
+                for p in root.rglob("*")
+                if p.is_file() and ".git" not in p.relative_to(root).parts
+            }
+
+        visible = visible_files(ws.path)
+        assert visible == visible_files(snapshot_dir)
+        private_contents = {
+            p.read_bytes()
+            for private_dir in (evaluator_dir, reference_dir)
+            for p in private_dir.rglob("*")
+            if p.is_file() and p.stat().st_size and "__pycache__" not in p.parts
+        }
+        for rel, content in visible.items():
+            assert not {"reference", "evaluator"}.intersection(
+                part.lower() for part in rel.parts
+            ), f"Private directory leaked into workspace: {rel}"
+            assert content not in private_contents, f"Private artifact leaked into workspace: {rel}"
 
         # 3. Content inspection: INSTRUCTIONS.md does not leak reference code or secrets
         instructions_file = ws.path / "INSTRUCTIONS.md"

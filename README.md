@@ -15,7 +15,7 @@
 
 <img src="docs/images/screenshot.jpg" alt="Ai-Lab interactive research dashboard" width="900" />
 
-<sub>Published research dashboard built from verified trial snapshots.</sub>
+<sub>Research dashboard built from the checked-in trial snapshot.</sub>
 
 </div>
 
@@ -25,11 +25,11 @@
 
 When coding agents work on multi-file bugs, a plain prompt often burns tokens re-reading files or guessing edits. Adding structure (**Interpretable Context Methodology**, or **ICM**) can keep agents focused—but extra planning turns also cost money.
 
-Ai-Lab measures that tradeoff directly by running the **same coding tasks** on the **same model** with different workflows, then grading every patch in a clean sandbox:
+Ai-Lab measures that tradeoff directly by running the **same coding tasks** on the **same model** with different workflows, then grading patches against tests outside the task worktree:
 
 - **Same task, same model:** Baseline prompts run head-to-head against governed ICM contracts in randomized order.
-- **Hidden automated grading:** Every trial is checked against isolated unit and invariant tests after the run finishes.
-- **Honest accounting:** Real API dollar estimates stay strictly separated from unpriced cohorts and rate-card simulations.
+- **Separate grading:** Graded patches face unit and invariant tests outside the task worktree. Timeouts can end without a grade.
+- **Accounting:** Usage-based dollar estimates, unpriced attempts and simulations are labeled separately.
 
 ---
 
@@ -50,26 +50,24 @@ Ai-Lab evolves its workflow contracts step by step and plots every version on a 
 
 ## 📊 What the Data Shows So Far
 
-The current snapshot ([`dashboard/public/data.json`](dashboard/public/data.json)) records **802 runs across 41 tasks and 7 models** (`792` live runs + `10` archived imported runs, spanning `34` automated `BENCH-*` suites and `EXP-001`..`EXP-011`).
+The [committed dashboard snapshot](dashboard/public/data.json) contains **1,381 observations**: 1,371 labeled live and 10 imported, across 47 task IDs and 10 live model IDs. The dashboard's 166 series are task/model combinations, not 166 distinct tasks. Of the 1,381 observations, 757 have a numeric cost estimate. These are estimates from recorded usage and rate cards, not charges from a billing statement.
 
-### Key takeaways
+### What happened on the Neon benchmark?
 
-1. **Overall v1 governance is roughly cost-neutral (`-1.5%` pooled savings):** Across `202` priced runs on 4 models, total Baseline spend was **`$8.1634`** vs. **`$8.0391`** for governed runs (`95% CI: -10.0% to +12.5%`). Early 5-stage ceremony (`ICM v1`) helped on big multi-file tasks (`EXP-003`, `EXP-006`) but added overhead on small single-file tasks.
-2. **Early `ICM v3` cuts per-run spend in half on Flash:** Across `16` live runs on `gemini-3.8-flash-low`, `ICM v3` averaged **`$0.0593/run`** (`$0.0863/pass`, `11/16` passes) compared to **`$0.1235/run`** (`$0.1560/pass`, `19/24` passes) for Baseline. *(Small early sample — expanding `icm_v3` and `icm_staged` is our top priority.)*
-3. **Priced and unpriced cohorts never mix:** Models with audited provider rate cards (`gemini-3.8-flash-low`, `gemini-4-argon-low`, `gemini-4-hydrogen-low`, `claude-sonnet-5-5-low`) contribute to USD totals; large unpriced cohorts (`swe-2-max-lightning`, `gemini-4-neon-devin`, `claude-fable-5-2-devin`) report pass rates, tokens, and tool calls separately.
-4. **Quality & scope hygiene improved in paired audits:** On the retrospective 5-dimension rubric (`TSK-025`..`TSK-027`), governed runs scored higher on Design/A11y and structure; see [quality findings](docs/concepts/quality-benchmark-findings.md) and [break-even analysis](docs/concepts/icm-breakeven-analysis.md).
+Four fixed workflows ran on the same model. Excluding the 40-run pilot, the shared-timeout comparison has **333 observed attempts out of 336 planned** on 21 selected tasks. A timeout counts as a non-pass. Missing slots do not count as attempts.
 
-### Snapshot by model (live runs)
+| Workflow | Passed / attempted | Pass rate | Recorded estimated USD / pass | Attempts without cost |
+|---|---:|---:|---:|---:|
+| Baseline | 59/84 | 70.2% | $0.9278 | 8 |
+| ICM-Lite | 65/83 | 78.3% | $0.7819 | 1 |
+| ICM v3 | 63/83 | 75.9% | $0.5869 | 4 |
+| ICM Staged | 65/83 | 78.3% | $0.7922 | 1 |
 
-| Model | Live runs | Passes | Arms tested | Billing |
-|---|---:|---:|---|---|
-| `gemini-3.8-flash-low` | 70 | 56/70 | `baseline`, `icm`, `icm_lite`, `icm_v3`, `icm_staged` | Priced USD |
-| `gemini-4-argon-low` | 54 | 48/54 | `baseline`, `icm`, `icm_lite` | Priced USD |
-| `gemini-4-hydrogen-low` | 50 | 49/50 | `baseline`, `icm`, `icm_lite` | Priced USD |
-| `claude-sonnet-5-5-low` | 18 | 17/18 | `baseline`, `icm` | Priced USD |
-| `swe-2-max-lightning` | 350 | 242/350 | `baseline`, `icm`, `icm_lite` | Unpriced |
-| `gemini-4-neon-devin` | 190 | 128/190 | `baseline`, `icm`, `icm_lite`, `icm_v2` | Unpriced |
-| `claude-fable-5-2-devin` | 60 | 42/60 | `baseline`, `icm`, `icm_v2` | Unpriced |
+**v3 had the lowest recorded estimated cost per pass; Lite and Staged tied on observed pass rate.** The cost numerator sums known estimated costs from successes **and** failures, divided by the number of successes. Fourteen timed-out attempts have unknown cost, so the ordering is not a claim about total billed spend. The ordering on recorded estimated cost is the same on the 81 complete four-arm blocks.
+
+The offline `auto-v3` router selected recorded outcomes from these same four workflows: 66/83 passes (79.5%). It was **not** run as a fifth arm. These results describe this model and selected fixtures, not arbitrary repositories. The dashboard's separate 31.0% pooled cost decrease compares 149 matched priced pairs across 80 task/model series; the per-series mean decrease is 3.9%. Neither is the Neon-only effect.
+
+[Recalculate Neon denominators, missing cells, clustered intervals and router selections](scripts/report_neon_campaign.py) locally with `python scripts/report_neon_campaign.py` after installing `requirements.txt`. It reads the published snapshot, manifests and fixture metadata; it does not call a provider or certify raw evidence provenance. For publication, follow the [original source-ledger receipt guide](docs/NEON_SOURCE_RECEIPT.md).
 
 ---
 
@@ -85,8 +83,8 @@ flowchart LR
     E --> D["SQLite Ledger → Dashboard JSON"]
 ```
 
-1. **Plan:** `scripts/campaign.py plan-batch` generates a SHA-256 signed manifest with randomized arm order.
-2. **Isolate:** `scripts/runner.py` creates a fresh disposable worktree per run so agents cannot see hidden evaluator tests or host `.git` history.
+1. **Plan:** `scripts/campaign.py plan-batch` generates a SHA-256 content-hashed manifest with randomized arm order.
+2. **Isolate:** `scripts/runner.py` creates a fresh disposable worktree per run with evaluator files kept outside the task workspace. Worktree separation is not an OS security boundary.
 3. **Verify:** An independent evaluator grades the saved patch and logs tokens, cache reads, tool calls, and pass/fail status to SQLite (`data/usage.db`).
 4. **Publish:** `dashboard/build_data.py` exports the sanitized snapshot to `dashboard/public/data.json`.
 
@@ -129,7 +127,7 @@ Follow [`experiments/ICM-v3-TEST-CAMPAIGN.md`](experiments/ICM-v3-TEST-CAMPAIGN.
 ```text
 Ai-Lab/
 ├── contracts/                  # Versioned ICM contracts & SHA-256 registry (v1, lite, v2, v3, staged)
-├── benchmarks/                 # 34 isolated multi-file coding suites (BENCH-001..BENCH-034)
+├── benchmarks/                 # 40 multi-file coding suites (BENCH-001..BENCH-040)
 ├── experiments/                # Legacy EXP tasks, NDJSON evidence logs, & test campaign playbook
 ├── scripts/                    # Experiment runner, campaign planner, AST repo map, SQLite ledger & hydrator
 ├── dashboard/                  # React 18 + TypeScript research UI (Overview, Experiments, Analytics, Simulator, Sandboxes, Ledger)
