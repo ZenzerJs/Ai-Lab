@@ -88,13 +88,14 @@ def test_headline_matches_recomputed_cumulative_for_cost_increase_and_savings(tm
     assert scope["macro_average_savings_pct"] == -25.0
     assert "macro_average" in scope["pooling_note"]
     assert "+25.0% cost" in headline_more["sentence"]
-    assert "pooled_sum" in headline_more["sentence"]
-    assert "macro_average" in headline_more["sentence"]
+    assert "2 matched priced pairs" in headline_more["sentence"]
+    assert cost_stat["n_baseline"] == cost_stat["n_icm"] == 2
+    assert "Giving each series equal weight" in headline_more["sentence"]
     assert f"{scope['unique_task_count']} tasks" in headline_more["sentence"]
     assert f"{scope['total_run_count']} runs" in headline_more["sentence"]
     assert f"{scope['priced_run_count']} priced runs" in headline_more["sentence"]
 
-    # Case 2: Governed costs LESS than baseline (-40.0% savings)
+    # Case 2: Governed costs LESS than baseline (-40.0% cost)
     db_less = _seed_paired_db(
         tmp_path / "less",
         [("BENCH-001", 1000, 600), ("BENCH-002", 2000, 1200)],
@@ -104,9 +105,9 @@ def test_headline_matches_recomputed_cumulative_for_cost_increase_and_savings(tm
     headline_less = payload_less["headline"]
     cost_stat_less = next(s for s in headline_less["stats"] if s["id"] == "cost_reduction")
     assert cost_stat_less["value"] == round(cum_less["cumulative_savings_percent"], 1)
-    assert cost_stat_less["signed_cost_label"] == "-40.0% savings"
+    assert cost_stat_less["signed_cost_label"] == "-40.0% cost"
     assert cost_stat_less["cost_delta_pct"] == -40.0
-    assert "-40.0% savings" in headline_less["sentence"]
+    assert "-40.0% cost" in headline_less["sentence"]
 
 
 def test_declared_benchmarks_cross_check_labels_unmeasured_suites(tmp_path):
@@ -124,6 +125,23 @@ def test_declared_benchmarks_cross_check_labels_unmeasured_suites(tmp_path):
         {"task_id": "BENCH-001", "measured_runs": 1, "status": "measured"},
         {"task_id": "BENCH-002", "measured_runs": 0, "status": "suite present, unmeasured"},
     ]
+
+
+def test_cost_sample_counts_ignore_unmatched_priced_attempts():
+    # 5 priced rows exist; only repetition 1 is paired for the selected arm.
+    def arm(indices):
+        return {"runs": [{"run_index": i, "cost_usd": 1.0} for i in indices]}
+
+    task = {"task_id": "T", "model": "M", "savings": {"value": 0.0},
+            "has_measured_data": True, "governed_arm": "icm",
+            "arms": {"baseline": arm([1, 2, 3]), "icm": arm([1, 4])}}
+    cum = {"has_measured_data": True, "total_baseline_cost_usd": 1,
+           "total_icm_cost_usd": 1, "per_arm_counts": {
+               "baseline": {"cost_eligible": 3}, "icm": {"cost_eligible": 2}}}
+    block = build_data.build_headline_block([task], cum, total_runs=5, priced_runs=5)
+    cost = block["stats"][0]
+    assert block["scope"]["priced_run_count"] == 5
+    assert (cost["n_baseline"], cost["n_icm"]) == (1, 1)
 
 
 def test_published_snapshot_headline_matches_recomputed_cumulative():

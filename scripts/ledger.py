@@ -1419,7 +1419,7 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create schema tables if they do not already exist without altering existing tables."""
+    """Create schema tables and apply backward-compatible additive upgrades."""
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'")
     runs_table_exists = bool(cursor.fetchone())
@@ -1526,6 +1526,8 @@ def init_db(conn: sqlite3.Connection) -> None:
                     attempt_id TEXT,
                     run_id INTEGER,
                     estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
                     error_message TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (campaign_id, slot_id)
@@ -1613,11 +1615,36 @@ def init_db(conn: sqlite3.Connection) -> None:
                     attempt_id TEXT,
                     run_id INTEGER,
                     estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
                     error_message TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (campaign_id, slot_id)
                 );
             """)
+
+
+    # Preserve older campaign rows. NULL cost_complete means the old schema did
+    # not record whether the estimate was complete; campaign resume may reconcile
+    # it from the linked ledger row, but must not assume it was zero or settled.
+    campaign_columns = {
+        "cost_complete": "INTEGER",
+        "reserved_cost_usd": "REAL",
+    }
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+    if not campaign_columns.keys() <= existing:
+        # Multiple runner connections may open the same old ledger concurrently.
+        # Inspect the schema again under the write lock before issuing ALTER.
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            existing = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+            for col_name, col_type in campaign_columns.items():
+                if col_name not in existing:
+                    conn.execute(f"ALTER TABLE campaign_slots ADD COLUMN {col_name} {col_type}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:
@@ -2636,8 +2663,10 @@ def record_run(
 
     record_task(task_id, conn=conn)
 
-    # Reconstruct total_tokens strictly under an explicit adapter schema (Finding 4)
-    if total_tokens is None and input_tokens is not None:
+    # Never materialize an unknown total by treating missing partial counters as zero.
+    wrong_model = any(r in (exclusion_reasons or ()) for r in ("resolved_model_mismatch", "mixed_resolved_models"))
+    is_part = cost_status == "incomplete" or wrong_model or "partial_telemetry" in (exclusion_reasons or ())
+    if total_tokens is None and input_tokens is not None and not is_part:
         rates = None
         try:
             rates = get_pricing(model, conn=conn, db_path=db_path)
@@ -2683,8 +2712,12 @@ def record_run(
 
     # Calculate cost if not provided (Devin ACUs are metadata only; never converted to USD)
     validated_acus = validate_acus_consumed(acus_consumed)
-    is_part = (cost_status == "incomplete") or (exclusion_reasons is not None and "partial_telemetry" in exclusion_reasons)
-    if cost_usd is None and input_tokens is not None:
+    # Requested-model rates do not apply to unresolved fallback/mixed models.
+    # Do not turn their known token counters into a misleading USD estimate.
+    if wrong_model:
+        cost_usd = None
+        cost_status = "incomplete"
+    elif cost_usd is None and input_tokens is not None:
         cost_calc = calculate_cost_detailed(
             input_tokens=input_tokens,
             cache_read_tokens=cache_read_tokens,
@@ -3322,17 +3355,25 @@ def import_run(
             exclusion_reasons.append("unverified_import")
 
     # Cost calculation
-    cost_info = calculate_cost_detailed(
-        input_tokens=run_dict.get("input_tokens"),
-        cache_read_tokens=run_dict.get("cache_read_tokens"),
-        output_tokens=run_dict.get("output_tokens"),
-        model=model,
-        thinking_tokens=run_dict.get("thinking_tokens"),
-        conn=conn,
-        db_path=db_path,
-        is_simulation=bool(run_dict.get("is_simulation", 0)),
-        is_partial=bool(run_dict.get("is_partial", False)),
+    wrong_model = any(r in exclusion_reasons for r in ("resolved_model_mismatch", "mixed_resolved_models"))
+    is_part = (
+        bool(run_dict.get("is_partial")) or run_dict.get("cost_status") == "incomplete"
+        or wrong_model or "partial_telemetry" in exclusion_reasons
     )
+    if wrong_model:
+        cost_info = {"cost_usd": None, "cost_status": "incomplete", "reasons": ["partial_telemetry"]}
+    else:
+        cost_info = calculate_cost_detailed(
+            input_tokens=run_dict.get("input_tokens"),
+            cache_read_tokens=run_dict.get("cache_read_tokens"),
+            output_tokens=run_dict.get("output_tokens"),
+            model=model,
+            thinking_tokens=run_dict.get("thinking_tokens"),
+            conn=conn,
+            db_path=db_path,
+            is_simulation=bool(run_dict.get("is_simulation", 0)),
+            is_partial=is_part,
+        )
     cost_usd = run_dict.get("cost_usd") if run_dict.get("cost_usd") is not None else cost_info["cost_usd"]
     cost_status = run_dict.get("cost_status") or cost_info["cost_status"]
     if cost_info["reasons"]:
@@ -3341,7 +3382,7 @@ def import_run(
                 exclusion_reasons.append(r)
 
     total_tokens = run_dict.get("total_tokens")
-    if total_tokens is None and run_dict.get("input_tokens") is not None:
+    if total_tokens is None and run_dict.get("input_tokens") is not None and not is_part:
         adapter = run_dict.get("adapter_name") or run_dict.get("cache_accounting")
         if not adapter:
             try:

@@ -1,4 +1,4 @@
-import { ArmName, RunRecord, TaskSummaryItem } from "../types";
+import { ArmName, HeadlineScope, RunRecord, TaskSummaryItem } from "../types";
 import { bootstrapPercentCI, finite } from "./workspace";
 
 /**
@@ -234,7 +234,7 @@ export interface MatchedArmComparison {
 /**
  * Unambiguous cost sign label:
  * - negative savingsPct (governed costs more) -> "+X.X% cost"
- * - positive savingsPct (governed costs less) -> "-X.X% savings"
+ * - positive savingsPct (governed costs less) -> "-X.X% cost"
  */
 export function formatSignedCostChange(
   savingsPct: number | null | undefined,
@@ -245,7 +245,18 @@ export function formatSignedCostChange(
   if (savingsPct < 0) {
     return `+${Math.abs(savingsPct).toFixed(precision)}% cost`;
   }
-  return `-${Math.abs(savingsPct).toFixed(precision)}% savings`;
+  return `-${Math.abs(savingsPct).toFixed(precision)}% cost`;
+}
+
+/** Render numeric scope rather than superseded sign labels from older snapshots. */
+export function formatHeadlineScope(scope: HeadlineScope): string {
+  const inventory = `${scope.unique_task_count} tasks · ${scope.total_run_count} runs · ${scope.priced_run_count} priced runs in inventory`;
+  if (!finite(scope.savings_pct)) return inventory;
+  const pooled = `matched priced pairs in ${scope.paired_priced_task_count} task/model series: ${formatSignedCostChange(scope.savings_pct)} pooled`;
+  const macro = finite(scope.macro_average_savings_pct)
+    ? ` · ${formatSignedCostChange(scope.macro_average_savings_pct)} giving each series equal weight`
+    : "";
+  return `${inventory} · ${pooled}${macro}`;
 }
 
 /**

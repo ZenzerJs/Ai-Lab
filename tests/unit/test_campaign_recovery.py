@@ -467,3 +467,431 @@ def test_parallel_workers_preserve_within_task_order_and_budget_ceiling(tmp_path
     # Verify returned results are sorted by planned_order
     orders = [r["planned_order"] for r in res["results"]]
     assert orders == sorted(orders)
+
+
+@pytest.mark.parametrize("status", ["failed", "timed_out", "interrupted", "ambiguous", "completed"])
+def test_unknown_terminal_spend_retains_reservation_across_resume(tmp_path: Path, status: str):
+    db_file = tmp_path / "unknown.db"
+    manifest = _make_manifest(num_tasks=4, arms=("baseline",))
+    calls = []
+
+    def fake_runner(**kwargs):
+        calls.append(kwargs["slot_id"])
+        return {"execution_status": status, "cost_status": "unavailable", "cost_usd": None}
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, budget_usd=2, slot_cap_usd=1,
+    )
+    assert res["halted_reason"] == "budget_ceiling_reached"
+    assert len(calls) == 2
+    assert all(not outcome["cost_complete"] for outcome in res["results"])
+
+    # Lowering the new-slot cap cannot retrospectively erase old reservations.
+    resumed = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, budget_usd=2, slot_cap_usd=0.1,
+    )
+    assert resumed["halted_reason"] == "budget_ceiling_reached"
+    assert resumed["executed_count"] == 0
+    assert len(calls) == 2
+
+    conn = ledger.get_connection(db_file)
+    rows = conn.execute(
+        "SELECT estimated_cost_usd, cost_complete, reserved_cost_usd FROM campaign_slots "
+        "WHERE status <> 'pending'"
+    ).fetchall()
+    conn.close()
+    assert [tuple(row) for row in rows] == [(None, 0, 1.0), (None, 0, 1.0)]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"execution_status": "timed_out", "cost_usd": None, "cost_status": "unavailable"},
+        {"execution_status": "failed", "cost_usd": None, "cost_status": None},
+        {"execution_status": "interrupted", "cost_usd": 0.01, "cost_status": "incomplete"},
+        {"execution_status": "completed", "cost_usd": 0.02, "cost_status": "unknown"},
+        {"execution_status": "completed", "cost_usd": 0.03, "cost_status": None},
+        {
+            "execution_status": "completed", "cost_usd": 0.05, "cost_status": "usage_estimate",
+            "exclusion_reasons": ["partial_telemetry"],
+        },
+        {
+            "execution_status": "failed", "cost_usd": 0.06, "cost_status": "usage_estimate",
+            "usage": {"input_tokens": None, "output_tokens": 0},
+        },
+        {"execution_status": "pending", "cost_usd": 0.0, "cost_status": "usage_estimate"},
+        {"execution_status": "completed", "cost_usd": -1.0, "cost_status": "usage_estimate"},
+        {"execution_status": "completed", "cost_usd": float("nan"), "cost_status": "usage_estimate"},
+        {"execution_status": "completed", "cost_usd": float("inf"), "cost_status": "usage_estimate"},
+    ],
+)
+def test_suspend_stops_on_any_unknown_spend_and_stays_stopped_on_resume(tmp_path: Path, result):
+    db_file = tmp_path / "suspend.db"
+    manifest = _make_manifest(num_tasks=3, arms=("baseline",))
+    calls = []
+
+    def fake_runner(**kwargs):
+        calls.append(kwargs["slot_id"])
+        return result
+
+    first = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, suspend_on_missing_telemetry=True,
+    )
+    assert first["halted_reason"] == "missing_telemetry"
+    assert len(calls) == 1
+    resumed = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, suspend_on_missing_telemetry=True,
+    )
+    assert resumed["halted_reason"] == "missing_telemetry"
+    assert resumed["executed_count"] == 0
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("transport failed"), subprocess.TimeoutExpired("fake", 1)])
+def test_exceptions_also_suspend_and_reserve(tmp_path: Path, exc: Exception):
+    db_file = tmp_path / "exception.db"
+    manifest = _make_manifest(num_tasks=3, arms=("baseline",))
+    calls = []
+
+    def fake_runner(**kwargs):
+        calls.append(kwargs["slot_id"])
+        raise exc
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, suspend_on_missing_telemetry=True,
+    )
+    assert res["halted_reason"] == "missing_telemetry"
+    assert len(calls) == 1
+    assert not res["results"][0]["cost_complete"]
+    resumed = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, budget_usd=0.5, slot_cap_usd=0.5,
+    )
+    assert resumed["executed_count"] == 0
+    assert resumed["halted_reason"] == "budget_ceiling_reached"
+
+
+@pytest.mark.parametrize("partial_cost", [0.1, 1.5])
+def test_partial_positive_spend_is_lower_bound_not_released_reservation(tmp_path: Path, partial_cost: float):
+    db_file = tmp_path / "partial.db"
+    manifest = _make_manifest(num_tasks=3, arms=("baseline",))
+
+    def fake_runner(**kwargs):
+        return {"execution_status": "timed_out", "cost_usd": partial_cost, "cost_status": "incomplete"}
+
+    # The next claim would cost 1.0 plus max(partial observation, cap).
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner,
+        budget_usd=max(partial_cost, 1) + 0.9, slot_cap_usd=1,
+    )
+    assert res["executed_count"] == 1
+    assert res["halted_reason"] == "budget_ceiling_reached"
+    conn = ledger.get_connection(db_file)
+    row = conn.execute(
+        "SELECT estimated_cost_usd, cost_complete, reserved_cost_usd FROM campaign_slots "
+        "WHERE status = 'timed_out'"
+    ).fetchone()
+    conn.close()
+    assert tuple(row) == (partial_cost, 0, 1.0)
+
+
+def test_known_estimates_release_reservations_in_parallel(tmp_path: Path):
+    db_file = tmp_path / "parallel_known.db"
+    manifest = _make_manifest(num_tasks=6, arms=("baseline",))
+
+    def fake_runner(**kwargs):
+        return {"execution_status": "completed", "cost_usd": 0.1, "cost_status": "usage_estimate"}
+
+    # A four-worker pool can reserve at most two simultaneous one-dollar slots.
+    # The next claims wait until those slots release their unused reservations.
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, max_workers=4,
+        budget_usd=2, slot_cap_usd=1, suspend_on_missing_telemetry=True,
+    )
+    assert res["executed_count"] == 6
+    assert res["halted_reason"] is None
+    assert all(o["cost_complete"] for o in res["results"])
+
+
+def test_parallel_unknown_spend_drains_in_flight_without_new_claims(tmp_path: Path):
+    db_file = tmp_path / "parallel_unknown.db"
+    manifest = _make_manifest(num_tasks=6, arms=("baseline",))
+
+    def fake_runner(**kwargs):
+        return {"execution_status": "timed_out", "cost_usd": None, "cost_status": "unavailable"}
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, max_workers=2,
+        budget_usd=6, slot_cap_usd=1, suspend_on_missing_telemetry=True,
+    )
+    assert res["executed_count"] == 2
+    assert res["halted_reason"] == "missing_telemetry"
+    conn = ledger.get_connection(db_file)
+    rows = conn.execute("SELECT status, COUNT(*) FROM campaign_slots GROUP BY status").fetchall()
+    conn.close()
+    assert {row[0]: row[1] for row in rows} == {"pending": 4, "timed_out": 2}
+
+
+def test_crash_quarantine_suspends_resume_and_fences_old_attempt(tmp_path: Path):
+    db_file = tmp_path / "crash_suspend.db"
+    manifest = _make_manifest(num_tasks=3, arms=("baseline",))
+    first_slot = sorted(manifest.slots, key=lambda slot: slot.planned_order)[0]
+    conn = ledger.get_connection(db_file)
+    campaign.sync_campaign_slots(conn, manifest)
+    claimed, _ = campaign.claim_campaign_slot(
+        conn, manifest.campaign_id, first_slot.slot_id, "old-attempt", slot_cap_usd=0.9,
+    )
+    assert claimed
+    conn.close()
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=lambda **kwargs: pytest.fail("unexpected provider call"),
+        suspend_on_missing_telemetry=True, slot_cap_usd=0.1,
+    )
+    assert res["executed_count"] == 0
+    assert res["halted_reason"] == "missing_telemetry"
+    conn = ledger.get_connection(db_file)
+    assert campaign.finalize_campaign_slot(
+        conn, manifest.campaign_id, first_slot.slot_id, "old-attempt", "completed",
+        cost_usd=0, cost_complete=True,
+    ) is False
+    row = conn.execute(
+        "SELECT status, estimated_cost_usd, cost_complete, reserved_cost_usd FROM campaign_slots WHERE slot_id = ?",
+        (first_slot.slot_id,),
+    ).fetchone()
+    conn.close()
+    assert tuple(row) == ("ambiguous", None, 0, 0.9)
+
+
+def test_same_process_cannot_acquire_duplicate_coordinator_lock(tmp_path: Path):
+    manifest = _make_manifest(num_tasks=1, arms=("baseline",))
+    conn = ledger.get_connection(tmp_path / "same_pid.db")
+    campaign.acquire_campaign_lock(conn, manifest.campaign_id)
+    with pytest.raises(campaign.CampaignLockError):
+        campaign.acquire_campaign_lock(conn, manifest.campaign_id)
+    campaign.release_campaign_lock(conn, manifest.campaign_id)
+    conn.close()
+
+
+def test_old_slots_schema_migrates_and_does_not_assume_old_spend_complete(tmp_path: Path):
+    db_file = tmp_path / "legacy.db"
+    manifest = _make_manifest(num_tasks=4, arms=("baseline",))
+    slots = sorted(manifest.slots, key=lambda slot: slot.planned_order)
+    conn = ledger.get_connection(db_file)
+    campaign.sync_campaign_slots(conn, manifest)
+    # Recreate the pre-fix table schema, where only an estimate was recorded.
+    with conn:
+        conn.execute("ALTER TABLE campaign_slots DROP COLUMN cost_complete")
+        conn.execute("ALTER TABLE campaign_slots DROP COLUMN reserved_cost_usd")
+        for slot, cost_status, cost in [
+            (slots[0], "usage_estimate", 0.1),
+            (slots[1], "incomplete", 0.3),
+        ]:
+            run_id = ledger.record_run(
+                task_id=slot.task_id, arm=slot.arm, model=slot.model, run_index=slot.repetition_index,
+                timestamp="2026-12-25T00:00:00Z", input_tokens=50, output_tokens=10,
+                thinking_tokens=0, cache_read_tokens=0, num_turns=1, duration_seconds=1.0, source_kind="live", evidence_status="verified",
+                cost_status=cost_status, cost_usd=cost, manifest_id=manifest.campaign_id, conn=conn,
+            )
+            conn.execute(
+                "UPDATE campaign_slots SET status = 'completed', run_id = ?, estimated_cost_usd = ? "
+                "WHERE slot_id = ?",
+                (run_id, cost, slot.slot_id),
+            )
+        conn.execute(
+            "UPDATE campaign_slots SET status = 'failed', estimated_cost_usd = 0.01 WHERE slot_id = ?",
+            (slots[2].slot_id,),
+        )
+    conn.close()
+
+    # Opening/upgrading preserves raw cost fields. Unknown legacy reservations
+    # use the current cap and persist for future lower-cap resumes.
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=lambda **kwargs: pytest.fail("unexpected provider call"),
+        suspend_on_missing_telemetry=True, slot_cap_usd=0.7,
+    )
+    assert res["halted_reason"] == "missing_telemetry"
+    conn = ledger.get_connection(db_file)
+    rows = conn.execute(
+        "SELECT estimated_cost_usd, cost_complete, reserved_cost_usd FROM campaign_slots ORDER BY planned_order"
+    ).fetchall()
+    conn.close()
+    assert [tuple(row) for row in rows] == [(0.1, 1, 0.7), (0.3, 0, 0.7), (0.01, 0, 0.7), (None, None, None)]
+    resumed = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=lambda **kwargs: pytest.fail("unexpected provider call"),
+        budget_usd=1.5, slot_cap_usd=0.1,
+    )
+    assert resumed["halted_reason"] == "budget_ceiling_reached"
+    assert resumed["executed_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("budget", "cap"),
+    [(float("nan"), 1), (float("inf"), 1), (-1, 1), (1, float("nan")), (1, float("inf")), (1, 0), (1, -1)],
+)
+def test_spend_limits_reject_invalid_numbers_before_calls(tmp_path: Path, budget, cap):
+    manifest = _make_manifest(num_tasks=1, arms=("baseline",))
+    with pytest.raises(ValueError, match="must be finite"):
+        campaign.execute_campaign_batch(
+            manifest, db_path=tmp_path / "invalid.db",
+            run_callable=lambda **kwargs: pytest.fail("unexpected provider call"),
+            budget_usd=budget, slot_cap_usd=cap,
+        )
+
+
+def test_spend_guard_requires_persistent_db_for_injected_runner():
+    manifest = _make_manifest(num_tasks=1, arms=("baseline",))
+    with pytest.raises(ValueError, match="persistent campaign database"):
+        campaign.execute_campaign_batch(
+            manifest, run_callable=lambda **kwargs: pytest.fail("unexpected provider call"), budget_usd=1,
+        )
+
+
+def test_resume_restores_live_metadata_even_after_budget_halt(tmp_path: Path):
+    db_file = tmp_path / "resume_metadata.db"
+    manifest = _make_manifest(num_tasks=3, arms=("baseline",))
+    ordered = sorted(manifest.slots, key=lambda slot: slot.planned_order)
+    source = tmp_path / "event.ndjson"
+    source.write_text('{"type":"run_complete"}\n', encoding="utf-8")
+    import hashlib
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    conn = ledger.get_connection(db_file)
+    campaign.sync_campaign_slots(conn, manifest)
+    # The later completed slot must still be restored even if the earlier
+    # pending slot is blocked at budget zero.
+    slot = ordered[2]
+    assert campaign.claim_campaign_slot(conn, manifest.campaign_id, slot.slot_id, "att-prior")[0]
+    notes = json.dumps({
+        "slot_id": slot.slot_id, "attempt_id": "att-prior", "campaign_id": manifest.campaign_id,
+        "planned_order": slot.planned_order, "observed_cache_condition": "warm",
+        "quality_scores": {"structure": 3},
+    })
+    run_id = ledger.record_run(
+        task_id=slot.task_id, arm=slot.arm, model=slot.model, run_index=slot.repetition_index,
+        timestamp="2026-12-25T00:00:00Z", input_tokens=12, output_tokens=3,
+        cache_read_tokens=4, thinking_tokens=2, total_tokens=21, duration_seconds=9.5,
+        num_turns=3, source_kind="live", evidence_status="verified", verification_status="passed",
+        cost_status="usage_estimate", cost_usd=0.2, evidence_ref=str(source), evidence_hash=digest,
+        manifest_id=manifest.campaign_id, notes=notes, exclusion_reasons=["prior_note"], conn=conn,
+    )
+    assert campaign.finalize_campaign_slot(
+        conn, manifest.campaign_id, slot.slot_id, "att-prior", "completed",
+        run_id=run_id, cost_usd=0.2, cost_complete=True,
+    )
+    conn.close()
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=lambda **kwargs: pytest.fail("unexpected call"),
+        budget_usd=0,
+    )
+    assert res["halted_reason"] == "budget_ceiling_reached"
+    assert res["executed_count"] == 0
+    restored = next(item for item in res["manifest"].slots if item.slot_id == slot.slot_id)
+    assert res["manifest"].verify_integrity()
+    assert restored.status == "completed"
+    assert restored.verification_status == "passed"
+    assert restored.run_id == run_id
+    assert restored.source_kind == "live"
+    assert restored.evidence_status == "verified"
+    assert restored.evidence_ref == str(source)
+    assert restored.evidence_hash == digest
+    assert restored.notes == notes
+    assert restored.quality_scores == {"structure": 3}
+    assert restored.observed_cache_condition == "warm"
+    assert restored.cost_usd == 0.2
+    assert restored.cost_status == "usage_estimate"
+    assert restored.exclusion_reasons == ["prior_note"]
+    assert (restored.input_tokens, restored.output_tokens, restored.cache_read_tokens, restored.thinking_tokens,
+            restored.total_tokens, restored.duration_seconds, restored.num_turns) == (12, 3, 4, 2, 21, 9.5, 3)
+
+
+def test_link_cannot_reattribute_run_from_different_attempt(tmp_path: Path):
+    db_file = tmp_path / "wrong_link.db"
+    manifest = _make_manifest(num_tasks=2, arms=("baseline",))
+    slot = sorted(manifest.slots, key=lambda s: s.planned_order)[0]
+    original_notes = json.dumps({"slot_id": "different-slot", "attempt_id": "different-attempt"})
+    conn = ledger.get_connection(db_file)
+    foreign_id = ledger.record_run(
+        task_id=slot.task_id, arm=slot.arm, model=slot.model, run_index=slot.repetition_index,
+        timestamp="2026-12-25T00:00:00Z", input_tokens=10, output_tokens=1,
+        cache_read_tokens=0, thinking_tokens=0, cost_usd=0.01, cost_status="usage_estimate",
+        source_kind="live", evidence_status="verified", verification_status="passed",
+        notes=original_notes, conn=conn,
+    )
+    conn.close()
+
+    def fake_runner(**kwargs):
+        return {"execution_status": "completed", "verification_status": "passed",
+                "cost_status": "usage_estimate", "cost_usd": 0.01, "run_id": foreign_id}
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=db_file, run_callable=fake_runner, suspend_on_missing_telemetry=True,
+    )
+    assert res["halted_reason"] == "missing_telemetry"
+    assert res["results"][0]["run_id"] is None
+    assert not res["results"][0]["cost_complete"]
+    observed = next(item for item in res["manifest"].slots if item.slot_id == slot.slot_id)
+    assert observed.source_kind == "unknown"
+    assert observed.verification_status is None
+    conn = ledger.get_connection(db_file)
+    row = conn.execute("SELECT notes, manifest_id FROM runs WHERE id = ?", (foreign_id,)).fetchone()
+    conn.close()
+    assert tuple(row) == (original_notes, None)
+
+
+@pytest.mark.parametrize(
+    ("retry_meta", "should_stop"),
+    [
+        ([{"attempt": 1, "stderr_excerpt": "network"}], True),
+        ([{"attempt": 1, "retry_basis": "local_exec_failure"}], False),
+        ([{"attempt": 1, "retry_basis": "zero_usage"}], True),
+    ],
+)
+def test_previous_retry_needs_positive_local_failure_marker(tmp_path: Path, retry_meta, should_stop):
+    manifest = _make_manifest(num_tasks=2, arms=("baseline",))
+
+    def fake_runner(**kwargs):
+        return {"execution_status": "completed", "cost_usd": 0.1, "cost_status": "usage_estimate",
+                "infra_retry_attempts": retry_meta}
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=tmp_path / "retry.db", run_callable=fake_runner, suspend_on_missing_telemetry=True,
+    )
+    if should_stop:
+        assert res["halted_reason"] == "missing_telemetry"
+        assert res["executed_count"] == 1
+    else:
+        assert res["halted_reason"] is None
+        assert res["executed_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("missing", "should_stop"),
+    [("cache_read_tokens", True), ("thinking_tokens", True), (None, False)],
+)
+def test_gemini_explicit_priced_counters_required_for_spend_complete(tmp_path: Path, missing, should_stop):
+    manifest = _make_manifest(num_tasks=2, arms=("baseline",))
+    usage = {"input_tokens": 12, "output_tokens": 3, "cache_read_tokens": 0, "thinking_tokens": 0}
+    if missing is not None:
+        usage[missing] = None
+
+    res = campaign.execute_campaign_batch(
+        manifest, db_path=tmp_path / "gemini_partial.db", cli_cmd="gemini",
+        run_callable=lambda **kwargs: {
+            "execution_status": "completed", "cost_usd": 0.1, "cost_status": "usage_estimate", "usage": usage,
+        },
+        suspend_on_missing_telemetry=True,
+    )
+    assert res["executed_count"] == (1 if should_stop else 2)
+    assert res["halted_reason"] == ("missing_telemetry" if should_stop else None)
+
+
+def test_real_runner_db_open_failure_does_not_dispatch(tmp_path: Path, monkeypatch):
+    import sqlite3
+    manifest = _make_manifest(num_tasks=1, arms=("baseline",))
+
+    def fail_open(*args, **kwargs):
+        raise sqlite3.OperationalError("database unavailable")
+
+    monkeypatch.setattr(campaign.ledger, "get_connection", fail_open)
+    monkeypatch.setattr(campaign.runner, "run_benchmark_live", lambda **kwargs: pytest.fail("untracked call"))
+    with pytest.raises(sqlite3.OperationalError, match="database unavailable"):
+        campaign.execute_campaign_batch(manifest, db_path=tmp_path / "unavailable.db")

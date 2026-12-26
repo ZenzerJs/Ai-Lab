@@ -17,6 +17,7 @@ import argparse
 from contextlib import contextmanager
 import dataclasses
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -2453,6 +2454,44 @@ def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int],
     return initial_context, turn2_inputs
 
 
+def _explicit_zero_attempt(events: Sequence[Dict[str, Any]]) -> bool:
+    """Positive evidence of zero usage, before any normalization or imputation.
+
+    Accept one terminal report (optionally preceded by initialization), never a
+    per-turn estimate, an error message, or merely the absence of token data.
+    A stream containing any assistant/tool/unknown event fails closed.
+    """
+    if not events or any(
+        e.get("type", e.get("event")) != "init" for e in events[:-1]
+    ):
+        return False
+    last = events[-1]
+    if last.get("type") == "result" and isinstance(last.get("stats"), dict):
+        # Gemini's aggregate total includes thinking tokens. Don't accept a
+        # conflicting per-model breakdown or infer cache/input from a residual.
+        counters = last["stats"]
+        required = ("input_tokens", "output_tokens", "cached", "total_tokens")
+        if counters.get("models"):
+            return False
+        optional = tuple(k for k in counters if k not in (*required, "duration_ms", "models"))
+    elif last.get("event", last.get("type")) in ("result", "run_complete"):
+        result = last.get("result", last)
+        if not isinstance(result, dict) or result.get("num_turns") not in (None, 0):
+            return False
+        counters = result.get("usage")
+        if not isinstance(counters, dict):
+            return False
+        required = ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")
+        # Fail closed on new accounting fields until we understand them.
+        optional = tuple(k for k in counters if k not in required)
+    else:
+        return False
+    return all(
+        type(counters.get(k)) is int and counters[k] == 0
+        for k in (*required, *(k for k in optional if k in counters))
+    )
+
+
 def _invoke_cli_phase(
     cmd_bin: str,
     prompt: str,
@@ -2464,24 +2503,32 @@ def _invoke_cli_phase(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Invoke a single CLI session, persist raw NDJSON, and extract parsed telemetry."""
     cmd = _build_cli_command(cmd_bin, prompt, workspace_path, model, timeout_seconds)
-    phase_start = time.time()
+    phase_start = time.monotonic()
     phase_exclusions: List[str] = []
     raw_stderr = b""
+    local_exec_failure = False
     try:
         run_kwargs: Dict[str, Any] = {
             "cwd": str(workspace_path),
             "stdout": subprocess.PIPE,
             "stderr": subprocess.PIPE,
-            "timeout": float(timeout_seconds) if _is_gemini_cli(cmd_bin) else float(timeout_seconds) + 30.0,
+            "timeout": float(timeout_seconds),
             "check": False,
         }
         if _is_gemini_cli(cmd_bin):
             run_kwargs["input"] = prompt.encode("utf-8")
         else:
             run_kwargs["stdin"] = subprocess.DEVNULL
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                # No provider process is started once the invocation budget expires.
+                raise subprocess.TimeoutExpired(cmd, 0)
+            run_kwargs["timeout"] = min(run_kwargs["timeout"], remaining)
         proc = subprocess.run(cmd, **run_kwargs)
         raw_stdout = proc.stdout or b""
         raw_stderr = proc.stderr or b""
@@ -2498,7 +2545,24 @@ def _invoke_cli_phase(
         execution_status = "timed_out"
         phase_exclusions.extend(["timeout", "partial_telemetry"])
 
-    wall_duration = time.time() - phase_start
+    except OSError as exc:
+        # subprocess reports the executable as filename when the OS refuses
+        # exec. A generic runtime I/O error is NOT evidence of no dispatch.
+        if exc.filename != cmd[0] or exc.errno not in (
+            errno.ENOENT, errno.EACCES, errno.ENOEXEC, getattr(errno, "ETXTBSY", -1),
+        ):
+            raise
+        local_exec_failure = True
+        execution_status = "failed"
+        phase_exclusions.append("execution_failed")
+        # This is a runner receipt, not fabricated provider telemetry.
+        raw_stdout = (json.dumps({
+            "event": "local_exec_failure", "errno": exc.errno,
+            "executable": Path(cmd[0]).name, "provider_dispatched": False,
+        }, sort_keys=True) + "\n").encode()
+        raw_stderr = str(exc).encode("utf-8", errors="replace")
+
+    wall_duration = time.monotonic() - phase_start
     if isinstance(raw_stdout, str):
         raw_stdout = raw_stdout.encode("utf-8", errors="replace")
     if isinstance(raw_stderr, str):
@@ -2513,7 +2577,7 @@ def _invoke_cli_phase(
         phase_exclusions.append("quota_exhausted")
     infra_error = bool(
         execution_status == "failed"
-        and (quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
+        and (local_exec_failure or quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
     )
     if infra_error and "infra_error" not in phase_exclusions:
         phase_exclusions.append("infra_error")
@@ -2535,12 +2599,50 @@ def _invoke_cli_phase(
         telemetry_events = parsed_events
     cost_status: Optional[str] = None
     parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
-    if adapter_name is None and parse_error is not None:
+    gemini_partial = False
+    raw_stats: Dict[str, Any] = {}
+    if _is_gemini_cli(cmd_bin) and not local_exec_failure:
+        # Ledger normalization can reconstruct a numerical total from only
+        # input + output even when cache and billed thinking are unobserved.
+        # Only a complete, consistent native aggregate justifies settlement.
+        results = [e for e in parsed_events if e.get("type") == "result"]
+        if len(results) == 1 and isinstance(results[0].get("stats"), dict):
+            raw_stats = results[0]["stats"]
+        required = ("input_tokens", "cached", "output_tokens", "total_tokens")
+        gemini_partial = not all(type(raw_stats.get(k)) is int and raw_stats[k] >= 0 for k in required)
+        if not gemini_partial:
+            prompt_tokens, cached, output, total = (raw_stats[k] for k in required)
+            gemini_partial = (
+                cached > prompt_tokens or total < prompt_tokens + output
+                or ("input" in raw_stats and (type(raw_stats["input"]) is not int
+                                              or raw_stats["input"] != prompt_tokens - cached))
+            )
+    mixed_models = False
+    if _is_gemini_cli(cmd_bin):
+        models_map = raw_stats.get("models")
+        mixed_models = isinstance(models_map, dict) and sum(
+            isinstance(key, str) and bool(key.strip()) for key in models_map
+        ) > 1
+        if mixed_models:
+            phase_exclusions.append("mixed_resolved_models")
+    if parse_error is not None or gemini_partial or mixed_models:
         if "partial_telemetry" not in phase_exclusions:
             phase_exclusions.append("partial_telemetry")
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
+    if raw_stats and not gemini_partial and parse_error is None:
+        # A complete consistent Gemini aggregate establishes the residual
+        # thinking count exactly, including zero. Preserve that observed zero
+        # in live phase bundles so staged summation cannot discard a positive
+        # thinking count in the other phase as though usage were missing.
+        usage["thinking_tokens"] = raw_stats["total_tokens"] - raw_stats["input_tokens"] - raw_stats["output_tokens"]
+    if gemini_partial:
+        if type(raw_stats.get("total_tokens")) is not int:
+            usage["total_tokens"] = None
+        if type(raw_stats.get("input")) is not int and type(raw_stats.get("cached")) is not int:
+            # Unknown cache prevents converting aggregate prompt to fresh input.
+            usage["input_tokens"] = None
     if not parsed["has_usage"] and execution_status in ("timed_out", "failed"):
         partial_u = _extract_partial_step_usage(telemetry_events)
         if partial_u is not None:
@@ -2565,7 +2667,7 @@ def _invoke_cli_phase(
     resolved_acus = pricing.validate_acus_consumed(acus_consumed)
     if resolved_acus is None:
         resolved_acus = parsed.get("acus_consumed")
-    if resolved_acus is None:
+    if resolved_acus is None and not local_exec_failure:
         resolved_devin_id = (
             devin_session_id
             or parsed.get("devin_session_id")
@@ -2585,13 +2687,35 @@ def _invoke_cli_phase(
                     f"Failed to fetch Devin session ACU telemetry for {resolved_devin_id}: {exc}"
                 )
 
-    resolved_model = _extract_resolved_model(stdout_lines)
+    zero_usage_confirmed = bool(
+        infra_error and parse_error is None and resolved_acus in (None, 0)
+        and not (devin_session_id or parsed.get("devin_session_id") or os.environ.get("DEVIN_SESSION_ID"))
+        and _explicit_zero_attempt(parsed_events)
+    )
+    # Unknown (including partial counters normalized to zero) is not free.
+    if infra_error and not zero_usage_confirmed and (
+        any(usage.get(k) is None for k in ("input_tokens", "output_tokens", "cache_read_tokens", "total_tokens"))
+        or not any((value or 0) > 0 for value in usage.values())
+    ):
+        cost_status = "incomplete"
+        if "partial_telemetry" not in phase_exclusions:
+            phase_exclusions.append("partial_telemetry")
+
+    resolved_model = None if mixed_models else _extract_resolved_model(parsed_events)
+    if _is_gemini_cli(cmd_bin) and resolved_model and resolved_model != model:
+        # Pricing's base_model_id is only an effort-suffix rate fallback, not
+        # proof that the requested and observed experimental models coincide.
+        # Retain the actual reported identity and fail closed on settlement.
+        _append_unique(phase_exclusions, ["resolved_model_mismatch", "partial_telemetry"])
+        cost_status = "incomplete"
 
     return {
         "execution_status": execution_status,
         "exclusion_reasons": phase_exclusions,
         "quota_exhausted": quota_exhausted,
         "infra_error": infra_error,
+        "zero_usage_confirmed": zero_usage_confirmed,
+        "local_exec_failure": local_exec_failure,
         "stderr_text": stderr_text,
         "evidence_ref": evidence_ref,
         "evidence_hash": evidence_hash,
@@ -2624,8 +2748,11 @@ def _invoke_cli_phase_with_infra_retry(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Invoke CLI phase and retry zero-token startup/infra failures up to `max_infra_retries`."""
+    """Retry only if the OS demonstrably did not execute the provider CLI."""
+    started = time.monotonic()
+    deadline = min(started + timeout_seconds, deadline) if deadline is not None else started + timeout_seconds
     bundle = _invoke_cli_phase(
         cmd_bin=cmd_bin,
         prompt=prompt,
@@ -2637,34 +2764,37 @@ def _invoke_cli_phase_with_infra_retry(
         devin_org_id=devin_org_id,
         devin_api_key=devin_api_key,
         acus_consumed=acus_consumed,
+        deadline=deadline,
     )
     attempts: List[Dict[str, Any]] = []
     retries_used = 0
-    def _is_zero_or_none_usage(u: Dict[str, Any]) -> bool:
-        return all(
-            (u.get(k) is None or int(u.get(k) or 0) == 0)
-            for k in ("input_tokens", "output_tokens", "cache_read_tokens")
-        )
-
     while (
         retries_used < max(0, int(max_infra_retries))
         and bundle.get("execution_status") == "failed"
         and bundle.get("infra_error")
-        and _is_zero_or_none_usage(bundle.get("usage") or {})
+        and bundle.get("local_exec_failure") is True
     ):
+        backoff = max(0.0, infra_retry_backoff_seconds)
+        if deadline - time.monotonic() <= backoff:
+            break
+        if workspace is not None:
+            workspace.rollback_to_backup()
+        if deadline - time.monotonic() <= backoff:
+            break
+        if backoff:
+            time.sleep(backoff)
+        if deadline <= time.monotonic():
+            break
         attempts.append(
             {
                 "attempt": retries_used + 1,
                 "evidence_ref": bundle.get("evidence_ref"),
                 "evidence_hash": bundle.get("evidence_hash"),
                 "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
+                "retry_basis": "local_exec_failure",
                 "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
             }
         )
-        if workspace is not None:
-            workspace.rollback_to_backup()
-        if infra_retry_backoff_seconds > 0:
-            time.sleep(infra_retry_backoff_seconds)
         retries_used += 1
         attempt_file = evidence_file.with_name(
             f"{evidence_file.stem}_attempt{retries_used + 1}{evidence_file.suffix}"
@@ -2680,8 +2810,11 @@ def _invoke_cli_phase_with_infra_retry(
             devin_org_id=devin_org_id,
             devin_api_key=devin_api_key,
             acus_consumed=acus_consumed,
+            deadline=deadline,
         )
     bundle = dict(bundle)
+    if attempts:
+        bundle["duration_seconds"] = max(bundle["duration_seconds"], time.monotonic() - started)
     bundle["infra_retry_attempts"] = attempts
     return bundle
 
@@ -2823,9 +2956,10 @@ def _run_staged_two_phase(
     ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
     exclusion_reasons: List[str] = []
 
+    p1_wall_start = time.monotonic()
+    deadline = p1_wall_start + timeout_seconds
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
     phase1_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
-    p1_wall_start = time.time()
     p1 = _invoke_cli_phase_with_infra_retry(
         cmd_bin=cmd_bin,
         prompt=phase1_prompt,
@@ -2833,6 +2967,7 @@ def _run_staged_two_phase(
         model=model,
         timeout_seconds=timeout_seconds,
         evidence_file=phase1_file,
+        deadline=deadline,
         workspace=workspace,
         max_infra_retries=max_infra_retries,
         infra_retry_backoff_seconds=infra_retry_backoff_seconds,
@@ -2854,7 +2989,7 @@ def _run_staged_two_phase(
     p2: Optional[Dict[str, Any]] = None
     p1_timed_out_budget = False
     if p1["execution_status"] == "completed":
-        p1_elapsed = max(time.time() - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
+        p1_elapsed = max(time.monotonic() - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
         remaining_timeout = int(timeout_seconds - p1_elapsed)
         if remaining_timeout <= 0:
             p1_timed_out_budget = True
@@ -2873,6 +3008,7 @@ def _run_staged_two_phase(
                 model=model,
                 timeout_seconds=remaining_timeout,
                 evidence_file=phase2_file,
+                deadline=deadline,
                 devin_session_id=devin_session_id,
                 devin_org_id=devin_org_id,
                 devin_api_key=devin_api_key,
@@ -2881,6 +3017,15 @@ def _run_staged_two_phase(
             _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
     agg = _combine_staged_telemetry(p1, p2)
+    if p2 is not None and (
+        (p1.get("resolved_model") and p2.get("resolved_model")
+         and p1["resolved_model"] != p2["resolved_model"])
+        or "mixed_resolved_models" in exclusion_reasons
+    ):
+        # A single requested-model price cannot settle mixed-model usage.
+        _append_unique(exclusion_reasons, ["mixed_resolved_models", "partial_telemetry"])
+        agg["cost_status"] = "incomplete"
+        agg["resolved_model"] = None
     if p1_timed_out_budget:
         agg["execution_status"] = "timed_out"
     if acus_consumed is not None:

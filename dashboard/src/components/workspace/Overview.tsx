@@ -24,6 +24,7 @@ import { formatArm, formatCurrency, formatTokens } from "../../lib/formatters";
 import {
   acuTelemetrySummary,
   computeIdealZoneMetrics,
+  formatHeadlineScope,
   formatSignedCostChange,
   IdealZoneSummary,
   isPricedRun,
@@ -278,10 +279,9 @@ function Metric({ stat }: { stat: HeadlineStat }) {
         ? "Governed defect rate"
         : "Governed cache hit rate";
   const displayValue = isCost
-    ? stat.signed_cost_label ||
-      (finite(stat.value)
-        ? formatSignedCostChange(stat.value)
-        : String(stat.value))
+    ? finite(stat.value)
+      ? formatSignedCostChange(stat.value)
+      : stat.signed_cost_label || String(stat.value)
     : finite(stat.value)
       ? `${stat.value.toFixed(1)}%`
       : stat.value;
@@ -311,10 +311,11 @@ function Metric({ stat }: { stat: HeadlineStat }) {
         </span>
       </div>
       <div className="metric-foot">
-        {stat.source} · {stat.n_tasks} {isToken ? "series" : "tasks"}
+        {stat.source} · {stat.n_tasks} {isToken || isCost ? "series" : "tasks"}
         {stat.ci95 && (
           <span className="confidence">
-            95% CI: {stat.ci95[0]}% to {stat.ci95[1]}%
+            95% CI: {isCost ? -stat.ci95[1] : stat.ci95[0]}% to{" "}
+            {isCost ? -stat.ci95[0] : stat.ci95[1]}%
           </span>
         )}
       </div>
@@ -754,8 +755,8 @@ export const Overview = memo(function Overview({
             )}
             <p className="scope-disclosure-note">
               {headlineScope
-                ? `${headlineScope.unique_task_count} tasks · ${headlineScope.total_run_count} runs · ${headlineScope.priced_run_count} priced runs · ${headlineScope.pooling_note || headlineScope.pooling_method}`
-                : `${uniqueTasksCount} tasks · ${totalRunsCount} runs · ${pricedRunsCount} priced runs · pooled_sum (macro_average noted per task)`}
+                ? formatHeadlineScope(headlineScope)
+                : `${uniqueTasksCount} tasks · ${totalRunsCount} runs · ${pricedRunsCount} priced runs in inventory`}
               {archivedRunsCount > 0
                 ? ` (${liveRunsCount} live · ${archivedRunsCount} archived)`
                 : ""}

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from scripts import ledger, runner
 
@@ -33,7 +34,7 @@ def test_gemini_resolve_node_argv_bypasses_cmd_wrapper_on_windows(tmp_path: Path
     bundle_js.parent.mkdir(parents=True)
     bundle_js.write_text("// bundle\n", encoding="utf-8")
 
-    monkeypatch.setattr(runner.os, "name", "nt")
+    monkeypatch.setattr(runner, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(runner.shutil, "which", lambda name: r"C:\Program Files\nodejs\node.exe" if name == "node" else None)
 
     assert runner._resolve_gemini_node_argv(str(cmd_path)) == [
@@ -44,8 +45,7 @@ def test_gemini_resolve_node_argv_bypasses_cmd_wrapper_on_windows(tmp_path: Path
 
 
 def test_gemini_resolve_cli_binary_prefers_cmd_on_windows(monkeypatch):
-    monkeypatch.setattr(runner.os, "name", "nt")
-    monkeypatch.setattr(runner.os.path, "exists", lambda _: False)
+    monkeypatch.setattr(runner, "os", SimpleNamespace(name="nt", path=SimpleNamespace(exists=lambda _: False)))
 
     def fake_which(name: str):
         if name == "gemini.cmd":

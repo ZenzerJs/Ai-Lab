@@ -2,6 +2,7 @@
 """Unit tests for infra_error classification, 1x bounded retry, and --start-repetition."""
 
 import json
+import errno
 import subprocess
 import sys
 from pathlib import Path
@@ -91,7 +92,7 @@ def test_infra_error_retries_once_and_preserves_attempt_metadata(tmp_path, monke
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
         if len(calls) == 1:
-            return subprocess.CompletedProcess(cmd, 1, stdout=_infra_fail_ndjson(), stderr=b"")
+            raise FileNotFoundError(errno.ENOENT, "CLI missing before spawn", cmd[0])
         return subprocess.CompletedProcess(cmd, 0, stdout=_ok_result_ndjson(), stderr=b"")
 
     with (
@@ -178,7 +179,7 @@ def test_verification_failure_never_retries(tmp_path, monkeypatch):
     assert res["infra_retry_attempts"] == []
 
 
-def test_double_infra_failure_records_infra_error(tmp_path, monkeypatch):
+def test_completed_provider_zero_token_failure_never_retries(tmp_path, monkeypatch):
     ev_dir = tmp_path / "evidence"
     monkeypatch.setattr(runner, "DEFAULT_EVIDENCE_DIR", ev_dir)
 
@@ -206,11 +207,11 @@ def test_double_infra_failure_records_infra_error(tmp_path, monkeypatch):
             infra_retry_backoff_seconds=0.0,
         )
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert res["execution_status"] == "failed"
     assert "infra_error" in res["exclusion_reasons"]
     assert "execution_failed" in res["exclusion_reasons"]
-    assert len(res["infra_retry_attempts"]) == 1
+    assert res["infra_retry_attempts"] == []
 
 
 def test_plan_campaign_start_repetition():
