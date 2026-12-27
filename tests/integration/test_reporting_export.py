@@ -3,8 +3,43 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 import ledger
 import build_data
+import evaluate_all_quality
+
+
+@pytest.fixture(scope="module", autouse=True)
+def reuse_unchanged_quality_targets():
+    """These export tests change their temp ledgers, not the checked-in quality targets."""
+    run_target = evaluate_all_quality._run_pytest_target
+    root = evaluate_all_quality.ROOT
+    stable = {
+        root / "src/test_slugify.py",
+        root / "src/test_dead_code_finder.py",
+        root / "sandbox/multi_file_runs/exp-010_baseline/tests",
+        root / "sandbox/multi_file_runs/exp-010_icm/tests",
+    }
+    passed = set()
+
+    def run_once(target, cwd, pythonpath=None):
+        # New, clock-sensitive, randomized, and threaded targets always run.
+        if target not in stable:
+            return run_target(target, cwd, pythonpath)
+        key = (target, cwd, pythonpath)
+        if key in passed:
+            return True
+        result = run_target(target, cwd, pythonpath)
+        if result:
+            passed.add(key)
+        return result
+
+    # Only successful subprocess results are shared. DB lookups, scores, and export
+    # construction are always recomputed; tests of the evaluator run outside this module.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(evaluate_all_quality, "_run_pytest_target", run_once)
+        yield
 
 
 def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
@@ -107,6 +142,11 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 
     # Get export payload
     payload = build_data.build_data_payload(db_path=db_file)
+
+    # Keep the real quality report wired through the exporter, not a stub/None.
+    quality = payload["quality_rubric"]
+    assert quality["has_data"] is True
+    assert any(row["task_id"] == "EXP-001" and row["baseline"]["correctness"] == 5 for row in quality["tasks"])
 
     # Verify counts agreement
     assert payload["cumulative"]["total_runs"] == cum_ledger["total_runs"] == 2
