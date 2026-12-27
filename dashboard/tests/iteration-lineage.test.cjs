@@ -302,6 +302,22 @@ test("IterationLineage SSR renders snapshot, unpriced tool fallback, and empty s
     html,
     /<button[^>]*type="button"[^>]*class="lineage-bar-row[^"]*"[^>]*aria-pressed="false"/
   );
+  assert.match(html, /<div class="lineage-bar-track"[^>]*aria-hidden="true">/);
+  const barTracks = [
+    ...html.matchAll(/<div class="lineage-bar-track"[^>]*>([\s\S]*?)<\/div>/g),
+  ];
+  assert.ok(barTracks.length > 0, "Expected at least one .lineage-bar-track");
+  for (const [, trackInner] of barTracks) {
+    assert.doesNotMatch(
+      trackInner,
+      /sr-only/,
+      "SrOnly breakdown must sit outside .lineage-bar-track"
+    );
+  }
+  assert.match(
+    html,
+    /<\/div><span class="sr-only"> Fresh input [\d,]+ \(\d+\.\d%\), Cache read [\d,]+ \(\d+\.\d%\), Output [\d,]+ \(\d+\.\d%\)\. <\/span>/
+  );
   const allVersionsHtml =
     html.split('<details class="lineage-all-versions">')[1] || "";
   assert.match(
@@ -320,6 +336,56 @@ test("IterationLineage SSR renders snapshot, unpriced tool fallback, and empty s
   );
   assert.match(unpricedHtml, /Avg Tool Calls \(no USD rate\)/);
   assert.match(unpricedHtml, /ICM v2/);
+  assert.match(
+    unpricedHtml,
+    /<div class="lineage-bar-track"[^>]*aria-hidden="true">/
+  );
+  assert.doesNotMatch(unpricedHtml, /Fresh input [\d,]+ \(/);
+  assert.doesNotMatch(unpricedHtml, /No token breakdown available\./);
+
+  const zeroTokenMixed = {
+    ...snapshot,
+    iteration_lineage: undefined,
+    runs: [
+      makeRun({
+        id: 501,
+        arm: "baseline",
+        input_tokens: 1000,
+        cache_read_tokens: 4000,
+        output_tokens: 200,
+      }),
+      makeRun({
+        id: 502,
+        arm: "icm_v3",
+        input_tokens: 0,
+        cache_read_tokens: 0,
+        output_tokens: 0,
+        total_tokens: 0,
+      }),
+      makeRun({ id: 503, arm: "icm_v2", cache_read_tokens: null }),
+    ],
+  };
+  const zeroTokenHtml = renderToStaticMarkup(
+    React.createElement(IterationLineage, { data: zeroTokenMixed })
+  );
+  assert.match(
+    zeroTokenHtml,
+    /<span class="sr-only"> Fresh input 1,000 \(19\.2%\), Cache read 4,000 \(76\.9%\), Output 200 \(3\.8%\)\. <\/span>/
+  );
+  assert.match(
+    zeroTokenHtml,
+    /<span class="sr-only"> Fresh input 0, Cache read 0, Output 0\. <\/span>/
+  );
+  const partialRow = zeroTokenHtml.match(
+    /<button[^>]*class="lineage-bar-row[^>]*>(?:(?!<\/button>)[\s\S])*?Fresh input 1,000, Cache read unavailable, Output 200\.(?:(?!<\/button>)[\s\S])*?<\/button>/
+  )?.[0];
+  assert.ok(
+    partialRow,
+    "Partially reported components must not become measured zeros"
+  );
+  assert.match(partialRow, /Total unavailable/);
+  assert.doesNotMatch(partialRow, /class="seg-(?:input|cache|output)"/);
+  assert.doesNotMatch(zeroTokenHtml, /NaN/);
 
   const emptyHtml = renderToStaticMarkup(
     React.createElement(IterationLineage, {

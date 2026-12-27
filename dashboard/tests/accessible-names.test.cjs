@@ -29,6 +29,9 @@ const {
 const { Shell } = require("../src/components/workspace/Shell.tsx");
 const Simulator = require("../src/components/workspace/Simulator.tsx").default;
 const Evidence = require("../src/components/workspace/Evidence.tsx").default;
+const IterationLineage =
+  require("../src/components/workspace/IterationLineage.tsx").default;
+const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
 const snapshot = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
 );
@@ -230,5 +233,45 @@ test("Evidence inspect summaries use native visible text with sr-only run id", (
     );
     assert.equal(summary.visibleText, "Inspect");
     assert.match(summary.fullText, /^Inspect run \d+$/);
+  }
+});
+
+test("IterationLineage bar rows keep native visible text leading and expose sr-only token breakdown", () => {
+  const hydrated = hydrateDashboardPayload(snapshot);
+  const html = renderToStaticMarkup(
+    React.createElement(IterationLineage, { data: hydrated })
+  );
+
+  assertNoLabelContentNameMismatch(html, "IterationLineage");
+
+  const buttons = extractElements(html, "button");
+  const barButtons = buttons.filter((el) =>
+    el.attrs.includes('class="lineage-bar-row')
+  );
+  assert.ok(
+    barButtons.length > 0,
+    "Expected at least one .lineage-bar-row button"
+  );
+
+  for (const btn of barButtons) {
+    assert.equal(
+      btn.ariaLabel,
+      null,
+      ".lineage-bar-row must not override accessible name with aria-label"
+    );
+    assert.match(
+      btn.innerHtml,
+      /<div class="lineage-bar-track"[^>]*aria-hidden="true">/,
+      ".lineage-bar-track must be hidden from assistive technologies"
+    );
+    assert.match(
+      btn.fullText,
+      /Fresh input [\d,]+ \(\d+\.\d%\), Cache read [\d,]+ \(\d+\.\d%\), Output [\d,]+ \(\d+\.\d%\)\./,
+      "Accessible name must expose formatted Fresh input, Cache read, and Output counts and shares"
+    );
+    assert.ok(
+      btn.fullText.startsWith(btn.visibleText),
+      "Accessible name must begin with native visible text"
+    );
   }
 });

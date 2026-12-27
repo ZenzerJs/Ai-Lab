@@ -35,6 +35,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ledger-toolbar-actions .button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
 }
 .provider-icon[data-provider="OpenAI"] img {
   width: 28px;
@@ -278,6 +285,8 @@
   --muted-on-dark: var(--muted);
   --subtle: #2c2734;
   --line: #40364b;
+  --control-border: #827791;
+  --control-border-hover: #b8afbf;
   --night: #1b1820;
   --iris: #a78bfa;
   --iris-dark: #d0c3ff;
