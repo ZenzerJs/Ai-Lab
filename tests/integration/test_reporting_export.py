@@ -1287,3 +1287,38 @@ def test_export_rejects_key_collisions_and_redacts_tuple_items():
         build_data.sanitize_export_payload({"/home/alice/x": 1, "/home/bob/x": 2})
     result = build_data.sanitize_export_payload({"values": ("/home/alice/test",)})
     assert result["values"] == (".../test",)
+
+
+def test_sanitizer_reuses_equal_but_distinct_clean_strings_and_containers():
+    # A decoder or database can produce equal strings which are not the same object.
+    first, second = (bytearray(b"repeated safe field").decode() for _ in range(2))
+    assert first == second and first is not second
+    clean = [{first: [first]}, {second: [second]}]
+    assert build_data.sanitize_export_payload(clean) is clean
+
+    # Actual redactions must still propagate even after a cache hit.
+    private = [bytearray(b"/home/alice/private.txt").decode() for _ in range(2)]
+    mixed = {"clean": clean, "paths": tuple(private)}
+    result = build_data.sanitize_export_payload(mixed)
+    assert result["clean"] is clean
+    assert result["paths"] == (".../private.txt", ".../private.txt")
+    assert mixed["paths"] == tuple(private)
+
+    # An unchanged key can collide with a transformed key in either order.
+    import pytest
+
+    for keys in ([".../private.txt", private[0]], [private[0], ".../private.txt"]):
+        with pytest.raises(ValueError, match="collide after redaction"):
+            build_data.sanitize_export_payload(dict.fromkeys(keys))
+
+
+def test_redaction_does_not_use_custom_string_equality_on_cache_hits():
+    class AlwaysEqual(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            return True
+
+    value = AlwaysEqual("/home/alice/private.txt")
+    sanitized = build_data.sanitize_export_payload([value, value])
+    assert json.dumps(sanitized) == '[".../private.txt", ".../private.txt"]'
