@@ -17,7 +17,9 @@ function escapeRegExp(value) {
 }
 
 function extractCssBlock(css, selector) {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const withoutComments = css
+    .replace(/\r\n/g, "\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
   const pattern = new RegExp(
     `(?:^|\\n)\\s*${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`,
     "m"
