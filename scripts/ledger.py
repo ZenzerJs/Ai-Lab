@@ -400,15 +400,92 @@ def extract_ndjson_tool_metrics(
     error_threshold: int = 3,
 ) -> Dict[str, Any]:
     """
-    Parse agy stream-json NDJSON lines for tool calls, tool errors, and loop detection.
-    Deduplicates `step_update` records by `step_index`, keeping the final state per step,
-    and computes metrics over steps with `step_type == "tool"`.
+    Parse agy and Gemini CLI stream-json NDJSON lines for tool calls, tool errors,
+    and loop detection. Deduplicates `step_update` records by `step_index`, keeping
+    the final state per step, and computes metrics over steps with `step_type == "tool"`.
+    When no `step_update` tool records are present, parses Gemini CLI `tool_use` and
+    `tool_result` events.
     """
     raw_lines = _iter_ndjson_lines(stream)
     ordered_steps = _deduplicate_step_updates(raw_lines)
     tool_steps = [
         step for step in ordered_steps if step.get("step_type") == "tool"
     ]
+
+    if not tool_steps:
+        gemini_events: List[Dict[str, Any]] = []
+        gemini_by_id: Dict[str, Dict[str, Any]] = {}
+        unmatched_errors = 0
+        for item in raw_lines:
+            if isinstance(item, dict):
+                ev = item
+            else:
+                line = str(item).strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+
+            ev_type = ev.get("type")
+            if ev_type == "tool_use":
+                params = ev.get("parameters") if isinstance(ev.get("parameters"), dict) else {}
+                tool_name = ev.get("tool_name")
+                tool_name_str = str(tool_name) if tool_name else None
+                entry = {
+                    "seq": len(gemini_events) + 1,
+                    "phase": "tool",
+                    "tool_name": tool_name_str,
+                    "target_path": _extract_target_path({"tool_info": {"parameters": params}}),
+                    "status": "UNKNOWN",
+                }
+                gemini_events.append(entry)
+                tool_id = ev.get("tool_id")
+                if tool_id is not None:
+                    gemini_by_id[str(tool_id)] = entry
+            elif ev_type == "tool_result":
+                is_err = (str(ev.get("status") or "").lower() == "error") or bool(ev.get("error"))
+                result_status = "ERROR" if is_err else str(ev.get("status") or "SUCCESS").upper()
+                tool_id = ev.get("tool_id")
+                if tool_id is not None and str(tool_id) in gemini_by_id:
+                    gemini_by_id[str(tool_id)]["status"] = result_status
+                elif is_err:
+                    unmatched_errors += 1
+
+        if gemini_events or unmatched_errors:
+            tool_calls_count = len(gemini_events)
+            tool_errors_count = (
+                sum(1 for e in gemini_events if e["status"] == "ERROR") + unmatched_errors
+            )
+            max_streak = 0
+            cur_streak = 0
+            prev_tool: Optional[str] = None
+            for e in gemini_events:
+                tn = e["tool_name"]
+                if tn and tn == prev_tool:
+                    cur_streak += 1
+                elif tn:
+                    cur_streak = 1
+                    prev_tool = tn
+                else:
+                    cur_streak = 0
+                    prev_tool = None
+                if cur_streak > max_streak:
+                    max_streak = cur_streak
+
+            loop_detected = bool(
+                max_streak >= streak_threshold or tool_errors_count >= error_threshold
+            )
+            return {
+                "tool_calls_count": tool_calls_count,
+                "tool_errors_count": tool_errors_count,
+                "max_consecutive_tool_streak": max_streak,
+                "loop_detected": loop_detected,
+                "events": gemini_events,
+            }
 
     tool_calls_count = len(tool_steps)
     tool_errors_count = 0
@@ -1429,6 +1506,30 @@ def init_db(conn: sqlite3.Connection) -> None:
                 CREATE INDEX IF NOT EXISTS idx_runs_task_arm ON runs(task_id, arm);
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_import_id ON runs(import_id) WHERE import_id IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq);
+
+                CREATE TABLE IF NOT EXISTS campaign_locks (
+                    campaign_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_slots (
+                    campaign_id TEXT NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    plan_hash TEXT NOT NULL,
+                    planned_order INTEGER NOT NULL,
+                    task_id TEXT NOT NULL,
+                    arm TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    repetition_index INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_id TEXT,
+                    run_id INTEGER,
+                    estimated_cost_usd REAL,
+                    error_message TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (campaign_id, slot_id)
+                );
             """)
     else:
         # Check if table already has provenance columns; if so, ensure Phase 2+ runner columns exist
@@ -1490,6 +1591,33 @@ def init_db(conn: sqlite3.Connection) -> None:
                     conn.execute("ALTER TABLE pricing ADD COLUMN thinking_usd_per_mtok REAL")
                 if "thinking_billed_as" not in p_cols:
                     conn.execute("ALTER TABLE pricing ADD COLUMN thinking_billed_as TEXT")
+
+        with conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS campaign_locks (
+                    campaign_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_slots (
+                    campaign_id TEXT NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    plan_hash TEXT NOT NULL,
+                    planned_order INTEGER NOT NULL,
+                    task_id TEXT NOT NULL,
+                    arm TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    repetition_index INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_id TEXT,
+                    run_id INTEGER,
+                    estimated_cost_usd REAL,
+                    error_message TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (campaign_id, slot_id)
+                );
+            """)
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:

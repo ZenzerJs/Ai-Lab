@@ -463,7 +463,7 @@ def test_pricing_effort_suffix_fallback(tmp_path: Path, suffix: str):
     rates = ledger.get_pricing(f"{base}-{suffix}", conn=conn)
     assert rates["model"] == base
 
-    # argon: 500k in * 2.00 + 100k cache * 0.10 + 10k out * 10.00 = $1.110000
+    # argon (Dec 1, 2026 standard rate): 500k in * 4.00 + 100k cache * 0.20 + 10k out * 20.00 = $2.220000
     res = ledger.calculate_cost_detailed(
         input_tokens=500_000,
         cache_read_tokens=100_000,
@@ -472,7 +472,7 @@ def test_pricing_effort_suffix_fallback(tmp_path: Path, suffix: str):
         conn=conn,
     )
     assert res["cost_status"] == "usage_estimate"
-    assert res["cost_usd"] == 1.110000
+    assert res["cost_usd"] == 2.220000
 
     conn.close()
 
@@ -705,7 +705,7 @@ def test_cli_diagnose_per_arm_metrics_and_zero_pass_rep06(tmp_path: Path):
     assert "Mean Fresh Input / Call: 3,000" in out
     assert "Peak Context Tokens:     50,000" in out
     assert "Pass Rate:               100.0% (1/1)" in out
-    assert "Cost / Verified Pass:    $0.58000" in out
+    assert "Cost / Verified Pass:    $1.16000" in out
 
     assert "[ICM ARM] (n=1)" in out
     assert "Pass Rate:               0.0% (0/1)" in out
@@ -850,7 +850,7 @@ def test_cli_reprice_dry_run_vs_apply_and_skip_guards(tmp_path: Path):
     conn = ledger.get_connection(db_file)
     r1_after = dict(conn.execute("SELECT cost_status, cost_usd, exclusion_reasons FROM runs WHERE id = ?", (rid_eligible,)).fetchone())
     assert r1_after["cost_status"] == "usage_estimate"
-    assert r1_after["cost_usd"] == pytest.approx(1.110000)
+    assert r1_after["cost_usd"] == pytest.approx(2.220000)
     assert r1_after["exclusion_reasons"] is None
 
     # All non-eligible rows remain untouched
