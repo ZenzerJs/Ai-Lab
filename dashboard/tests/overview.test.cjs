@@ -64,19 +64,22 @@ test("All metrics plots signed changes on shared scales and omits missing marks"
       icm_staged: { arm: "icm_staged", runCostSavingsPct: 40 },
     },
   });
-  const cards = html.match(/<article[\s\S]*?<\/article>/g);
-  assert.equal(cards.length, 3);
+  const rows = html.match(/<article[\s\S]*?<\/article>/g);
+  assert.equal(rows.length, 5);
   assert.equal(html.match(/class="delta-row"/g).length, 15);
   assert.equal(html.match(/class="delta-plot"/g).length, 6);
   assert.equal(html.match(/Unavailable/g).length, 9);
-  assert.match(cards[0], /\+5\.0 pp/);
-  assert.match(cards[0], /−20\.0%/);
-  assert.match(cards[0], /0\.0%/);
-  assert.match(cards[1], /−10\.0 pp/);
-  assert.match(cards[1], /\+40\.0%/);
+  assert.match(rows[0], /Verified pass rate.*\+5\.0 pp.*−10\.0 pp/);
+  assert.match(rows[1], /Cost per verified pass.*\+40\.0%/);
+  assert.match(rows[2], /Cost per run.*−40\.0%/);
+  assert.match(rows[3], /Runtime per run.*0\.0%/);
+  assert.match(rows[4], /Tool calls per run.*−20\.0%/);
   assert.deepEqual(
-    Array.from(html.matchAll(/<circle cx="([^"]+)"/g), (match) => match[1]),
-    ["75%", "50%", "25%", "0%", "100%", "0%"]
+    Array.from(
+      html.matchAll(/class="delta-mark" x1="50%" x2="([^"]+)"/g),
+      (match) => match[1]
+    ),
+    ["75%", "0%", "100%", "0%", "50%", "25%"]
   );
   assert.doesNotMatch(html, /NaN|Infinity/);
 });
@@ -107,6 +110,8 @@ test("Overview distinguishes snapshot provenance and defers model telemetry", ()
     assert.match(html, /By model \(1\)/);
     assert.doesNotMatch(html, /Cross-model performance summary/);
     assert.match(html, /aria-expanded="false" aria-controls="workflow-orbit"/);
+    assert.equal(html.match(/href="#chip-side"/g).length, 5);
+    assert.match(html, /Intake, Plan, Execute, Verify, Reflect/);
     assert.match(html, /<strong>0<\/strong> priced runs/);
   }
 });

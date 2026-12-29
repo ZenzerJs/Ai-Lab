@@ -82,121 +82,99 @@ function deltaLabel(change: number | null, metric: Metric) {
 
 type Zones = ReturnType<typeof computeIdealZoneMetrics>;
 
-function DeltaScale({ bound }: { bound: string }) {
+function DeltaPlot({ delta, limit }: { delta: number; limit: number }) {
+  const end = 50 + (delta / limit) * 50;
   return (
-    <span className="delta-scale" aria-hidden="true">
-      <span>−{bound}</span>
-      <span>Baseline</span>
-      <span>+{bound}</span>
-    </span>
+    <svg className="delta-plot" width="100%" height="24" aria-hidden="true">
+      <rect y="8" width="100%" height="8" rx="2" fill="var(--line)" />
+      <line
+        className="delta-mark"
+        x1="50%"
+        x2={`${end}%`}
+        y1="12"
+        y2="12"
+        stroke="currentColor"
+        strokeWidth="10"
+      />
+      <line x1="50%" x2="50%" y1="3" y2="21" stroke="var(--ink)" />
+    </svg>
   );
 }
 
 export function WorkflowCharts({ zones }: { zones: Zones }) {
-  const cards = workflows.map(({ arm, Icon }) => {
-    const zone = zones[arm];
-    const rows = metricKeys.map((metric) => ({
-      metric,
-      ...deltaLabel(comparison(zone, metric).change, metric),
-    }));
-    return { zone, Icon, rows };
-  });
-  // Align all workflows on the same zero and scale within each unit.
-  const limits = { points: 5, percent: 10 };
-  for (const { rows } of cards) {
-    for (const { metric, delta } of rows) {
-      const unit = metric === "pass" ? "points" : "percent";
-      const step = unit === "points" ? 5 : 10;
-      const bound = Math.ceil(Math.abs(delta ?? 0) / step) * step;
-      limits[unit] = Math.max(limits[unit], bound);
-    }
-  }
+  const rows = metricKeys.map((metric) => ({
+    metric,
+    cells: workflows.map(({ arm }) => ({
+      arm,
+      ...deltaLabel(comparison(zones[arm], metric).change, metric),
+    })),
+  }));
+  const bound = (pass: boolean) => {
+    const step = pass ? 5 : 10;
+    const magnitudes = rows
+      .filter((row) => (row.metric === "pass") === pass)
+      .flatMap((row) => row.cells.map((cell) => Math.abs(cell.delta ?? 0)));
+    return Math.ceil(Math.max(step, ...magnitudes) / step) * step;
+  };
+  const points = bound(true);
+  const percent = bound(false);
   return (
-    <>
-      <span className="sr-only">
-        All metrics compared with matched baselines
-      </span>
-      {cards.map(({ zone, Icon, rows }) => (
-        <article className="zone-card" key={zone.arm}>
-          <div className="zone-card-head">
-            <h3>
-              <Icon size={17} aria-hidden="true" />
-              {formatArm(zone.arm)}
-            </h3>
+    <div className="delta-matrix">
+      <div className="matrix-header" aria-hidden="true">
+        <span>Change from baseline</span>
+        {workflows.map(({ arm, Icon }) => (
+          <div key={arm}>
+            <strong>
+              <Icon size={16} />
+              {formatArm(arm)}
+            </strong>
             <span>
-              {zone.matchedSeries} matched · {zone.pricedSeries} priced
+              {zones[arm].matchedSeries} matched · {zones[arm].pricedSeries}{" "}
+              priced
             </span>
           </div>
-          <dl className="delta-chart">
-            {rows.map(({ metric, delta, tone, text }) => {
-              const limit = metric === "pass" ? limits.points : limits.percent;
-              const end = delta == null ? null : 50 + (delta / limit) * 50;
-              return (
-                <div className="delta-row" key={metric}>
-                  <dt>{metrics[metric]}</dt>
-                  <dd className={tone}>
-                    {text}
-                    {end == null ? (
-                      <span className="sr-only">Unavailable</span>
-                    ) : (
-                      <svg
-                        className="delta-plot"
-                        width="100%"
-                        height="16"
-                        aria-hidden="true"
-                      >
-                        <line
-                          x1="0"
-                          x2="100%"
-                          y1="8"
-                          y2="8"
-                          stroke="var(--line)"
-                          strokeWidth="2"
-                        />
-                        <line
-                          x1="50%"
-                          x2="50%"
-                          y1="0"
-                          y2="16"
-                          stroke="var(--muted)"
-                        />
-                        <g className="delta-mark" stroke="currentColor">
-                          <line
-                            x1="50%"
-                            x2={`${end}%`}
-                            y1="8"
-                            y2="8"
-                            strokeWidth="4"
-                          />
-                          <circle
-                            cx={`${end}%`}
-                            cy="8"
-                            r="4"
-                            fill="var(--paper)"
-                            strokeWidth="2.5"
-                          />
-                        </g>
-                      </svg>
-                    )}
-                  </dd>
-                  {metric === "pass" && (
-                    <dd className="point-scale" aria-hidden="true">
-                      <DeltaScale bound={`${limits.points} pp`} />
-                    </dd>
-                  )}
-                </div>
-              );
-            })}
-          </dl>
-          <DeltaScale bound={`${limits.percent}%`} />
-        </article>
-      ))}
+        ))}
+      </div>
+      {rows.map(({ metric, cells }) => {
+        const pass = metric === "pass";
+        const limit = pass ? points : percent;
+        return (
+          <article className="matrix-row" key={metric}>
+            <h3>
+              {metrics[metric]}
+              <span>
+                ±{limit}
+                {pass ? " pp" : "%"}
+              </span>
+            </h3>
+            {cells.map(({ arm, delta, tone, text }) => (
+              <div className="delta-row" key={arm}>
+                <span className="matrix-workflow">
+                  {formatArm(arm)}
+                  <span className="sr-only">
+                    , {zones[arm].matchedSeries} matched,{" "}
+                    {zones[arm].pricedSeries} priced
+                  </span>
+                </span>
+                {delta == null ? (
+                  <span className="sr-only">Unavailable</span>
+                ) : (
+                  <span className={tone}>
+                    <DeltaPlot delta={delta} limit={limit} />
+                  </span>
+                )}
+                <strong className={tone}>{text}</strong>
+              </div>
+            ))}
+          </article>
+        );
+      })}
       <p className="delta-note">
-        Pass rate changes are in percentage points (pp). Cost comparisons
-        require pricing for both the workflow and its baseline. A dash means the
-        comparison is unavailable.
+        The center line is the baseline. Pass rate changes are in percentage
+        points (pp). Costs use priced pairs only. A dash means the comparison is
+        unavailable.
       </p>
-    </>
+    </div>
   );
 }
 
@@ -224,14 +202,18 @@ function PairRow({
     <div className="pair-row">
       <dt>{label}</dt>
       <dd>
-        {detail && <span className="pair-count">{detail} </span>}
-        {valueLabel(value, metric)}
+        {value != null && (
+          <span className="pair-track" aria-hidden="true">
+            <span style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
+          </span>
+        )}
+        <span className="pair-value">{valueLabel(value, metric)}</span>
+        {detail && (
+          <span className="pair-count">
+            {detail} <span className="sr-only">verified passes</span>
+          </span>
+        )}
       </dd>
-      {value != null && (
-        <dd className="pair-track" aria-hidden="true">
-          <span style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
-        </dd>
-      )}
     </div>
   );
 }
@@ -311,7 +293,11 @@ export const WorkflowComparison = memo(function WorkflowComparison({
           <WorkflowCharts zones={zones} />
         ) : (
           <>
-            <span className="sr-only">{metrics[metric]}</span>
+            <div className="pair-heading">
+              <strong>{metrics[metric]}</strong>
+              <span className="pair-key">Workflow</span>
+              <span className="pair-key is-baseline">Baseline</span>
+            </div>
             {pairs.map(({ zone, Icon, workflow, baseline, change }) => {
               const name = formatArm(zone.arm);
               const count = priced ? zone.pricedSeries : zone.matchedSeries;
@@ -336,14 +322,6 @@ export const WorkflowComparison = memo(function WorkflowComparison({
                     </p>
                   ) : (
                     <>
-                      <div className="zone-kpi">
-                        <strong className={tone}>{text}</strong>
-                        <span>
-                          {delta == null
-                            ? "Change unavailable"
-                            : "vs. baseline"}
-                        </span>
-                      </div>
                       <dl key={metric}>
                         <PairRow
                           label={name}
@@ -368,6 +346,14 @@ export const WorkflowComparison = memo(function WorkflowComparison({
                           }
                         />
                       </dl>
+                      <div className="zone-kpi">
+                        <strong className={tone}>{text}</strong>
+                        <span>
+                          {delta == null
+                            ? "Change unavailable"
+                            : "vs. baseline"}
+                        </span>
+                      </div>
                     </>
                   )}
                 </article>

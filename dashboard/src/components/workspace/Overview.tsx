@@ -44,11 +44,11 @@ const METRIC_HELPERS: Record<string, string> = {
 };
 
 const ORBIT_STAGES = [
-  { x: 116, y: 61, t: "Intake" },
-  { x: 286, y: 50, t: "Plan" },
-  { x: 342, y: 149, t: "Execute" },
-  { x: 233, y: 222, t: "Verify" },
-  { x: 77, y: 172, t: "Reflect" },
+  { x: 80, y: 36, t: "Intake", lead: "M49 0H75L104 27" },
+  { x: 380, y: 36, t: "Plan", lead: "M-49 0H-75L-104 27" },
+  { x: 405, y: 164, t: "Execute", lead: "M-49 0H-65L-88 -22" },
+  { x: 230, y: 240, t: "Verify", lead: "M0 -15V-18" },
+  { x: 55, y: 164, t: "Reflect", lead: "M49 0H65L88 -22" },
 ];
 
 const ORBIT_MOTION_STORAGE_KEY = "ai-lab.orbit-motion.v1";
@@ -140,99 +140,161 @@ function ContextOrbit() {
       className="context-orbit"
       data-motion-paused={effectivePaused ? "true" : undefined}
     >
-      <svg viewBox="0 0 410 260" role="img" aria-labelledby="orbit-title">
+      <svg viewBox="0 0 460 258" role="img" aria-labelledby="orbit-title">
         <title id="orbit-title">
-          Context organized through five ICM stages: Intake, Plan, Execute,
-          Verify, Reflect
+          Five layers of the ICM workflow: Intake, Plan, Execute, Verify,
+          Reflect
         </title>
         <defs>
-          <linearGradient id="orbit-line">
-            <stop stopColor="#B9ACEF" />
-            <stop offset="1" stopColor="#8E7BD8" />
+          <linearGradient id="chip-top" x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="#c2adff" />
+            <stop offset=".48" stopColor="#8263ee" />
+            <stop offset="1" stopColor="#4930be" />
           </linearGradient>
-        </defs>
-        <g className="orbit-ring-outer">
-          <ellipse
-            cx="205"
-            cy="130"
-            rx="132"
-            ry="83"
-            fill="none"
-            stroke="url(#orbit-line)"
-            strokeWidth="1.15"
-            transform="rotate(-18 205 130)"
+          <linearGradient id="chip-edge">
+            <stop stopColor="#7455db" />
+            <stop offset=".5" stopColor="#5139bc" />
+            <stop offset="1" stopColor="#372584" />
+          </linearGradient>
+          <path
+            id="chip-face"
+            d="M-92 -5 -10 -46 Q0 -51 10 -46 L92 -5 Q102 0 92 5 L10 46 Q0 51 -10 46 L-92 5 Q-102 0 -92 -5Z"
           />
-        </g>
-        <g className="orbit-ring-inner">
-          <ellipse
-            cx="205"
-            cy="130"
-            rx="100"
-            ry="106"
-            fill="none"
-            stroke="#CDC3EE"
-            strokeWidth="1"
-            strokeDasharray="4 6"
-            transform="rotate(44 205 130)"
+          <path
+            id="chip-side"
+            d="M-97 0V9Q-97 12 -92 14L-10 55Q0 60 10 55L92 14Q97 12 97 9V0L0 47Z"
           />
-        </g>
-        <circle
-          className="orbit-core-halo"
-          cx="205"
-          cy="130"
-          r="57"
-          fill="#E2DAF8"
-        />
-        <g className="orbit-core-emblem">
-          <circle cx="205" cy="130" r="42" fill="#6955D8" />
-          <g fill="none" stroke="#FFF" strokeWidth="1.7">
-            <ellipse
-              cx="205"
-              cy="130"
-              rx="22"
-              ry="9"
-              transform="rotate(-35 205 130)"
-            />
-            <ellipse
-              cx="205"
-              cy="130"
-              rx="22"
-              ry="9"
-              transform="rotate(55 205 130)"
-            />
-          </g>
-          <circle cx="205" cy="130" r="3" fill="white" />
-        </g>
-        <g className="orbit-satellites">
-          <circle cx="185" cy="30" r="4" fill="#A495D5" />
-          <circle cx="308" cy="202" r="3" fill="#A495D5" />
-          <circle cx="67" cy="108" r="3" fill="#A495D5" />
-        </g>
-        {ORBIT_STAGES.map(({ x, y, t }, idx) => (
-          <g
-            key={t}
-            className="orbit-pill"
-            style={{ "--pill-i": idx } as CSSProperties}
+          <pattern
+            id="orbit-grid"
+            width="16"
+            height="16"
+            patternUnits="userSpaceOnUse"
           >
-            <rect
-              x={x - 34}
-              y={y - 14}
-              width="68"
-              height="28"
-              rx="14"
-              fill="#FBFAFF"
-              stroke="#D9D0EF"
+            <circle cx="8" cy="8" r="1" fill="var(--iris)" opacity=".26" />
+          </pattern>
+        </defs>
+        <ellipse cx="230" cy="132" rx="215" ry="108" fill="url(#orbit-grid)" />
+        <g
+          transform="translate(230 134) scale(1 .5)"
+          fill="none"
+          stroke="var(--iris)"
+        >
+          <circle r="195" opacity=".28" />
+          <circle
+            className="orbit-ring-outer"
+            r="181"
+            strokeDasharray="3 8"
+            opacity=".65"
+          />
+          <circle
+            className="orbit-ring-inner"
+            r="152"
+            strokeDasharray="140 62 8 120"
+            strokeWidth="2"
+            opacity=".48"
+          />
+          <g
+            className="orbit-satellites"
+            fill="var(--iris)"
+            stroke="var(--paper)"
+            strokeWidth="1.5"
+          >
+            <ellipse cx="195" rx="5" ry="8" />
+            <ellipse cx="-181" rx="4" ry="7" />
+            <ellipse cy="-152" rx="4" ry="7" />
+          </g>
+        </g>
+        <g transform="translate(230 182)">
+          <use href="#chip-face" fill="var(--iris)" opacity=".12" />
+        </g>
+        {[4, 3, 2, 1, 0].map((level) => (
+          <g key={level} transform={`translate(230 ${86 + level * 20})`}>
+            <g className={level === 0 ? "orbit-core-halo" : undefined}>
+              <use href="#chip-side" fill="url(#chip-edge)" />
+              <use
+                href="#chip-face"
+                fill={level === 0 ? "url(#chip-top)" : "var(--iris-soft)"}
+                stroke="var(--iris)"
+                strokeWidth="1.2"
+              />
+              <use
+                href="#chip-face"
+                transform="scale(.88)"
+                fill="none"
+                stroke={level === 0 ? "white" : "var(--iris)"}
+                opacity=".55"
+              />
+              <path
+                d="M-78 16 l18 9 m4 2 5 2.5 M42 34 l18 -9"
+                stroke="#d9cdff"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              <circle
+                cx="76"
+                cy="17"
+                r="2.6"
+                fill={level === 0 ? "#81fbd0" : "#cfc2ff"}
+              />
+              {level === 0 && (
+                <g transform="scale(1 .58)" fill="none" stroke="white">
+                  {[0, 60, 120].map((angle) => (
+                    <ellipse
+                      key={angle}
+                      rx="39"
+                      ry="14"
+                      strokeWidth="2.8"
+                      transform={`rotate(${angle})`}
+                    />
+                  ))}
+                  <circle r="5" fill="white" />
+                </g>
+              )}
+            </g>
+          </g>
+        ))}
+        {ORBIT_STAGES.map(({ x, y, t, lead }, idx) => (
+          <g key={t} transform={`translate(${x} ${y})`}>
+            <path
+              d={lead}
+              stroke="var(--iris)"
+              opacity=".65"
+              fill="none"
+              strokeWidth="1.4"
             />
-            <text
-              x={x}
-              y={y + 4}
-              textAnchor="middle"
-              fill="#655680"
-              fontSize="14"
-              fontFamily="Manrope, sans-serif"
+            <g
+              className="orbit-pill"
+              style={{ "--pill-i": idx } as CSSProperties}
             >
-              {t}
-            </text>
+              <rect
+                x="-49"
+                y="-15"
+                width="98"
+                height="30"
+                rx="9"
+                fill="var(--paper)"
+                stroke="var(--control-border)"
+                strokeOpacity=".55"
+              />
+              <text
+                x="-38"
+                y="4.5"
+                fontFamily="var(--mono)"
+                fontSize="12"
+                fill="var(--iris-dark)"
+              >
+                0{idx + 1}
+              </text>
+              <text
+                x="-15"
+                y="5"
+                fontSize="14"
+                fontWeight="600"
+                fill="var(--ink)"
+              >
+                {t}
+              </text>
+            </g>
           </g>
         ))}
       </svg>

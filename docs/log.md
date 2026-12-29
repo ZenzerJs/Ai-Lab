@@ -1,6 +1,7 @@
 # Knowledge Bundle Update Log
 
 ## 2026-12-28
+* **TSK-030** aligned the [Overview charts](/concepts/frontend-workspace.md) by workflow and metric, added the five-layer ICM illustration and isolated the Windows adapter test environment for Linux CI.
 * **TSK-029** added the All metrics view to the [Frontend Workspace](/concepts/frontend-workspace.md). It shows signed changes with separate scales for pass rate and relative differences, and respects reduced motion.
 * **TSK-028** updated the [Frontend Workspace](/concepts/frontend-workspace.md) with selectable matched workflow comparisons, a compact phone layout and deferred model calculations. CLI model detection now reuses parsed provider events. The recorded snapshot and measurement methods are unchanged.
 

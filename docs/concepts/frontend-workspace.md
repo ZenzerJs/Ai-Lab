@@ -36,11 +36,11 @@ Measured headlines require measured data and exclude demo or simulation snapshot
 
 Full report export preserves the source payload. Filtered export preserves generation/build metadata, selected filters, and matching records. Evidence verification and comparison eligibility are distinct fields.
 
-The All metrics view shows signed changes from each matched baseline. SVG marks share a center line at zero. The pass rate scale is in percentage points and the other four rows share a percentage scale across all workflows. Text labels give the exact displayed change independently of color. Returning to the single metric view restores the previous metric.
+The single metric view aligns three workflow and baseline pairs on the same scale with a shared legend and numeric columns. All metrics groups signed changes by metric. Each SVG centers zero, with a percentage point scale for pass rate and a common percentage scale for the other four rows. The labels show each row's range and signed change. On phones each row stacks three labeled workflows. Returning to the single metric view restores the previous metric.
 
 ## Interaction and accessibility
 
-On phones, the five-stage orbit opens from the “Five stages of ICM” button. The selected metric persists when navigating away and back. The model tab count comes from the same run scan as snapshot coverage. Detailed model totals are computed when the model panel mounts.
+The intro SVG shows a five-layer processor with numbered stages. The motion control pauses the rings, satellites and floating top layer. On phones the diagram opens from the “Five stages of ICM” button. The selected metric persists when navigating away and back. The model tab count comes from the same run scan as snapshot coverage. Detailed model totals are computed when the model panel mounts.
 
 The mobile drawer traps focus, makes background content inert, and restores focus after dismissal. Hash navigation supports browser history and returns focus to the main landmark. Native details controls expose experiment comparisons and evidence references. Dense tables scroll inside labeled regions rather than widening the page.
 
