@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 from pathlib import Path
 import pytest
 from scripts.run_experiment import (
@@ -454,7 +455,8 @@ def test_workspace_root_owned_by_other_account_refused(tmp_path: Path, monkeypat
     other_root = tmp_path / "foreign_root"
     other_root.mkdir()
     monkeypatch.setenv("AI_LAB_WORKSPACE_ROOT", str(other_root))
-    monkeypatch.setattr(runner.os, "getuid", lambda: -1)
+    # Windows has no getuid. Supply the same foreign UID on every host.
+    monkeypatch.setattr(runner.os, "getuid", lambda: -1, raising=False)
 
     with pytest.raises(RuntimeError, match="owned by another local account"):
         runner.WorkspaceManager.prepare_arm_workspace(
@@ -524,14 +526,24 @@ def test_workspace_inside_checkout_tmp_warns(tmp_path: Path, monkeypatch):
         ws.cleanup()
 
 
-def test_prepare_does_not_chmod_existing_workspace_root(tmp_path: Path):
-    """An existing base_temp keeps its permissions even if the run is later refused."""
-    import stat as _stat
+def test_prepare_does_not_chmod_existing_workspace_root(tmp_path: Path, monkeypatch):
+    """Preparation and cleanup must leave the caller's directory untouched."""
+    import stat
 
     ws_root = tmp_path / "shared_root"
     ws_root.mkdir(mode=0o755)
-    os.chmod(ws_root, 0o755)
+    if os.name == "posix":
+        os.chmod(ws_root, 0o755)
+    before = stat.S_IMODE(ws_root.stat().st_mode)
+    original_chmod = os.chmod
 
+    # Windows may report identical mode bits even after an unwanted chmod.
+    def guard_chmod(path, *args, **kwargs):
+        if not isinstance(path, int):
+            assert Path(path).resolve() != ws_root.resolve()
+        return original_chmod(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "chmod", guard_chmod)
     ws = runner.WorkspaceManager.prepare_arm_workspace(
         snapshot_dir=_make_snapshot(tmp_path),
         arm="baseline",
@@ -540,17 +552,24 @@ def test_prepare_does_not_chmod_existing_workspace_root(tmp_path: Path):
         init_git=False,
     )
     try:
-        assert _stat.S_IMODE(ws_root.stat().st_mode) == 0o755
+        assert stat.S_IMODE(ws_root.stat().st_mode) == before
     finally:
         ws.cleanup()
-    assert _stat.S_IMODE(ws_root.stat().st_mode) == 0o755
+    assert stat.S_IMODE(ws_root.stat().st_mode) == before
 
 
-def test_group_writable_workspace_root_refused(tmp_path: Path):
-    """A base_temp writable by group/other local accounts is refused even when we own it."""
+@pytest.mark.parametrize("mode", [0o770, 0o707], ids=["group", "other"])
+def test_group_writable_workspace_root_refused(tmp_path: Path, monkeypatch, mode):
+    """Either group or other write access makes a POSIX root untrusted."""
     writable_root = tmp_path / "shared_writable"
     writable_root.mkdir()
-    os.chmod(writable_root, 0o777)
+    if os.name == "posix":
+        os.chmod(writable_root, mode)
+    else:
+        # Model the POSIX policy locally without changing pathlib's platform.
+        # The native Windows permissions cannot express a group-write bit.
+        monkeypatch.setattr(runner, "os", SimpleNamespace(name="posix"))
+        monkeypatch.setattr(runner, "stat", SimpleNamespace(S_IMODE=lambda _: mode))
 
     with pytest.raises(RuntimeError, match="writable by group/other"):
         runner.WorkspaceManager.prepare_arm_workspace(

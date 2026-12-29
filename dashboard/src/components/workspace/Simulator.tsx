@@ -72,11 +72,11 @@ const Simulator = memo(function Simulator({
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">EXPLORE THE POSSIBILITIES</div>
-          <h1>Same workload. A different lens.</h1>
+          <div className="eyebrow">COST PROJECTIONS</div>
+          <h1>Model simulator</h1>
           <p>
-            Reprice recorded token usage. See how model rates change the
-            economics.
+            Compare baseline and governed spend at different model rates and
+            token volumes.
           </p>
         </div>
         <span className="badge badge-purple">
@@ -87,11 +87,11 @@ const Simulator = memo(function Simulator({
       <div className="notice notice-purple">
         <Info size={19} />
         <div>
-          <strong>Projections, with perspective.</strong>
+          <strong>How projections work</strong>
           <p>
-            This reuses source-model token counts. It does not run another model
-            or adjust for tokenization, cache thresholds, or thinking-token
-            billing. Prices are from the saved snapshot.
+            Estimates reuse recorded tokens and saved prices. Changing the model
+            does not rerun tasks or adjust tokenization, cache thresholds or
+            thinking-token billing.
           </p>
         </div>
       </div>
@@ -189,6 +189,24 @@ const Simulator = memo(function Simulator({
             </strong>
           </div>
         </div>
+        {finite(baseline) &&
+          finite(governed) &&
+          Math.max(baseline, governed) > 0 && (
+            <div className="spend-plot" aria-hidden="true">
+              {[baseline, governed].map((amount, i) => (
+                <div key={i}>
+                  <span>{i ? "Governed" : "Baseline"}</span>
+                  <span className="meter-track">
+                    <i
+                      style={{
+                        width: `${(100 * amount) / Math.max(baseline, governed)}%`,
+                      }}
+                    />
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         {pricing && (
           <p className="panel-note">
             Per million tokens: ${pricing.input_usd_per_mtok} input · $

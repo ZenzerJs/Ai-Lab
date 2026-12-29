@@ -1,5 +1,10 @@
 # Knowledge Bundle Update Log
 
+## 2026-12-29
+* **TSK-033** added the model matrix, shared-task comparisons and ICM history to the [Frontend Workspace](/concepts/frontend-workspace.md). Pareto plots now support two models and zoom. Deep analytics includes distributions and correlations, and the evidence ledger has compact rows.
+* **TSK-032** made [workspace isolation tests](/concepts/architecture-overview.md) portable across Windows and Linux, simplified dashboard navigation and refreshed the README from the published snapshot.
+* **TSK-031** added responsive Pareto and paired interval plots to the [Frontend Workspace](/concepts/frontend-workspace.md), with clearer experiment, spending, sandbox and evidence views.
+
 ## 2026-12-28
 * **TSK-030** aligned the [Overview charts](/concepts/frontend-workspace.md) by workflow and metric, added the five-layer ICM illustration and isolated the Windows adapter test environment for Linux CI.
 * **TSK-029** added the All metrics view to the [Frontend Workspace](/concepts/frontend-workspace.md). It shows signed changes with separate scales for pass rate and relative differences, and respects reduced motion.

@@ -136,9 +136,16 @@ test('Overview renders WAI-ARIA tabs and tabpanels without aria-pressed on role=
     /id="overview-hub-panel-models" role="tabpanel" aria-labelledby="overview-hub-tab-models" hidden="" class="hub-tab-body"/
   );
 
-  // No role="tab" button may carry aria-pressed.
   const tabButtons = html.match(/<button[^>]*role="tab"[^>]*>/g) || [];
-  assert.equal(tabButtons.length, 2);
+  assert.equal(tabButtons.length, 5);
+  for (const key of ["matrix", "compare", "evolution"]) {
+    assert.ok(html.includes(`id="model-explorer-tab-${key}"`));
+    assert.ok(
+      html.includes(
+        `id="model-explorer-panel-${key}" role="tabpanel" aria-labelledby="model-explorer-tab-${key}"`
+      )
+    );
+  }
   for (const btn of tabButtons) {
     assert.doesNotMatch(btn, /aria-pressed/);
   }

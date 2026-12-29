@@ -71,11 +71,11 @@ const Workbench = memo(function Workbench({
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">BEYOND THE NUMBERS</div>
-          <h1>See what the agents built.</h1>
+          <div className="eyebrow">AGENT OUTPUTS</div>
+          <h1>Sandboxes</h1>
           <p>
-            Open the artifacts. Try the interactions. Compare the two approaches
-            yourself.
+            Try an artifact and switch between the governed and baseline
+            versions where available.
           </p>
         </div>
         <span className="badge badge-purple">
@@ -98,6 +98,85 @@ const Workbench = memo(function Workbench({
               <span className="eyebrow">{sandbox.experiment}</span>
               <ArrowUpRight size={18} />
             </span>
+            <svg
+              className="artifact-sketch"
+              aria-hidden="true"
+              viewBox="0 0 160 46"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {sandbox.id === "gateway" ? (
+                <>
+                  <path
+                    d="M25 23H80L126 9M80 23H126M80 23L126 37M80 23L43 37M80 23L43 9"
+                    opacity=".55"
+                  />
+                  {[
+                    [25, 23],
+                    [43, 9],
+                    [43, 37],
+                    [80, 23],
+                    [126, 9],
+                    [126, 23],
+                    [126, 37],
+                  ].map(([x, y], i) => (
+                    <circle
+                      key={i}
+                      cx={x}
+                      cy={y}
+                      r={i === 3 ? 8 : 4}
+                      fill={i === 3 ? "currentColor" : "var(--paper)"}
+                    />
+                  ))}
+                </>
+              ) : sandbox.id === "interview" ? (
+                <>
+                  {[
+                    4, 10, 20, 9, 26, 16, 8, 5, 18, 35, 21, 12, 17, 27, 7, 12,
+                    5, 19, 26, 14, 6, 10, 3,
+                  ].map((v, i) => (
+                    <path
+                      key={i}
+                      d={`M${14 + i * 6} ${23 - v / 2}v${v}`}
+                      strokeWidth="3"
+                      opacity={i > 15 ? 0.42 : 1}
+                    />
+                  ))}
+                </>
+              ) : sandbox.id === "landing" ? (
+                <>
+                  <rect x="34" y="4" width="92" height="38" rx="4" />
+                  <path d="M34 13H126M41 9H45M50 9H51M43 21H71M43 26H65M43 34H55" />
+                  <rect
+                    x="83"
+                    y="19"
+                    width="36"
+                    height="17"
+                    rx="2"
+                    fill="currentColor"
+                    opacity=".25"
+                  />
+                  <path d="m87 32 9-7 6 4 5-5 7 8" />
+                </>
+              ) : (
+                <>
+                  {[0, 1, 2].map((i) => (
+                    <g key={i} transform={`translate(${22 + 41 * i} 5)`}>
+                      <rect width="34" height="36" rx="4" />
+                      <path d="M6 28H20" />
+                      <path
+                        d="M6 6H28V22H6Z"
+                        opacity={0.2 + 0.2 * i}
+                        fill="currentColor"
+                      />
+                    </g>
+                  ))}
+                </>
+              )}
+            </svg>
             <span className="sandbox-category">{sandbox.category}</span>
             <strong>{sandbox.title}</strong>
             <span>{sandbox.description}</span>

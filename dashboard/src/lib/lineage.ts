@@ -223,7 +223,7 @@ function matchedCostDeltaPct(
   return Number((((gMean - bMean) / bMean) * 100).toFixed(2));
 }
 
-function buildRunDerivedSupplement(runs: RunRecord[]) {
+export function buildRunDerivedSupplement(runs: RunRecord[]) {
   const liveRuns = runs.filter(
     (r) =>
       r.source_kind === "live" &&
@@ -291,10 +291,9 @@ function comparePoints(a: LineagePoint, b: LineagePoint): number {
  * verified live runs in `data.runs`.
  */
 export function resolveLineageModels(
-  data: DashboardPayload
+  data: DashboardPayload,
+  runsByModelVersion = buildRunDerivedSupplement(data?.runs || [])
 ): LineageModelCohort[] {
-  const runs = data?.runs || [];
-  const runsByModelVersion = buildRunDerivedSupplement(runs);
   const contractMetaById = new Map<string, IterationContractMeta>();
   for (const c of data?.iteration_lineage?.contracts || []) {
     if (c?.id) contractMetaById.set(c.id, c);
