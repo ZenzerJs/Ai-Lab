@@ -25,6 +25,7 @@ import {
   formatSignedPercent,
   formatTokens,
 } from "../../lib/formatters";
+import { Distributions } from "./Distributions";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 const totalTokensMetric = (r: RunRecord) =>
@@ -43,6 +44,7 @@ interface SuiteEffectRow {
 }
 
 function EffectPlot({ rows }: { rows: SuiteEffectRow[] }) {
+  const [opened, setOpened] = useState<string | null>(null);
   const extent = Math.max(
     1,
     ...rows.flatMap(({ stats }) =>
@@ -71,6 +73,8 @@ function EffectPlot({ rows }: { rows: SuiteEffectRow[] }) {
       {rows.map(({ task, arm, metricLabel, stats, cardKey, rowModel }) => {
         const delta = stats.meanDeltaPct;
         const ci = stats.ci95;
+        const key = cardKey + "::" + arm;
+        const fmt = metricLabel === "Tokens" ? formatTokens : formatCurrency;
         return (
           <div className="effect-row" key={cardKey + "::" + arm}>
             <div>
@@ -81,69 +85,77 @@ function EffectPlot({ rows }: { rows: SuiteEffectRow[] }) {
                 {rowModel} · {metricLabel} · n={stats.n}
               </small>
             </div>
-            <svg
-              className="effect-interval"
-              height="36"
-              width="100%"
-              aria-hidden="true"
+            <button
+              type="button"
+              className="interval-trigger"
+              aria-expanded={opened === key}
+              aria-label={`Inspect interval for ${task.task_id}, ${formatArm(arm)}, ${rowModel}`}
+              onClick={() => setOpened(opened === key ? null : key)}
             >
-              {[2, 26, 50, 74, 98].map((n) => (
-                <line
-                  key={n}
-                  x1={n + "%"}
-                  x2={n + "%"}
-                  y2="100%"
-                  stroke={n === 50 ? "var(--muted)" : "var(--line)"}
-                />
-              ))}
-              {delta != null && (
-                <g
-                  stroke={
-                    delta < 0
-                      ? "var(--sea)"
-                      : delta > 0
-                        ? "var(--rust)"
-                        : "var(--muted)"
-                  }
-                  strokeWidth="2"
-                >
+              <svg
+                className="effect-interval"
+                height="36"
+                width="100%"
+                aria-hidden="true"
+              >
+                {[2, 26, 50, 74, 98].map((n) => (
                   <line
-                    x1="50%"
-                    x2={position(delta)}
-                    y1="18"
-                    y2="18"
-                    strokeWidth="9"
-                    opacity=".14"
+                    key={n}
+                    x1={n + "%"}
+                    x2={n + "%"}
+                    y2="100%"
+                    stroke={n === 50 ? "var(--muted)" : "var(--line)"}
                   />
-                  {ci && (
-                    <>
-                      <line
-                        x1={position(ci[0])}
-                        x2={position(ci[1])}
-                        y1="18"
-                        y2="18"
-                      />
-                      {ci.map((v, i) => (
+                ))}
+                {delta != null && (
+                  <g
+                    stroke={
+                      delta < 0
+                        ? "var(--sea)"
+                        : delta > 0
+                          ? "var(--rust)"
+                          : "var(--muted)"
+                    }
+                    strokeWidth="2"
+                  >
+                    <line
+                      x1="50%"
+                      x2={position(delta)}
+                      y1="18"
+                      y2="18"
+                      strokeWidth="9"
+                      opacity=".14"
+                    />
+                    {ci && (
+                      <>
                         <line
-                          key={i}
-                          x1={position(v)}
-                          x2={position(v)}
-                          y1="13"
-                          y2="23"
+                          x1={position(ci[0])}
+                          x2={position(ci[1])}
+                          y1="18"
+                          y2="18"
                         />
-                      ))}
-                    </>
-                  )}
-                  <circle
-                    cx={position(delta)}
-                    cy="18"
-                    r="4.5"
-                    fill="var(--paper)"
-                    strokeWidth="3"
-                  />
-                </g>
-              )}
-            </svg>
+                        {ci.map((v, i) => (
+                          <line
+                            key={i}
+                            x1={position(v)}
+                            x2={position(v)}
+                            y1="13"
+                            y2="23"
+                          />
+                        ))}
+                      </>
+                    )}
+                    <circle
+                      cx={position(delta)}
+                      cy="18"
+                      r="4.5"
+                      fill="var(--paper)"
+                      strokeWidth="3"
+                    />
+                  </g>
+                )}
+              </svg>
+            </button>
             <div className="effect-value">
               <strong>
                 {delta == null ? "—" : formatSignedPercent(delta)}
@@ -157,6 +169,20 @@ function EffectPlot({ rows }: { rows: SuiteEffectRow[] }) {
               </small>
             </div>
             <EffectBadges stats={stats} />
+            {opened === key && (
+              <div className="interval-details">
+                <strong>{metricLabel} per run</strong> · Baseline{" "}
+                {fmt(stats.meanBaseline)} → {formatArm(arm)}{" "}
+                {fmt(stats.meanGoverned)} · {stats.n} pairs.{" "}
+                {ci
+                  ? ci[0] <= 0 && ci[1] >= 0
+                    ? "The exploratory interval includes zero."
+                    : ci[1] < 0
+                      ? "The exploratory interval lies below zero."
+                      : "The exploratory interval lies above zero."
+                  : "No confidence interval is available."}
+              </div>
+            )}
           </div>
         );
       })}
@@ -461,7 +487,7 @@ const Analytics = memo(function Analytics({
             <h2 id="suite-effects-title">Per-suite deltas vs baseline</h2>
             <p>
               {!table &&
-                "Dots show mean changes. Lines show exploratory 95% intervals. "}
+                "Select a dot to inspect its mean change and exploratory 95% interval. "}
               Primary metric <strong>{primaryMetric}</strong>.
             </p>
           </div>
@@ -674,6 +700,7 @@ const Analytics = memo(function Analytics({
           and exploratory.
         </p>
       </section>
+      <Distributions runs={scoped} />
       {liteComparison.sharedTaskIds.length > 0 && (
         <section
           className="panel operational-panel"

@@ -31,6 +31,7 @@ import {
 } from "../../lib/workspace";
 import { WorkflowComparison } from "./WorkflowComparison";
 import AdaptiveICM from "./AdaptiveICM";
+import { SnapshotStrip } from "./SnapshotStrip";
 import IterationLineage from "./IterationLineage";
 import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
 
@@ -476,31 +477,39 @@ export const Overview = memo(function Overview({
           </span>
           <h1 id="overview-title">ICM benchmarks</h1>
           <p>
-            See how coding agents perform with plain prompts and with the
-            Interpretable Context Methodology (ICM).
+            Compare the Interpretable Context Methodology (ICM) with a plain
+            prompt across verified passes, cost and tool use.
           </p>
-          <ul className="snapshot-scope" aria-label="Snapshot coverage">
-            <li>
-              <strong>{totalRunsCount.toLocaleString("en-US")}</strong> runs
-            </li>
-            <li>
-              <strong>{uniqueTasksCount}</strong> tasks
-            </li>
-            <li>
-              <strong>{pricedRunsCount.toLocaleString("en-US")}</strong> priced
-              runs
-            </li>
-          </ul>
           <div className="hero-actions">
-            <a href="#tasks" className="button button-primary">
-              Browse experiments <ArrowRight size={17} />
-            </a>
+            {measured && (
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  const el = document.getElementById("model-lab");
+                  el?.focus({ preventScroll: true });
+                  el?.scrollIntoView({ block: "start" });
+                }}
+              >
+                Explore models <ArrowRight size={17} />
+              </button>
+            )}
             <a href="#analytics" className="button button-outline">
               Deep analytics <ArrowUpRight size={16} />
+            </a>
+            <a href="#tasks" className="button button-quiet">
+              Browse experiments
             </a>
           </div>
         </div>
         <OrbitPanel />
+        <SnapshotStrip
+          runs={data.runs || []}
+          total={totalRunsCount}
+          tasks={uniqueTasksCount}
+          models={byModel.size}
+          priced={pricedRunsCount}
+        />
       </section>
 
       <section className="ideal-zones" aria-labelledby="ideal-zones-title">
@@ -552,7 +561,7 @@ export const Overview = memo(function Overview({
       </section>
 
       {/* Beat 3: Signature Interactive Pareto / Evolution Graph */}
-      <IterationLineage data={data} />
+      <IterationLineage data={data} explore={measured} />
 
       {/* Beat 4: Light Preview Panel (Cost by Task & Model Summary) */}
       <section className="panel overview-hub" aria-labelledby="hub-title">
