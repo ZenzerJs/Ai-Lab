@@ -24,6 +24,8 @@ To protect project governance files and repository metadata, file access is segr
 - **Protected Paths**: Root configuration files (`.agents/`, `AGENTS.md`) and `.git/` are strictly isolated from agentic write access via MCP.
 - **Application Source**: `src/` is the reserved application source root; the empirical measurement tooling lives under `scripts/` and `dashboard/`.
 
+Workspace tests exercise native Unix ownership and permission checks on Linux. On Windows, runner tests supply the unavailable POSIX metadata and monitor changes to the caller's workspace root. The router walks real directory entries and models link metadata only when Windows denies symlink creation with error 1314. These fixtures leave the production runner's platform checks intact.
+
 ## 3. Tool Coordination
 Tool access is gated by stage lifecycle contracts:
 - Architectural planning occurs in `02_plan.md` using sequential thinking (limited to 10 steps).

@@ -1,6 +1,7 @@
 # Knowledge Bundle Update Log
 
 ## 2026-12-29
+* **TSK-032** made [workspace isolation tests](/concepts/architecture-overview.md) portable across Windows and Linux, simplified dashboard navigation and refreshed the README from the published snapshot.
 * **TSK-031** added responsive Pareto and paired interval plots to the [Frontend Workspace](/concepts/frontend-workspace.md), with clearer experiment, spending, sandbox and evidence views.
 
 ## 2026-12-28

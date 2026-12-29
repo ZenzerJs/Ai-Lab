@@ -326,28 +326,15 @@
   background: transparent;
 }
 [data-theme="dark"] .nav-item:not(.is-active),
-[data-theme="dark"] .nav-eyebrow,
 [data-theme="dark"] .brand-subtitle,
-[data-theme="dark"] .open-lab-note p {
+[data-theme="dark"] .sidebar-link {
   color: var(--muted);
 }
-[data-theme="dark"] .lab-brand,
-[data-theme="dark"] .open-lab-note strong {
+[data-theme="dark"] .lab-brand {
   color: var(--ink);
 }
-[data-theme="dark"] .open-lab-note {
-  background: var(--paper);
+[data-theme="dark"] .sidebar-bottom {
   border-color: var(--line);
-}
-[data-theme="dark"] .open-lab-note a,
-[data-theme="dark"] .sidebar-note-icon {
-  color: var(--iris);
-}
-[data-theme="dark"] .sidebar-foot {
-  border-color: var(--line);
-}
-[data-theme="dark"] .sidebar-foot > svg {
-  color: var(--iris);
 }
 [data-theme="dark"] .nav-item:hover,
 [data-theme="dark"] .sidebar-link:hover,
@@ -1208,20 +1195,26 @@
     border: 0;
   }
 }
-/* Grouped sidebar navigation & clarity overhaul styles */
-.nav-group {
-  display: grid;
-  gap: 4px;
-}
-.nav-group + .nav-group {
-  margin-top: 18px;
-}
-.nav-group-label {
-  margin: 0 14px 6px;
-  font-size: 11px;
-  letter-spacing: 1.8px;
-  color: var(--muted-on-dark);
-  font-weight: 600;
+/* Leave navigation targets full size on short laptop and phone screens. */
+@media (max-height: 700px) {
+  .lab-sidebar {
+    padding-block: 16px;
+    gap: 20px;
+  }
+  .lab-sidebar nav {
+    gap: 18px;
+  }
+  .nav-group,
+  .sidebar-bottom {
+    gap: 2px;
+  }
+  .nav-item {
+    min-height: 44px;
+    padding-block: 9px;
+  }
+  .sidebar-bottom {
+    padding-top: 10px;
+  }
 }
 
 .hero-stage {
