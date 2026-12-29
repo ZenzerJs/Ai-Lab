@@ -36,7 +36,7 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -391,17 +391,30 @@ def validate_manifest_configuration(
 # Disposable Workspace Isolation (RUN-01, RUN-02, RUN-03)
 # ---------------------------------------------------------------------------
 
+_IGNORED_TREE_NAMES = frozenset({".git", ".pytest_cache", "__pycache__"})
+
+
+def _workspace_tree_files(root_dir: Path) -> Iterator[Path]:
+    """Walk only included subtrees; callers sort paths for stable hash and map order."""
+    pending = [root_dir]
+    while pending:
+        for path in pending.pop().glob("*"):
+            if path.name in _IGNORED_TREE_NAMES:
+                continue
+            if path.is_file():
+                if path.suffix not in (".pyc", ".pyo"):
+                    yield path
+            elif not path.is_symlink() and path.is_dir():
+                pending.append(path)
+
+
 def _hash_directory_tree(root_dir: Path) -> str:
     """Compute SHA-256 over sorted relative file paths and bytes, ignoring transient caches."""
     if not root_dir.exists():
         return ""
     h = hashlib.sha256()
-    for p in sorted(root_dir.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_workspace_tree_files(root_dir)):
         rel_path = p.relative_to(root_dir)
-        if "__pycache__" in rel_path.parts or ".pytest_cache" in rel_path.parts or ".git" in rel_path.parts or p.suffix in (".pyc", ".pyo"):
-            continue
         h.update(rel_path.as_posix().encode("utf-8"))
         h.update(b"\x00")
         h.update(p.read_bytes())
@@ -415,12 +428,8 @@ def _tree_files(root_dir: Path) -> Dict[str, Path]:
     if not root_dir.exists():
         return files
     root_res = root_dir.resolve()
-    for p in sorted(root_dir.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_workspace_tree_files(root_dir)):
         rel = p.relative_to(root_dir)
-        if "__pycache__" in rel.parts or ".pytest_cache" in rel.parts or ".git" in rel.parts or p.suffix in (".pyc", ".pyo"):
-            continue
         try:
             p.resolve().relative_to(root_res)
         except (ValueError, OSError, RuntimeError):
