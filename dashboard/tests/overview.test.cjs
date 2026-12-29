@@ -21,6 +21,7 @@ require.extensions[".tsx"] = (module, filename) => {
 const { Overview } = require("../src/components/workspace/Overview.tsx");
 const {
   WorkflowComparison,
+  WorkflowCharts,
 } = require("../src/components/workspace/WorkflowComparison.tsx");
 const render = (component, props) =>
   renderToStaticMarkup(React.createElement(component, props));
@@ -48,6 +49,36 @@ test("Workflow pairs use their own matched baseline and percentage points", () =
   assert.match(cards[1], /width:0%/);
   assert.match(cards[2], /No matched runs available/);
   assert.doesNotMatch(cards[2], /0\.0%|0\/0|pair-track/);
+});
+
+test("All metrics plots signed changes on shared scales and omits missing marks", () => {
+  const html = render(WorkflowCharts, {
+    zones: {
+      icm_lite: {
+        arm: "icm_lite",
+        passDeltaPp: 5,
+        toolSavingsPct: 20,
+        durationSavingsPct: 0,
+      },
+      icm_v3: { arm: "icm_v3", passDeltaPp: -10, costPerPassSavingsPct: -40 },
+      icm_staged: { arm: "icm_staged", runCostSavingsPct: 40 },
+    },
+  });
+  const cards = html.match(/<article[\s\S]*?<\/article>/g);
+  assert.equal(cards.length, 3);
+  assert.equal(html.match(/class="delta-row"/g).length, 15);
+  assert.equal(html.match(/class="delta-plot"/g).length, 6);
+  assert.equal(html.match(/Unavailable/g).length, 9);
+  assert.match(cards[0], /\+5\.0 pp/);
+  assert.match(cards[0], /−20\.0%/);
+  assert.match(cards[0], /0\.0%/);
+  assert.match(cards[1], /−10\.0 pp/);
+  assert.match(cards[1], /\+40\.0%/);
+  assert.deepEqual(
+    Array.from(html.matchAll(/<circle cx="([^"]+)"/g), (match) => match[1]),
+    ["75%", "50%", "25%", "0%", "100%", "0%"]
+  );
+  assert.doesNotMatch(html, /NaN|Infinity/);
 });
 
 test("Overview distinguishes snapshot provenance and defers model telemetry", () => {

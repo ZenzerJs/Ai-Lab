@@ -36,6 +36,8 @@ Measured headlines require measured data and exclude demo or simulation snapshot
 
 Full report export preserves the source payload. Filtered export preserves generation/build metadata, selected filters, and matching records. Evidence verification and comparison eligibility are distinct fields.
 
+The All metrics view shows signed changes from each matched baseline. SVG marks share a center line at zero. The pass rate scale is in percentage points and the other four rows share a percentage scale across all workflows. Text labels give the exact displayed change independently of color. Returning to the single metric view restores the previous metric.
+
 ## Interaction and accessibility
 
 On phones, the five-stage orbit opens from the “Five stages of ICM” button. The selected metric persists when navigating away and back. The model tab count comes from the same run scan as snapshot coverage. Detailed model totals are computed when the model panel mounts.
