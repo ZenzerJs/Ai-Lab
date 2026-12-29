@@ -416,3 +416,77 @@ def test_cross_model_task_stratification_no_blending(tmp_path: Path):
     assert by_series["BENCH-007::gemini-3.8-flash-low"]["has_measured_data"] is True
     assert by_series["BENCH-007::swe-2-max-lightning"]["has_measured_data"] is False
     conn.close()
+
+
+def test_import_orphan_evidence_runs_decodes_each_line_once(tmp_path: Path, monkeypatch):
+    """Verify import_orphan_evidence_runs decodes each line once and assigns sequential run_index values."""
+    ev_dir = tmp_path / "evidence"
+    ev_dir.mkdir()
+
+    file1_lines = [
+        json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
+        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 5000, "output_tokens": 50, "cache_read_tokens": 0}}}),
+        json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "view_file"}}),
+        json.dumps({"event": "result", "result": {"num_turns": 1, "duration_seconds": 2.5, "response": "Done cleanly", "usage": {"input_tokens": 5000, "output_tokens": 50, "cache_read_tokens": 0, "total_tokens": 5050}}}),
+    ]
+    file2_lines = [
+        json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
+        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 3000, "output_tokens": 30, "cache_read_tokens": 0}}}),
+        # Stringified result dict verifies ast.literal_eval path for contaminated baseline detection
+        json.dumps({"event": "result", "result": "{'response': 'Followed ICM TSK-001'}"}),
+    ]
+
+    (ev_dir / "live_ORPHAN-1_baseline_run1_1700000001.ndjson").write_text(
+        "\n".join(file1_lines) + "\n", encoding="utf-8"
+    )
+    (ev_dir / "live_ORPHAN-1_baseline_run2_1700000002.ndjson").write_text(
+        "\n".join(file2_lines) + "\n", encoding="utf-8"
+    )
+
+    db_file = tmp_path / "orphan_once.db"
+    conn = ledger.get_connection(db_file)
+    ledger.seed_pricing(conn=conn)
+
+    real_loads = json.loads
+    decoded_ndjson_lines = []
+
+    def spy_loads(s, *args, **kwargs):
+        if isinstance(s, str) and s.lstrip().startswith('{"event":'):
+            decoded_ndjson_lines.append(s)
+        return real_loads(s, *args, **kwargs)
+
+    monkeypatch.setattr(ledger.json, "loads", spy_loads)
+
+    imported = ledger.import_orphan_evidence_runs(evidence_dir=ev_dir, conn=conn)
+    assert imported == 2
+    assert decoded_ndjson_lines == file1_lines + file2_lines
+
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT run_index, model, tool_calls_count, llm_calls_count, exclusion_reasons FROM runs WHERE task_id = 'ORPHAN-1' ORDER BY run_index"
+        ).fetchall()
+    ]
+    assert [r["run_index"] for r in rows] == [1, 2]
+    assert rows[0]["model"] == "gemini-4-argon-low"
+    assert rows[0]["tool_calls_count"] == 1
+    assert rows[0]["llm_calls_count"] == 1
+    assert "superseded_prior_attempt" in real_loads(rows[0]["exclusion_reasons"])
+    assert "superseded_or_contaminated_baseline" in real_loads(rows[1]["exclusion_reasons"])
+    conn.close()
+
+
+def test_orphan_import_preserves_checkpoint_and_physical_error_line(tmp_path):
+    files = tmp_path / "evidence"
+    files.mkdir()
+    good = files / "live_ORPHAN-1_baseline_run1_1700000001.ndjson"
+    good.write_text('{"event":"result","result":{"usage":{"input_tokens":5,"output_tokens":2}}}\n')
+    bad = files / "live_ORPHAN-1_baseline_run2_1700000002.ndjson"
+    bad.write_text('\n{"event":"turn","turn":1,"usage":{"input_tokens":-1}}\ninvalid\n')
+    db = tmp_path / "orphan.db"
+    with pytest.raises(ledger.TelemetryValidationError) as exc:
+        ledger.import_orphan_evidence_runs(evidence_dir=files, db_path=db)
+    assert exc.value.line_number == 2
+    assert "cannot be negative" in str(exc.value)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT import_id FROM runs").fetchall() == [(f"orphan:{good.name}",)]

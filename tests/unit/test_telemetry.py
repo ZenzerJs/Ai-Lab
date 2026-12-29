@@ -427,3 +427,141 @@ def test_runner_live_wires_cache_diagnostics_offline(tmp_path: Path, monkeypatch
     assert row["tools_per_llm_call"] == pytest.approx(0.5)
     conn.close()
 
+
+def test_validate_and_parse_telemetry_decodes_each_line_once(monkeypatch):
+    """Verify validate_and_parse_telemetry decodes raw NDJSON once and accepts pre-parsed dicts."""
+    events = [
+        {"event": "init", "init": {"model": "gemini-4-argon-low"}},
+        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 5000, "output_tokens": 50, "cache_read_tokens": 0}}},
+        {"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "view_file", "tool_info": {"parameters": {"AbsolutePath": "a.py"}}}},
+        {"event": "step_update", "step_update": {"step_index": 3, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1000, "output_tokens": 40, "cache_read_tokens": 5000}}},
+        {"event": "result", "result": {"num_turns": 2, "duration_seconds": 3.5, "usage": {"input_tokens": 6000, "output_tokens": 90, "cache_read_tokens": 5000, "total_tokens": 11090}}},
+    ]
+    lines = [json.dumps(ev) for ev in events]
+
+    real_loads = json.loads
+    real_dumps = json.dumps
+    loads_count = 0
+    dumps_count = 0
+
+    def spy_loads(*args, **kwargs):
+        nonlocal loads_count
+        loads_count += 1
+        return real_loads(*args, **kwargs)
+
+    def spy_dumps(*args, **kwargs):
+        nonlocal dumps_count
+        dumps_count += 1
+        return real_dumps(*args, **kwargs)
+
+    monkeypatch.setattr(ledger.json, "loads", spy_loads)
+    monkeypatch.setattr(ledger.json, "dumps", spy_dumps)
+
+    parsed_from_lines = ledger.validate_and_parse_telemetry(lines)
+    assert loads_count == len(lines)
+    # Only the single result event requires content-hash deduplication
+    assert dumps_count == 1
+    assert parsed_from_lines["tool_metrics"]["tool_calls_count"] == 1
+
+    loads_count = 0
+    dumps_count = 0
+    parsed_from_dicts = ledger.validate_and_parse_telemetry(events)
+    assert loads_count == 0
+    assert dumps_count == 1
+    assert parsed_from_dicts == parsed_from_lines
+
+    # extract_ndjson_cache_diagnostics without tool_calls_count also decodes once (0 on dicts)
+    loads_count = 0
+    diag_lines = ledger.extract_ndjson_cache_diagnostics(lines)
+    assert loads_count == len(lines)
+    loads_count = 0
+    diag_dicts = ledger.extract_ndjson_cache_diagnostics(events)
+    assert loads_count == 0
+    assert diag_dicts == diag_lines
+    assert diag_dicts["tools_per_llm_call"] == pytest.approx(0.5)
+
+
+def test_invoke_cli_phase_decodes_ndjson_once_and_preserves_fallbacks(tmp_path: Path, monkeypatch):
+    """Verify _invoke_cli_phase decodes stdout NDJSON once across normal, fallback, error, and Codex paths."""
+    import subprocess
+    import runner
+
+    events = [
+        {"event": "init", "init": {"model": "gemini-4-argon-low"}},
+        {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 12000, "output_tokens": 50, "cache_read_tokens": 0}}},
+        {"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file"}},
+        {"event": "step_update", "step_update": {"step_index": 3, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1000, "output_tokens": 60, "cache_read_tokens": 12000}}},
+        {"event": "result", "result": {"num_turns": 2, "duration_seconds": 4.0, "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000}}},
+    ]
+    raw_lines = [json.dumps(ev) for ev in events]
+
+    real_loads = json.loads
+    loads_count = 0
+
+    def spy_loads(*args, **kwargs):
+        nonlocal loads_count
+        loads_count += 1
+        return real_loads(*args, **kwargs)
+
+    monkeypatch.setattr(ledger.json, "loads", spy_loads)
+    monkeypatch.setattr(runner.json, "loads", spy_loads)
+
+    def _run_phase(cmd_bin: str, stdout_text: str, returncode: int = 0):
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=returncode,
+                stdout=stdout_text.encode("utf-8"),
+                stderr=b"",
+            )
+
+        monkeypatch.setattr(runner.subprocess, "run", fake_run)
+        return runner._invoke_cli_phase(
+            cmd_bin=cmd_bin,
+            prompt="test",
+            workspace_path=tmp_path,
+            model="gemini-4-argon-low",
+            timeout_seconds=30,
+            evidence_file=tmp_path / f"ev_{cmd_bin}.ndjson",
+        )
+
+    # 1. Normal agy run: decoded exactly once per line
+    loads_count = 0
+    bundle = _run_phase("agy", "\n".join(raw_lines))
+    assert loads_count == len(raw_lines)
+    assert bundle["usage"]["input_tokens"] == 13000
+    assert bundle["tool_metrics"]["tool_calls_count"] == 1
+    assert bundle["cache_diagnostics"]["llm_calls_count"] == 2
+    assert bundle["initial_context_tokens"] == 12000
+    assert bundle["turn2_fresh_inputs"] == [1000]
+    assert bundle["cost_status"] is None
+
+    # 2. Malformed JSON line triggers partial_telemetry fallback without extra json.loads passes
+    malformed_lines = [raw_lines[0], "{NOT VALID JSON", *raw_lines[1:]]
+    loads_count = 0
+    fallback_bundle = _run_phase("agy", "\n".join(malformed_lines))
+    assert loads_count == len(malformed_lines)
+    assert "partial_telemetry" in fallback_bundle["exclusion_reasons"]
+    assert fallback_bundle["cost_status"] == "incomplete"
+    assert fallback_bundle["usage"]["input_tokens"] == 13000
+
+    # 3. Semantic validation error (negative tokens) still raises even alongside malformed line
+    semantic_bad_lines = [
+        "{NOT VALID JSON",
+        json.dumps({"event": "turn", "turn": 1, "usage": {"input_tokens": -5, "output_tokens": 10}}),
+    ]
+    with pytest.raises(ledger.TelemetryValidationError, match="cannot be negative"):
+        _run_phase("agy", "\n".join(semantic_bad_lines))
+
+    # 4. Codex CLI stream: decoded once per line, normalized with subset adapter
+    codex_lines = [
+        json.dumps({"type": "turn.started"}),
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 50}}),
+    ]
+    loads_count = 0
+    codex_bundle = _run_phase("codex", "\n".join(codex_lines))
+    assert loads_count == len(codex_lines)
+    assert codex_bundle["usage"]["input_tokens"] == 500
+    assert codex_bundle["usage"]["cache_read_tokens"] == 100
+    assert codex_bundle["usage"]["output_tokens"] == 50
+    assert codex_bundle["usage"]["total_tokens"] == 550

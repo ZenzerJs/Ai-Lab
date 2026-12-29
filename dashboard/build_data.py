@@ -9,6 +9,7 @@ Gracefully handles empty databases by generating valid schema structures.
 
 import itertools
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -96,6 +97,9 @@ def sanitize_export_payload(obj: Any) -> Any:
     def _sanitize_str(text: str) -> Optional[str]:
         cached = cache.get(text, _CACHE_MISSING)
         if cached is not _CACHE_MISSING:
+            # Retain the caller's unchanged string so the parent can also be reused.
+            if type(text) is str and type(cached) is str and cached == text:
+                return text
             return cached
         cleaned = sanitize_export_text(text)
         cache[text] = cleaned
@@ -947,6 +951,97 @@ def build_iteration_lineage(
     }
 
 
+_JSON_STANDARD_TYPES = frozenset((type(None), bool, int, float, str, list, dict))
+
+
+def _json_values_equal(left: Any, right: Any) -> bool:
+    """Compare JSON-serializable values with exact JSON type semantics."""
+    left_type = type(left)
+    right_type = type(right)
+    if left_type is right_type:
+        if left_type is str or left_type is int or left_type is bool or left is None:
+            return left == right
+        if left_type is float:
+            if left == right:
+                return left != 0.0 or math.copysign(1.0, left) == math.copysign(1.0, right)
+            return math.isnan(left) and math.isnan(right)
+        if left_type is list:
+            return len(left) == len(right) and all(
+                _json_values_equal(a, b) for a, b in zip(left, right)
+            )
+        if left_type is dict:
+            if len(left) != len(right):
+                return False
+            if all(type(k) is str for k in left) and all(type(k) is str for k in right):
+                for key, left_val in left.items():
+                    if key not in right or not _json_values_equal(left_val, right[key]):
+                        return False
+                return True
+            return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
+                right, sort_keys=True, separators=(",", ":")
+            )
+    elif left_type in _JSON_STANDARD_TYPES and right_type in _JSON_STANDARD_TYPES:
+        return False
+
+    return json.dumps(left, sort_keys=True, separators=(",", ":")) == json.dumps(
+        right, sort_keys=True, separators=(",", ":")
+    )
+
+
+def _normalize_task_run_refs(
+    tasks: List[Dict[str, Any]],
+    runs: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Reference top-level runs without losing task-specific fields or field absence."""
+    runs_by_id = {
+        run["id"]: run
+        for run in runs
+        if isinstance(run.get("id"), int) and not isinstance(run["id"], bool)
+    }
+
+    def _to_refs(items: List[Any]) -> List[Any]:
+        refs: List[Any] = []
+        for item in items:
+            if isinstance(item, dict):
+                run_id = item.get("id")
+                if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id in runs_by_id:
+                    original = runs_by_id[run_id]
+                    changed = {
+                        key: value
+                        for key, value in item.items()
+                        if key not in original or not _json_values_equal(value, original[key])
+                    }
+                    removed = [key for key in original if key not in item]
+                    refs.append([run_id, changed, removed] if changed or removed else run_id)
+                else:
+                    refs.append(item)
+            else:
+                refs.append(item)
+        return refs
+
+    normalized: List[Dict[str, Any]] = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            normalized.append(task)
+            continue
+        task_copy = dict(task)
+        arms = task.get("arms")
+        if isinstance(arms, dict):
+            arms_copy: Dict[str, Any] = {}
+            for arm_name, arm_stats in arms.items():
+                if isinstance(arm_stats, dict) and isinstance(arm_stats.get("runs"), list):
+                    arm_copy = dict(arm_stats)
+                    arm_copy["runs"] = _to_refs(arm_stats["runs"])
+                    arms_copy[arm_name] = arm_copy
+                else:
+                    arms_copy[arm_name] = arm_stats
+            task_copy["arms"] = arms_copy
+        if isinstance(task.get("excluded_runs"), list):
+            task_copy["excluded_runs"] = _to_refs(task["excluded_runs"])
+        normalized.append(task_copy)
+    return normalized
+
+
 def build_data_payload(
     db_path: Optional[Path] = None,
     capture_policy: str = "approved",
@@ -1170,10 +1265,9 @@ def build_data_payload(
 
         iteration_lineage = build_iteration_lineage(raw_runs, pricing_rows)
 
-        tasks = cum.get("tasks", [])
         cumulative_summary = {k: v for k, v in cum.items() if k != "tasks"}
         campaign_summary = (
-            {k: v for k, v in campaign_rep.items() if k != "all_attempts"}
+            {k: v for k, v in campaign_rep.items() if k not in ("all_attempts", "by_task")}
             if isinstance(campaign_rep, dict)
             else campaign_rep
         )
@@ -1188,7 +1282,7 @@ def build_data_payload(
             "headline": headline_block,
             "declared_benchmarks": declared_benchmarks,
             "cumulative": cumulative_summary,
-            "tasks": tasks,
+            "tasks": cum.get("tasks", []),
             "runs": processed_runs,
             "timeline": timeline,
             "pricing": simulator_pricing_rows,
@@ -1198,7 +1292,12 @@ def build_data_payload(
             "campaign": campaign_summary,
             "iteration_lineage": iteration_lineage,
         }
-        return sanitize_export_payload(payload)
+        sanitized = sanitize_export_payload(payload)
+        sanitized = {
+            **sanitized,
+            "tasks": _normalize_task_run_refs(sanitized["tasks"], sanitized["runs"]),
+        }
+        return sanitized
     finally:
         conn.close()
 
@@ -1247,7 +1346,6 @@ def main():
                     "total_runs": 0,
                     "has_measured_data": False,
                     "is_demo_report": True,
-                    "tasks": [],
                 },
                 "tasks": [],
                 "runs": [],
@@ -1258,7 +1356,7 @@ def main():
                 "iteration_lineage": {"has_data": False, "versions": [], "contracts": []},
             }
             with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(placeholder, f, indent=2)
+                f.write(json.dumps(placeholder, separators=(",", ":")))
             print(f"✓ No database — wrote empty placeholder: {out_path}")
         return
 

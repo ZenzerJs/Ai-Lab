@@ -19,11 +19,18 @@ concurrency:
 jobs:
   verify-stack:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Lint GitHub Workflows
+        run: >-
+          docker run --rm --network=none --read-only
+          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
 
       - name: Guard Published Snapshot Changes
         if: github.event_name == 'pull_request'
@@ -40,7 +47,7 @@ jobs:
           fi
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -65,18 +72,18 @@ jobs:
         id: node
         timeout-minutes: 2
         continue-on-error: true
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Retry Node.js setup without the npm cache
         if: steps.node.outcome == 'failure'
         timeout-minutes: 3
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Run OKF v0.2 Frontmatter Linter
         run: python scripts/lint_frontmatter.py
@@ -101,8 +108,12 @@ jobs:
 
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
+        env:
+          FORMAT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           npm ci --prefer-offline
+          npm run lint
+          npm run format:check
           npm test
 
       - name: Build Dashboard Data & Compile Vite App

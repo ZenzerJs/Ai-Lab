@@ -1,0 +1,21 @@
+{
+  "task_id": "BENCH-035",
+  "name": "Async/DAG Task Queue & Worker Pool",
+  "category": "async_worker_queue",
+  "target_files": [
+    "dag.py",
+    "lease.py",
+    "retry.py",
+    "dlq.py",
+    "priority.py"
+  ],
+  "description": "Repair 5 cross-module defects in a 15-file DAG task queue, lease manager, retry backoff, DLQ, and priority queue.",
+  "expected_broken_reason": "queue_invariant_violation",
+  "planted_defect": [
+    "dag.detect_cycle misses 3+ node cycles",
+    "lease.reap_expired uses strict > and leaks expired leases",
+    "retry.compute_delay omits max_delay cap",
+    "dlq.push drops attempts and deps metadata",
+    "priority.pop breaks ties LIFO instead of FIFO"
+  ]
+}

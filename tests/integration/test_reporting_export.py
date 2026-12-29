@@ -3,8 +3,43 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 import ledger
 import build_data
+import evaluate_all_quality
+
+
+@pytest.fixture(scope="module", autouse=True)
+def reuse_unchanged_quality_targets():
+    """These export tests change their temp ledgers, not the checked-in quality targets."""
+    run_target = evaluate_all_quality._run_pytest_target
+    root = evaluate_all_quality.ROOT
+    stable = {
+        root / "src/test_slugify.py",
+        root / "src/test_dead_code_finder.py",
+        root / "sandbox/multi_file_runs/exp-010_baseline/tests",
+        root / "sandbox/multi_file_runs/exp-010_icm/tests",
+    }
+    passed = set()
+
+    def run_once(target, cwd, pythonpath=None):
+        # New, clock-sensitive, randomized, and threaded targets always run.
+        if target not in stable:
+            return run_target(target, cwd, pythonpath)
+        key = (target, cwd, pythonpath)
+        if key in passed:
+            return True
+        result = run_target(target, cwd, pythonpath)
+        if result:
+            passed.add(key)
+        return result
+
+    # Only successful subprocess results are shared. DB lookups, scores, and export
+    # construction are always recomputed; tests of the evaluator run outside this module.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(evaluate_all_quality, "_run_pytest_target", run_once)
+        yield
 
 
 def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
@@ -107,6 +142,11 @@ def test_exp_01_ledger_and_export_agreement(tmp_path: Path):
 
     # Get export payload
     payload = build_data.build_data_payload(db_path=db_file)
+
+    # Keep the real quality report wired through the exporter, not a stub/None.
+    quality = payload["quality_rubric"]
+    assert quality["has_data"] is True
+    assert any(row["task_id"] == "EXP-001" and row["baseline"]["correctness"] == 5 for row in quality["tasks"])
 
     # Verify counts agreement
     assert payload["cumulative"]["total_runs"] == cum_ledger["total_runs"] == 2
@@ -1210,9 +1250,34 @@ def test_export_data_compact_json_without_duplicate_blocks(tmp_path: Path):
     assert "cumulative" in exported and "tasks" not in exported["cumulative"]
     assert "campaign" in exported and exported["campaign"] is not None
     assert "all_attempts" not in exported["campaign"]
+    assert "by_task" not in exported["campaign"]
     assert "campaign_id" in exported["campaign"]
     assert "status" in exported["campaign"]
     assert "total_scheduled" in exported["campaign"]
+
+    # Reconstruct each task record, including task-only metadata and fields
+    # omitted from the task copy, then compare with the uncompressed ledger API.
+    top_runs = {r["id"]: r for r in exported["runs"]}
+
+    def restore(ref):
+        if isinstance(ref, int):
+            return top_runs[ref]
+        run_id, overrides, removed = ref
+        return {k: v for k, v in {**top_runs[run_id], **overrides}.items() if k not in removed}
+
+    task_entry = exported["tasks"][0]
+    for arm_stats in task_entry["arms"].values():
+        assert arm_stats["runs"]
+        arm_stats["runs"] = [restore(ref) for ref in arm_stats["runs"]]
+    task_entry["excluded_runs"] = [restore(ref) for ref in task_entry["excluded_runs"]]
+
+    summary = ledger.task_summary("TASK-COMPACT", db_path=db_file)
+    assert all(isinstance(r, dict) for r in summary["arms"]["baseline"]["runs"])
+    cum = ledger.cumulative_savings(db_path=db_file)
+    assert exported["tasks"] == build_data.sanitize_export_payload(cum["tasks"])
+    for run in task_entry["arms"]["baseline"]["runs"]:
+        assert run["provenance_valid"] is True
+        assert "provenance_valid" not in top_runs[run["id"]]
 
 
 def test_export_rejects_key_collisions_and_redacts_tuple_items():
@@ -1222,3 +1287,38 @@ def test_export_rejects_key_collisions_and_redacts_tuple_items():
         build_data.sanitize_export_payload({"/home/alice/x": 1, "/home/bob/x": 2})
     result = build_data.sanitize_export_payload({"values": ("/home/alice/test",)})
     assert result["values"] == (".../test",)
+
+
+def test_sanitizer_reuses_equal_but_distinct_clean_strings_and_containers():
+    # A decoder or database can produce equal strings which are not the same object.
+    first, second = (bytearray(b"repeated safe field").decode() for _ in range(2))
+    assert first == second and first is not second
+    clean = [{first: [first]}, {second: [second]}]
+    assert build_data.sanitize_export_payload(clean) is clean
+
+    # Actual redactions must still propagate even after a cache hit.
+    private = [bytearray(b"/home/alice/private.txt").decode() for _ in range(2)]
+    mixed = {"clean": clean, "paths": tuple(private)}
+    result = build_data.sanitize_export_payload(mixed)
+    assert result["clean"] is clean
+    assert result["paths"] == (".../private.txt", ".../private.txt")
+    assert mixed["paths"] == tuple(private)
+
+    # An unchanged key can collide with a transformed key in either order.
+    import pytest
+
+    for keys in ([".../private.txt", private[0]], [private[0], ".../private.txt"]):
+        with pytest.raises(ValueError, match="collide after redaction"):
+            build_data.sanitize_export_payload(dict.fromkeys(keys))
+
+
+def test_redaction_does_not_use_custom_string_equality_on_cache_hits():
+    class AlwaysEqual(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            return True
+
+    value = AlwaysEqual("/home/alice/private.txt")
+    sanitized = build_data.sanitize_export_payload([value, value])
+    assert json.dumps(sanitized) == '[".../private.txt", ".../private.txt"]'

@@ -15,6 +15,7 @@ import os
 import re
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,6 +298,61 @@ def _is_numeric_nonbool(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def parse_ndjson_events(
+    stream: Any,
+) -> Tuple[List[Dict[str, Any]], Optional[TelemetryValidationError]]:
+    """
+    Decode raw NDJSON lines once into a list of valid event dicts.
+
+    Pre-parsed dict items pass through unchanged without invoking ``json.loads``.
+    Returns ``(events, first_error)`` where ``first_error`` is the first
+    ``TelemetryValidationError`` (with 1-based line number) encountered on any
+    malformed JSON or non-object item, or ``None`` if all items are valid.
+    """
+    raw_items = _iter_ndjson_lines(stream)
+    events: List[Dict[str, Any]] = []
+    first_error: Optional[TelemetryValidationError] = None
+
+    for idx, raw_item in enumerate(raw_items, start=1):
+        if isinstance(raw_item, dict):
+            events.append(raw_item)
+            continue
+
+        if not isinstance(raw_item, str):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(raw_item).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        line = raw_item.strip()
+        if not line:
+            continue
+
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}",
+                    line_number=idx,
+                )
+            continue
+
+        if not isinstance(event, dict):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        events.append(event)
+
+    return events, first_error
+
+
 def _deduplicate_step_updates(raw_lines: List[Any]) -> List[Dict[str, Any]]:
     """
     Parse raw NDJSON items/lines and deduplicate `step_update` records by numeric
@@ -344,15 +400,92 @@ def extract_ndjson_tool_metrics(
     error_threshold: int = 3,
 ) -> Dict[str, Any]:
     """
-    Parse agy stream-json NDJSON lines for tool calls, tool errors, and loop detection.
-    Deduplicates `step_update` records by `step_index`, keeping the final state per step,
-    and computes metrics over steps with `step_type == "tool"`.
+    Parse agy and Gemini CLI stream-json NDJSON lines for tool calls, tool errors,
+    and loop detection. Deduplicates `step_update` records by `step_index`, keeping
+    the final state per step, and computes metrics over steps with `step_type == "tool"`.
+    When no `step_update` tool records are present, parses Gemini CLI `tool_use` and
+    `tool_result` events.
     """
     raw_lines = _iter_ndjson_lines(stream)
     ordered_steps = _deduplicate_step_updates(raw_lines)
     tool_steps = [
         step for step in ordered_steps if step.get("step_type") == "tool"
     ]
+
+    if not tool_steps:
+        gemini_events: List[Dict[str, Any]] = []
+        gemini_by_id: Dict[str, Dict[str, Any]] = {}
+        unmatched_errors = 0
+        for item in raw_lines:
+            if isinstance(item, dict):
+                ev = item
+            else:
+                line = str(item).strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+
+            ev_type = ev.get("type")
+            if ev_type == "tool_use":
+                params = ev.get("parameters") if isinstance(ev.get("parameters"), dict) else {}
+                tool_name = ev.get("tool_name")
+                tool_name_str = str(tool_name) if tool_name else None
+                entry = {
+                    "seq": len(gemini_events) + 1,
+                    "phase": "tool",
+                    "tool_name": tool_name_str,
+                    "target_path": _extract_target_path({"tool_info": {"parameters": params}}),
+                    "status": "UNKNOWN",
+                }
+                gemini_events.append(entry)
+                tool_id = ev.get("tool_id")
+                if tool_id is not None:
+                    gemini_by_id[str(tool_id)] = entry
+            elif ev_type == "tool_result":
+                is_err = (str(ev.get("status") or "").lower() == "error") or bool(ev.get("error"))
+                result_status = "ERROR" if is_err else str(ev.get("status") or "SUCCESS").upper()
+                tool_id = ev.get("tool_id")
+                if tool_id is not None and str(tool_id) in gemini_by_id:
+                    gemini_by_id[str(tool_id)]["status"] = result_status
+                elif is_err:
+                    unmatched_errors += 1
+
+        if gemini_events or unmatched_errors:
+            tool_calls_count = len(gemini_events)
+            tool_errors_count = (
+                sum(1 for e in gemini_events if e["status"] == "ERROR") + unmatched_errors
+            )
+            max_streak = 0
+            cur_streak = 0
+            prev_tool: Optional[str] = None
+            for e in gemini_events:
+                tn = e["tool_name"]
+                if tn and tn == prev_tool:
+                    cur_streak += 1
+                elif tn:
+                    cur_streak = 1
+                    prev_tool = tn
+                else:
+                    cur_streak = 0
+                    prev_tool = None
+                if cur_streak > max_streak:
+                    max_streak = cur_streak
+
+            loop_detected = bool(
+                max_streak >= streak_threshold or tool_errors_count >= error_threshold
+            )
+            return {
+                "tool_calls_count": tool_calls_count,
+                "tool_errors_count": tool_errors_count,
+                "max_consecutive_tool_streak": max_streak,
+                "loop_detected": loop_detected,
+                "events": gemini_events,
+            }
 
     tool_calls_count = len(tool_steps)
     tool_errors_count = 0
@@ -464,7 +597,7 @@ def extract_ndjson_cache_diagnostics(
         cache_bust_count = busts
 
     if tool_calls_count is None:
-        tool_calls_count = extract_ndjson_tool_metrics(raw_lines)["tool_calls_count"]
+        tool_calls_count = sum(1 for step in ordered_steps if step.get("step_type") == "tool")
 
     if (
         llm_calls_count is not None
@@ -487,6 +620,8 @@ def extract_ndjson_cache_diagnostics(
 def validate_and_parse_telemetry(
     stream: Any,
     adapter_name: Optional[str] = None,
+    *,
+    events_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Parse and validate NDJSON telemetry event stream.
@@ -522,24 +657,35 @@ def validate_and_parse_telemetry(
     cumulative_usage: Optional[Dict[str, Any]] = None
     turn_usages: List[Dict[str, Any]] = []
     has_run_complete = False
+    parsed_events: List[Dict[str, Any]] = []
 
     for idx, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
+        if isinstance(raw_line, dict):
+            event = raw_line
+        elif isinstance(raw_line, str):
+            line = raw_line.strip()
+            if not line:
+                continue
 
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise TelemetryValidationError(
-                f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
-            ) from exc
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
+                ) from exc
 
-        if not isinstance(event, dict):
+            if not isinstance(event, dict):
+                raise TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+        else:
             raise TelemetryValidationError(
-                f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                f"Line {idx}: Event must be a JSON object, got {type(raw_line).__name__}",
                 line_number=idx,
             )
+
+        parsed_events.append(event)
 
         if "task_id" in event and event["task_id"]:
             task_id = str(event["task_id"])
@@ -663,6 +809,22 @@ def validate_and_parse_telemetry(
             if dur is not None:
                 duration_seconds = dur
 
+        ev_type = str(event.get("type") or event.get("event") or "").lower()
+
+        raw_acus = event.get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("usage"), dict):
+            raw_acus = event["usage"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("devin_session"), dict):
+            raw_acus = event["devin_session"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("result"), dict):
+            res_dict = event["result"]
+            raw_acus = res_dict.get("acus_consumed")
+            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
+                raw_acus = res_dict["usage"].get("acus_consumed")
+
+        is_turn_event = ev_type == "turn" or "turn" in event
+        is_result_event = ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event
+
         # Deduplication (TEL-04)
         ev_id = event.get("event_id") or event.get("id")
         if ev_id is not None:
@@ -677,24 +839,14 @@ def validate_and_parse_telemetry(
                         event_data=event,
                     )
             seen_event_ids[ev_id_str] = event
-        else:
+        elif is_turn_event or is_result_event or raw_acus is not None:
             event_hash = json.dumps(event, sort_keys=True)
             if event_hash in seen_event_lines:
                 continue  # Exact line duplication replayed
             seen_event_lines.add(event_hash)
+        else:
+            continue
 
-        ev_type = str(event.get("type") or event.get("event") or "").lower()
-
-        raw_acus = event.get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("usage"), dict):
-            raw_acus = event["usage"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("devin_session"), dict):
-            raw_acus = event["devin_session"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("result"), dict):
-            res_dict = event["result"]
-            raw_acus = res_dict.get("acus_consumed")
-            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
-                raw_acus = res_dict["usage"].get("acus_consumed")
         if raw_acus is not None:
             try:
                 acus_consumed = validate_acus_consumed(raw_acus)
@@ -706,7 +858,7 @@ def validate_and_parse_telemetry(
                 ) from exc
 
         # Turn event
-        if ev_type == "turn" or "turn" in event:
+        if is_turn_event:
             t = _check_int(event.get("turn", 0), "turn")
             if t and t > num_turns:
                 num_turns = t
@@ -739,7 +891,7 @@ def validate_and_parse_telemetry(
                     turn_usages.append(turn_u)
 
         # Run complete / summary / agy result event
-        if ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event:
+        if is_result_event:
             res_obj = event.get("result") if isinstance(event.get("result"), dict) else event
             if "num_turns" in res_obj and res_obj["num_turns"] is not None:
                 nt = _check_int(res_obj["num_turns"], "num_turns")
@@ -851,7 +1003,9 @@ def validate_and_parse_telemetry(
             "cache_read_tokens": False,
         }
 
-    tool_metrics = extract_ndjson_tool_metrics(lines)
+    tool_metrics = extract_ndjson_tool_metrics(parsed_events)
+    if events_out is not None:
+        events_out.extend(parsed_events)
 
     return {
         "task_id": task_id,
@@ -873,6 +1027,17 @@ def validate_and_parse_telemetry(
         "acus_consumed": acus_consumed,
         "devin_session_id": devin_session_id,
     }
+
+
+_EVIDENCE_HASH_CHUNK_BYTES = 64 * 1024
+
+
+def _hash_evidence_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(_EVIDENCE_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def validate_evidence_file(
@@ -900,7 +1065,9 @@ def validate_evidence_file(
             return dict(cached)
 
     path = Path(file_path)
-    if not path.is_file():
+    try:
+        actual_hash = _hash_evidence_file(path)
+    except (FileNotFoundError, IsADirectoryError):
         result = {
             "status": "missing",
             "is_valid": False,
@@ -912,20 +1079,23 @@ def validate_evidence_file(
             evidence_cache[cache_key] = result
             return dict(result)
         return result
-    try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            while chunk := f.read(65536):
-                h.update(chunk)
-        actual_hash = h.hexdigest()
     except (OSError, PermissionError) as exc:
-        result = {
-            "status": "unreadable",
-            "is_valid": False,
-            "exclusion_reason": f"evidence_file_unreadable: {exc}",
-            "actual_hash": None,
-            "expected_hash": expected_hash,
-        }
+        if not path.is_file():
+            result = {
+                "status": "missing",
+                "is_valid": False,
+                "exclusion_reason": "evidence_file_missing",
+                "actual_hash": None,
+                "expected_hash": expected_hash,
+            }
+        else:
+            result = {
+                "status": "unreadable",
+                "is_valid": False,
+                "exclusion_reason": f"evidence_file_unreadable: {exc}",
+                "actual_hash": None,
+                "expected_hash": expected_hash,
+            }
         if evidence_cache is not None and cache_key is not None:
             evidence_cache[cache_key] = result
             return dict(result)
@@ -958,6 +1128,25 @@ def validate_evidence_file(
     return result
 
 
+_MAX_IO_WORKERS = min(4, max(2, (os.cpu_count() or 2) // 2))
+_PARALLEL_IO_THRESHOLD = 16
+
+
+def _io_worker_count(item_count: int) -> int:
+    if item_count < _PARALLEL_IO_THRESHOLD:
+        return 1
+    return min(item_count, _MAX_IO_WORKERS)
+
+
+def _validate_evidence_chunk(
+    chunk: List[Tuple[Tuple[str, Optional[str]], Path, Any]],
+) -> List[Tuple[Tuple[str, Optional[str]], Dict[str, Any]]]:
+    return [
+        (cache_key, validate_evidence_file(p, ev_hash))
+        for cache_key, p, ev_hash in chunk
+    ]
+
+
 def _resolve_evidence_file_path(ev_ref: Any) -> Path:
     """Resolve an evidence reference path against CWD or DEFAULT_ROOT."""
     p = Path(ev_ref)
@@ -972,6 +1161,7 @@ def evaluate_run_provenance(
     run: Mapping[str, Any],
     capture_policy: str = "approved",
     evidence_cache: Optional[Dict[Tuple[str, Optional[str]], Dict[str, Any]]] = None,
+    _resolved_path_cache: Optional[Dict[str, Tuple[Path, bool, Optional[str]]]] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate cost-independent provenance validity and base reporting category for a run.
@@ -986,10 +1176,27 @@ def evaluate_run_provenance(
 
     policy = (capture_policy or run.get("capture_policy") or "approved").lower()
 
-    def _validate_cached(p: Path, ev_hash: Optional[str]) -> Dict[str, Any]:
+    def _resolve_and_check(ev_ref: Any) -> Tuple[Path, bool, Optional[str]]:
+        if _resolved_path_cache is not None:
+            ref_key = str(ev_ref)
+            cached_path = _resolved_path_cache.get(ref_key)
+            if cached_path is not None:
+                return cached_path
+            p = _resolve_evidence_file_path(ev_ref)
+            exists = p.is_file()
+            resolved_str = str(p.resolve()) if exists else None
+            entry = (p, exists, resolved_str)
+            _resolved_path_cache[ref_key] = entry
+            return entry
+        p = _resolve_evidence_file_path(ev_ref)
+        exists = p.is_file()
+        resolved_str = str(p.resolve()) if exists else None
+        return (p, exists, resolved_str)
+
+    def _validate_cached(p: Path, ev_hash: Optional[str], resolved_str: Optional[str] = None) -> Dict[str, Any]:
         if evidence_cache is None:
             return validate_evidence_file(p, ev_hash)
-        cache_key = (str(p.resolve()), ev_hash)
+        cache_key = (resolved_str if resolved_str is not None else str(p.resolve()), ev_hash)
         cached = evidence_cache.get(cache_key)
         if cached is None:
             cached = validate_evidence_file(p, ev_hash)
@@ -1022,9 +1229,9 @@ def evaluate_run_provenance(
                 provenance_reasons.append("evidence_hash_missing")
                 category = "historical"
             else:
-                p = _resolve_evidence_file_path(ev_ref)
-                if p.is_file():
-                    val = _validate_cached(p, ev_hash)
+                p, exists, resolved_str = _resolve_and_check(ev_ref)
+                if exists:
+                    val = _validate_cached(p, ev_hash, resolved_str)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -1042,9 +1249,9 @@ def evaluate_run_provenance(
                 else:
                     provenance_reasons.append("unverified_evidence")
             elif ev_ref and ev_hash:
-                p = _resolve_evidence_file_path(ev_ref)
-                if p.is_file():
-                    val = _validate_cached(p, ev_hash)
+                p, exists, resolved_str = _resolve_and_check(ev_ref)
+                if exists:
+                    val = _validate_cached(p, ev_hash, resolved_str)
                     if not val["is_valid"]:
                         category = "historical"
                         provenance_reasons.append(val["exclusion_reason"])
@@ -1299,6 +1506,30 @@ def init_db(conn: sqlite3.Connection) -> None:
                 CREATE INDEX IF NOT EXISTS idx_runs_task_arm ON runs(task_id, arm);
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_import_id ON runs(import_id) WHERE import_id IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq);
+
+                CREATE TABLE IF NOT EXISTS campaign_locks (
+                    campaign_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_slots (
+                    campaign_id TEXT NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    plan_hash TEXT NOT NULL,
+                    planned_order INTEGER NOT NULL,
+                    task_id TEXT NOT NULL,
+                    arm TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    repetition_index INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_id TEXT,
+                    run_id INTEGER,
+                    estimated_cost_usd REAL,
+                    error_message TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (campaign_id, slot_id)
+                );
             """)
     else:
         # Check if table already has provenance columns; if so, ensure Phase 2+ runner columns exist
@@ -1360,6 +1591,33 @@ def init_db(conn: sqlite3.Connection) -> None:
                     conn.execute("ALTER TABLE pricing ADD COLUMN thinking_usd_per_mtok REAL")
                 if "thinking_billed_as" not in p_cols:
                     conn.execute("ALTER TABLE pricing ADD COLUMN thinking_billed_as TEXT")
+
+        with conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS campaign_locks (
+                    campaign_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_slots (
+                    campaign_id TEXT NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    plan_hash TEXT NOT NULL,
+                    planned_order INTEGER NOT NULL,
+                    task_id TEXT NOT NULL,
+                    arm TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    repetition_index INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_id TEXT,
+                    run_id INTEGER,
+                    estimated_cost_usd REAL,
+                    error_message TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (campaign_id, slot_id)
+                );
+            """)
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:
@@ -1727,6 +1985,65 @@ class LedgerSnapshot:
         # Pre-validate provenance once per run with per-snapshot evidence deduplication
         if evidence_cache is None:
             evidence_cache = {}
+        resolved_path_cache: Dict[str, Tuple[Path, bool, Optional[str]]] = {}
+        parent_resolved_cache: Dict[Path, Path] = {}
+        pending_validations: List[Tuple[Tuple[str, Optional[str]], Path, Any]] = []
+        seen_pending: Set[Tuple[str, Optional[str]]] = set()
+
+        for r in frozen_runs:
+            if str(r.get("source_kind", "unknown")).lower() != "live":
+                continue
+            ev_ref = r.get("evidence_ref")
+            ev_hash = r.get("evidence_hash")
+            if not ev_ref or not ev_hash:
+                continue
+            eff_policy = (capture_policy or r.get("capture_policy") or "approved").lower()
+            if eff_policy not in ("approved", "strict", "enforced"):
+                if str(r.get("evidence_status", "unverified")).lower() != "verified":
+                    continue
+            ref_key = str(ev_ref)
+            cached_path = resolved_path_cache.get(ref_key)
+            if cached_path is None:
+                p = _resolve_evidence_file_path(ev_ref)
+                exists = p.is_file()
+                if exists:
+                    if p.is_symlink():
+                        resolved_str: Optional[str] = str(p.resolve())
+                    else:
+                        parent = p.parent
+                        resolved_parent = parent_resolved_cache.get(parent)
+                        if resolved_parent is None:
+                            resolved_parent = parent.resolve()
+                            parent_resolved_cache[parent] = resolved_parent
+                        resolved_str = str(resolved_parent / p.name)
+                else:
+                    resolved_str = None
+                cached_path = (p, exists, resolved_str)
+                resolved_path_cache[ref_key] = cached_path
+            else:
+                p, exists, resolved_str = cached_path
+            if not exists or resolved_str is None:
+                continue
+            cache_key = (resolved_str, ev_hash)
+            if cache_key not in evidence_cache and cache_key not in seen_pending:
+                seen_pending.add(cache_key)
+                pending_validations.append((cache_key, p, ev_hash))
+
+        workers = _io_worker_count(len(pending_validations))
+        if workers <= 1:
+            for cache_key, p, ev_hash in pending_validations:
+                evidence_cache[cache_key] = validate_evidence_file(p, ev_hash)
+        else:
+            chunk_size = (len(pending_validations) + workers - 1) // workers
+            chunks = [
+                pending_validations[i : i + chunk_size]
+                for i in range(0, len(pending_validations), chunk_size)
+            ]
+            with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
+                for chunk_results in executor.map(_validate_evidence_chunk, chunks):
+                    for cache_key, val_result in chunk_results:
+                        evidence_cache[cache_key] = val_result
+
         prov_by_obj: Dict[int, Mapping[str, Any]] = {}
         prov_by_id: Dict[int, Mapping[str, Any]] = {}
         run_by_id: Dict[int, Mapping[str, Any]] = {}
@@ -1742,7 +2059,12 @@ class LedgerSnapshot:
 
         for r in frozen_runs:
             prov = MappingProxyType(
-                evaluate_run_provenance(r, capture_policy=capture_policy, evidence_cache=evidence_cache)
+                evaluate_run_provenance(
+                    r,
+                    capture_policy=capture_policy,
+                    evidence_cache=evidence_cache,
+                    _resolved_path_cache=resolved_path_cache,
+                )
             )
             prov_by_obj[id(r)] = prov
             rid = r.get("id")
@@ -2536,6 +2858,65 @@ def record_run_event(
     return event_id
 
 
+def record_run_events(
+    events: Iterable[Mapping[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+) -> int:
+    """Persist multiple provenance / state-transition events for a run in a single SQLite transaction."""
+    event_list = list(events)
+    if not event_list:
+        return 0
+
+    should_close = False
+    if conn is None:
+        conn = get_connection(db_path)
+        should_close = True
+
+    try:
+        default_ts = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (
+                int(ev["run_id"]),
+                int(ev["seq"]),
+                str(ev["phase"]) if ev["phase"] is not None else None,
+                ev.get("tool_name"),
+                ev.get("target_path"),
+                str(ev["status"]) if ev["status"] is not None else None,
+                ev.get("diff_hash"),
+                ev.get("rollback_ref"),
+                ev.get("timestamp") or default_ts,
+            )
+            for ev in event_list
+        ]
+        # "with conn" commits a caller's pending work, and doesn't begin a
+        # transaction in SQLite autocommit mode. Own only the batch here.
+        nested = conn.in_transaction
+        conn.execute("SAVEPOINT batch_run_events" if nested else "BEGIN")
+        try:
+            conn.executemany(
+                """
+                INSERT INTO run_events (
+                    run_id, seq, phase, tool_name, target_path,
+                    status, diff_hash, rollback_ref, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.execute("RELEASE batch_run_events" if nested else "COMMIT")
+        except BaseException:
+            if nested:
+                conn.execute("ROLLBACK TO batch_run_events")
+                conn.execute("RELEASE batch_run_events")
+            else:
+                conn.execute("ROLLBACK")
+            raise
+        return len(rows)
+    finally:
+        if should_close:
+            conn.close()
+
+
 def get_run_events(
     run_id: int,
     conn: Optional[sqlite3.Connection] = None,
@@ -2772,24 +3153,18 @@ def import_orphan_evidence_runs(
             if not lines:
                 continue
 
-            parsed = validate_and_parse_telemetry(lines)
-            tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(lines)
+            events: List[Dict[str, Any]] = []
+            parsed = validate_and_parse_telemetry(lines, events_out=events)
+            tool_m = parsed["tool_metrics"]
             cache_diag = extract_ndjson_cache_diagnostics(
-                lines,
+                events,
                 tool_calls_count=tool_m["tool_calls_count"],
             )
             u = parsed["usage"]
 
             model = "gemini-3.8-flash-low"
             resp_text = ""
-            for raw_line in lines:
-                s = raw_line.strip()
-                if not s:
-                    continue
-                try:
-                    ev_obj = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
+            for ev_obj in events:
                 if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
                     if ev_obj["init"].get("model"):
                         model = str(ev_obj["init"]["model"])

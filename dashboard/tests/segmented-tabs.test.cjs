@@ -30,8 +30,11 @@ const {
 } = require('../src/components/workspace/SegmentedTabs.tsx');
 const { Overview } = require('../src/components/workspace/Overview.tsx');
 const Experiments = require('../src/components/workspace/Experiments.tsx').default;
-const snapshot = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8'),
+const { hydrateDashboardPayload } = require('../src/lib/hydrate.ts');
+const snapshot = hydrateDashboardPayload(
+  JSON.parse(
+    fs.readFileSync(path.join(__dirname, '../public/data.json'), 'utf8'),
+  ),
 );
 
 test('SegmentedTabs renders WAI-ARIA tablist with roving tabIndex and no aria-pressed', () => {
@@ -123,6 +126,35 @@ test('Overview renders WAI-ARIA tabs and tabpanels without aria-pressed on role=
   for (const btn of tabButtons) {
     assert.doesNotMatch(btn, /aria-pressed/);
   }
+});
+
+test('Overview ContextOrbit renders keyboard-accessible pause toggle safely during SSR', () => {
+  const html = renderToStaticMarkup(React.createElement(Overview, { data: snapshot }));
+
+  assert.match(html, /<div class="context-orbit">/);
+  assert.doesNotMatch(html, /data-motion-paused="true"/);
+
+  const toggleMatch = html.match(
+    /<button[^>]*class="orbit-motion-toggle"[^>]*>[\s\S]*?<\/button>/,
+  );
+  assert.ok(toggleMatch, 'Expected ContextOrbit pause toggle button to render');
+
+  const toggleHtml = toggleMatch[0];
+  assert.match(toggleHtml, /type="button"/);
+  assert.match(toggleHtml, /aria-pressed="false"/);
+  assert.doesNotMatch(toggleHtml, /aria-label(?:ledby)?=/);
+  assert.match(toggleHtml, /aria-hidden="true"/);
+  assert.match(toggleHtml, />Pause orbit motion<\/button>$/);
+  assert.doesNotMatch(toggleHtml, /\bdisabled\b/);
+
+  const css = fs.readFileSync(
+    path.join(__dirname, '../src/workspace-enhancements.css'),
+    'utf8',
+  );
+  assert.match(
+    css,
+    /\.context-orbit\[data-motion-paused="true"\]\s+\.orbit-ring-outer,[\s\S]*?\.context-orbit\[data-motion-paused="true"\]\s+\.orbit-ring-inner,[\s\S]*?\.context-orbit\[data-motion-paused="true"\]\s+\.orbit-satellites,[\s\S]*?\.context-orbit\[data-motion-paused="true"\]\s+\.orbit-core-halo\s*\{[\s\S]*?animation-play-state:\s*paused;/,
+  );
 });
 
 test('Experiments renders WAI-ARIA tabs and tabpanels without aria-pressed on role="tab"', () => {

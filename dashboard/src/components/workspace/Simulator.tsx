@@ -4,6 +4,7 @@ import { DashboardPayload, ModelCascadeItem, ScaleMode } from "../../types";
 import { finite } from "../../lib/workspace";
 import { formatCurrency, formatSignedPercent } from "../../lib/formatters";
 import { ModelIdentity, ProviderIcon } from "./ProviderIcon";
+import { AccessibleLabel } from "./SrOnly";
 
 function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
   const multiplier = scale === "100m" ? 100 : scale === "10m" ? 10 : 1;
@@ -26,7 +27,11 @@ function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
   };
 }
 
-const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) {
+const Simulator = memo(function Simulator({
+  data,
+}: {
+  data: DashboardPayload;
+}) {
   const [selected, setSelected] = useState("recorded");
   const [scale, setScale] = useState<ScaleMode>("1x");
   const selectedCascade = data.cascade?.find((item) => item.model === selected);
@@ -67,11 +72,11 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">EXPLORE THE POSSIBILITIES</div>
-          <h1>Same workload. A different lens.</h1>
+          <div className="eyebrow">COST PROJECTIONS</div>
+          <h1>Model simulator</h1>
           <p>
-            Reprice recorded token usage. See how model rates change the
-            economics.
+            Compare baseline and governed spend at different model rates and
+            token volumes.
           </p>
         </div>
         <span className="badge badge-purple">
@@ -82,11 +87,11 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
       <div className="notice notice-purple">
         <Info size={19} />
         <div>
-          <strong>Projections, with perspective.</strong>
+          <strong>How projections work</strong>
           <p>
-            This reuses source-model token counts. It does not run another model
-            or adjust for tokenization, cache thresholds, or thinking-token
-            billing. Prices are from the saved snapshot.
+            Estimates reuse recorded tokens and saved prices. Changing the model
+            does not rerun tasks or adjust tokenization, cache thresholds or
+            thinking-token billing.
           </p>
         </div>
       </div>
@@ -184,6 +189,24 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
             </strong>
           </div>
         </div>
+        {finite(baseline) &&
+          finite(governed) &&
+          Math.max(baseline, governed) > 0 && (
+            <div className="spend-plot" aria-hidden="true">
+              {[baseline, governed].map((amount, i) => (
+                <div key={i}>
+                  <span>{i ? "Governed" : "Baseline"}</span>
+                  <span className="meter-track">
+                    <i
+                      style={{
+                        width: `${(100 * amount) / Math.max(baseline, governed)}%`,
+                      }}
+                    />
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         {pricing && (
           <p className="panel-note">
             Per million tokens: ${pricing.input_usd_per_mtok} input · $
@@ -206,8 +229,8 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
         )}
         {repricedRunCount !== null && (
           <p className="panel-note">
-            Repriced {repricedRunCount} source records. Unavailable costs
-            remain unavailable.
+            Repriced {repricedRunCount} source records. Unavailable costs remain
+            unavailable.
           </p>
         )}
       </div>
@@ -289,7 +312,6 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
                       <button
                         className={`button ${selected === item.model ? "button-primary" : "button-outline"}`}
                         onClick={() => setSelected(item.model)}
-                        aria-label={`Simulate ${item.model}`}
                         aria-pressed={selected === item.model}
                       >
                         {selected === item.model ? (
@@ -297,7 +319,12 @@ const Simulator = memo(function Simulator({ data }: { data: DashboardPayload }) 
                         ) : (
                           <ArrowUpRight size={15} />
                         )}{" "}
-                        {selected === item.model ? "Selected" : "Simulate"}
+                        <AccessibleLabel
+                          visible={
+                            selected === item.model ? "Selected" : "Simulate"
+                          }
+                          srSuffix={item.model}
+                        />
                       </button>
                     </td>
                   </tr>
