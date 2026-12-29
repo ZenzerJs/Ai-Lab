@@ -34,7 +34,6 @@ import re
 import sqlite3
 import subprocess
 import sys
-import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
