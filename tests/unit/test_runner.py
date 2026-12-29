@@ -1435,3 +1435,261 @@ def test_run_benchmark_live_run_uid_unique_within_same_millisecond(tmp_path: Pat
     assert len(seen_run_ids) == 2
     assert seen_run_ids[0] != seen_run_ids[1]
     assert all(uid.startswith(f"live_UID-001_{os.getpid()}_1700000000123_") for uid in seen_run_ids)
+
+
+def test_record_run_events_empty_batch_and_ordered_inserts(tmp_path: Path):
+    """record_run_events handles empty batches, ordered inserts, and UTC timestamp fallbacks."""
+    from datetime import datetime
+
+    db_path = tmp_path / "batch_events.db"
+    assert ledger.record_run_events([], db_path=db_path) == 0
+    assert not db_path.exists()
+
+    conn = ledger.get_connection(db_path)
+    try:
+        assert ledger.record_run_events([], conn=conn) == 0
+        assert ledger.get_run_events(1, conn=conn) == []
+
+        explicit_ts = "2026-12-23T10:00:00+00:00"
+        inserted = ledger.record_run_events(
+            [
+                {
+                    "run_id": 7,
+                    "seq": 1,
+                    "phase": "start",
+                    "status": "started",
+                    "diff_hash": "pre_hash_1",
+                    "timestamp": explicit_ts,
+                },
+                {
+                    "run_id": 7,
+                    "seq": 2,
+                    "phase": "tool",
+                    "status": "DONE",
+                    "tool_name": "read_file",
+                    "target_path": "src/app.py",
+                },
+                {
+                    "run_id": 7,
+                    "seq": 3,
+                    "phase": "verify",
+                    "status": "passed",
+                    "diff_hash": "post_hash_1",
+                    "rollback_ref": "ref_1",
+                    "timestamp": None,
+                },
+            ],
+            conn=conn,
+        )
+        assert inserted == 3
+
+        rows = ledger.get_run_events(7, conn=conn)
+        assert [r["seq"] for r in rows] == [1, 2, 3]
+        assert [r["phase"] for r in rows] == ["start", "tool", "verify"]
+        assert [r["status"] for r in rows] == ["started", "DONE", "passed"]
+        assert rows[0]["diff_hash"] == "pre_hash_1"
+        assert rows[0]["timestamp"] == explicit_ts
+        assert rows[1]["tool_name"] == "read_file"
+        assert rows[1]["target_path"] == "src/app.py"
+        assert rows[2]["diff_hash"] == "post_hash_1"
+        assert rows[2]["rollback_ref"] == "ref_1"
+
+        for row in rows[1:]:
+            parsed = datetime.fromisoformat(row["timestamp"])
+            assert parsed.tzinfo is not None
+    finally:
+        conn.close()
+
+
+def test_record_run_events_atomic_rollback_on_invalid_row(tmp_path: Path):
+    """record_run_events rolls back the entire batch if any row fails validation or SQLite constraints."""
+    db_path = tmp_path / "batch_rollback.db"
+    conn = ledger.get_connection(db_path)
+    try:
+        # Python validation failure on second row leaves zero rows persisted
+        with pytest.raises((ValueError, TypeError)):
+            ledger.record_run_events(
+                [
+                    {"run_id": 11, "seq": 1, "phase": "start", "status": "started"},
+                    {"run_id": 11, "seq": "not_an_int", "phase": "tool", "status": "DONE"},
+                ],
+                conn=conn,
+            )
+        assert ledger.get_run_events(11, conn=conn) == []
+
+        # SQLite NOT NULL constraint failure on second row rolls back the first row atomically
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.record_run_events(
+                [
+                    {"run_id": 12, "seq": 1, "phase": "start", "status": "started"},
+                    {"run_id": 12, "seq": 2, "phase": None, "status": "DONE"},
+                ],
+                conn=conn,
+            )
+        assert ledger.get_run_events(12, conn=conn) == []
+    finally:
+        conn.close()
+
+
+def test_persist_run_lifecycle_events_single_commit_and_exact_output(tmp_path: Path):
+    """_persist_run_lifecycle_events persists identical rows in a single SQLite commit."""
+    db_path = tmp_path / "lifecycle_batch.db"
+    conn = ledger.get_connection(db_path)
+    try:
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+
+        tool_events = [
+            {"phase": "", "status": "", "tool_name": "read_file", "target_path": "a.py"},
+            {"phase": "tool", "status": "ERROR", "tool_name": "edit_file", "target_path": "b.py"},
+            {"tool_name": "run_test", "target_path": "tests/test_a.py"},
+        ]
+        scope = {
+            "files_touched": 2,
+            "lines_touched": 15,
+            "declared_files": ["a.py", "b.py"],
+            "loc_source": "git_diff",
+            "declared_scope": "small",
+            "actual_scope": "small",
+            "scope_mismatch": True,
+        }
+        context_reset = {
+            "status": "",
+            "tool_name": "",
+            "target_path": "plan.md",
+            "diff_hash": "reset_hash",
+            "rollback_ref": "reset_ref",
+        }
+        start_ts = "2026-12-23T11:22:33+00:00"
+
+        runner._persist_run_lifecycle_events(
+            conn=conn,
+            run_id=101,
+            pre_hash="pre_h",
+            post_hash="post_h",
+            verif_status="failed",
+            tool_events=tool_events,
+            rolled_back=True,
+            restored_hash="restored_h",
+            start_ts=start_ts,
+            scope=scope,
+            context_reset=context_reset,
+            phase1_tool_count=2,
+        )
+
+        commits = [s for s in statements if s.strip().upper() == "COMMIT"]
+        assert len(commits) == 1, f"Expected 1 commit per run, observed {len(commits)}: {statements}"
+
+        conn.set_trace_callback(None)
+        rows = ledger.get_run_events(101, conn=conn)
+        assert [(r["seq"], r["phase"], r["status"], r["tool_name"]) for r in rows] == [
+            (1, "start", "started", None),
+            (2, "tool", "DONE", "read_file"),
+            (3, "tool", "ERROR", "edit_file"),
+            (4, "context_reset", "DONE", "context_reset"),
+            (5, "tool", "DONE", "run_test"),
+            (6, "verify", "failed", None),
+            (7, "scope", "scope_mismatch", None),
+            (8, "rollback", "rolled_back", None),
+        ]
+        assert rows[0]["diff_hash"] == "pre_h"
+        assert rows[0]["timestamp"] == start_ts
+        assert rows[3]["target_path"] == "plan.md"
+        assert rows[3]["diff_hash"] == "reset_hash"
+        assert rows[3]["rollback_ref"] == "reset_ref"
+        assert rows[5]["diff_hash"] == "post_h"
+        assert json.loads(rows[6]["target_path"]) == {
+            "files_touched": 2,
+            "lines_touched": 15,
+            "declared_files": ["a.py", "b.py"],
+            "loc_source": "git_diff",
+            "declared_scope": "small",
+            "actual_scope": "small",
+        }
+        assert rows[7]["diff_hash"] == "restored_h"
+        assert rows[7]["rollback_ref"] == "pre_h"
+
+        # Minimal run: zero tool_events and verif_status == "not_run" inserts only start in 1 commit
+        statements.clear()
+        conn.set_trace_callback(statements.append)
+        runner._persist_run_lifecycle_events(
+            conn=conn,
+            run_id=102,
+            pre_hash="only_pre",
+            post_hash=None,
+            verif_status="not_run",
+            tool_events=[],
+            rolled_back=False,
+            restored_hash=None,
+            start_ts=start_ts,
+        )
+        commits_min = [s for s in statements if s.strip().upper() == "COMMIT"]
+        assert len(commits_min) == 1
+        conn.set_trace_callback(None)
+        min_rows = ledger.get_run_events(102, conn=conn)
+        assert len(min_rows) == 1
+        assert min_rows[0]["seq"] == 1
+        assert min_rows[0]["phase"] == "start"
+        assert min_rows[0]["status"] == "started"
+        assert min_rows[0]["diff_hash"] == "only_pre"
+
+        # Out-of-bounds phase1_tool_count clamping matches [0, len(tool_events)]
+        runner._persist_run_lifecycle_events(
+            conn=conn,
+            run_id=103,
+            pre_hash="p",
+            post_hash="q",
+            verif_status="passed",
+            tool_events=[{"tool_name": "t1"}],
+            rolled_back=False,
+            restored_hash=None,
+            context_reset={"status": "DONE"},
+            phase1_tool_count=-5,
+        )
+        clamped_low = ledger.get_run_events(103, conn=conn)
+        assert [r["phase"] for r in clamped_low] == ["start", "context_reset", "tool", "verify"]
+
+        runner._persist_run_lifecycle_events(
+            conn=conn,
+            run_id=104,
+            pre_hash="p",
+            post_hash="q",
+            verif_status="passed",
+            tool_events=[{"tool_name": "t1"}],
+            rolled_back=False,
+            restored_hash=None,
+            context_reset={"status": "DONE"},
+            phase1_tool_count=99,
+        )
+        clamped_high = ledger.get_run_events(104, conn=conn)
+        assert [r["phase"] for r in clamped_high] == ["start", "tool", "context_reset", "verify"]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("autocommit", [False, True])
+def test_batch_owns_only_its_transaction(tmp_path, autocommit):
+    conn = ledger.get_connection(tmp_path / "scope.db")
+    try:
+        if autocommit:
+            conn.isolation_level = None
+        row = {"run_id": 17, "seq": 1, "phase": "start", "status": "started"}
+        bad = dict(row, seq=2, phase=None)
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.record_run_events([row, bad], conn=conn)
+        assert not conn.in_transaction
+        assert ledger.get_run_events(17, conn=conn) == []
+
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO tasks(id, created_at) VALUES ('unrelated', 'now')")
+        ledger.record_run_events([row], conn=conn)
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.record_run_events([dict(row, seq=2), bad], conn=conn)
+        assert conn.in_transaction
+        assert conn.execute("SELECT COUNT(*) FROM tasks WHERE id='unrelated'").fetchone()[0] == 1
+        assert [r["seq"] for r in ledger.get_run_events(17, conn=conn)] == [1]
+        conn.rollback()
+        assert ledger.get_run_events(17, conn=conn) == []
+        assert conn.execute("SELECT COUNT(*) FROM tasks WHERE id='unrelated'").fetchone()[0] == 0
+    finally:
+        conn.close()

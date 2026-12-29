@@ -36,7 +36,7 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -391,17 +391,30 @@ def validate_manifest_configuration(
 # Disposable Workspace Isolation (RUN-01, RUN-02, RUN-03)
 # ---------------------------------------------------------------------------
 
+_IGNORED_TREE_NAMES = frozenset({".git", ".pytest_cache", "__pycache__"})
+
+
+def _workspace_tree_files(root_dir: Path) -> Iterator[Path]:
+    """Walk only included subtrees; callers sort paths for stable hash and map order."""
+    pending = [root_dir]
+    while pending:
+        for path in pending.pop().glob("*"):
+            if path.name in _IGNORED_TREE_NAMES:
+                continue
+            if path.is_file():
+                if path.suffix not in (".pyc", ".pyo"):
+                    yield path
+            elif not path.is_symlink() and path.is_dir():
+                pending.append(path)
+
+
 def _hash_directory_tree(root_dir: Path) -> str:
     """Compute SHA-256 over sorted relative file paths and bytes, ignoring transient caches."""
     if not root_dir.exists():
         return ""
     h = hashlib.sha256()
-    for p in sorted(root_dir.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_workspace_tree_files(root_dir)):
         rel_path = p.relative_to(root_dir)
-        if "__pycache__" in rel_path.parts or ".pytest_cache" in rel_path.parts or ".git" in rel_path.parts or p.suffix in (".pyc", ".pyo"):
-            continue
         h.update(rel_path.as_posix().encode("utf-8"))
         h.update(b"\x00")
         h.update(p.read_bytes())
@@ -415,12 +428,8 @@ def _tree_files(root_dir: Path) -> Dict[str, Path]:
     if not root_dir.exists():
         return files
     root_res = root_dir.resolve()
-    for p in sorted(root_dir.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_workspace_tree_files(root_dir)):
         rel = p.relative_to(root_dir)
-        if "__pycache__" in rel.parts or ".pytest_cache" in rel.parts or ".git" in rel.parts or p.suffix in (".pyc", ".pyo"):
-            continue
         try:
             p.resolve().relative_to(root_res)
         except (ValueError, OSError, RuntimeError):
@@ -706,6 +715,22 @@ def _pid_alive(pid: int) -> bool:
     """Return True iff a process with the given pid is currently running."""
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            # ERROR_ACCESS_DENIED (5) means the process exists under another token.
+            return ctypes.get_last_error() == 5
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return int(exit_code.value) == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
@@ -1457,15 +1482,17 @@ def _persist_run_lifecycle_events(
     phase1_tool_count: Optional[int] = None,
 ) -> None:
     """Persist start, tool transitions, context_reset, verify, scope telemetry, and rollback events to SQLite."""
+    events: List[Dict[str, Any]] = []
     seq = 1
-    ledger.record_run_event(
-        run_id=run_id,
-        seq=seq,
-        phase="start",
-        status="started",
-        diff_hash=pre_hash,
-        timestamp=start_ts,
-        conn=conn,
+    events.append(
+        {
+            "run_id": run_id,
+            "seq": seq,
+            "phase": "start",
+            "status": "started",
+            "diff_hash": pre_hash,
+            "timestamp": start_ts,
+        }
     )
     split_idx = (
         len(tool_events)
@@ -1474,79 +1501,86 @@ def _persist_run_lifecycle_events(
     )
     for ev in tool_events[:split_idx]:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase=str(ev.get("phase") or "tool"),
-            status=str(ev.get("status") or "DONE"),
-            tool_name=ev.get("tool_name"),
-            target_path=ev.get("target_path"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": str(ev.get("phase") or "tool"),
+                "status": str(ev.get("status") or "DONE"),
+                "tool_name": ev.get("tool_name"),
+                "target_path": ev.get("target_path"),
+            }
         )
     if context_reset is not None:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="context_reset",
-            status=str(context_reset.get("status") or "DONE"),
-            tool_name=str(context_reset.get("tool_name") or "context_reset"),
-            target_path=context_reset.get("target_path"),
-            diff_hash=context_reset.get("diff_hash"),
-            rollback_ref=context_reset.get("rollback_ref"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "context_reset",
+                "status": str(context_reset.get("status") or "DONE"),
+                "tool_name": str(context_reset.get("tool_name") or "context_reset"),
+                "target_path": context_reset.get("target_path"),
+                "diff_hash": context_reset.get("diff_hash"),
+                "rollback_ref": context_reset.get("rollback_ref"),
+            }
         )
     for ev in tool_events[split_idx:]:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase=str(ev.get("phase") or "tool"),
-            status=str(ev.get("status") or "DONE"),
-            tool_name=ev.get("tool_name"),
-            target_path=ev.get("target_path"),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": str(ev.get("phase") or "tool"),
+                "status": str(ev.get("status") or "DONE"),
+                "tool_name": ev.get("tool_name"),
+                "target_path": ev.get("target_path"),
+            }
         )
     if verif_status != "not_run":
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="verify",
-            status=verif_status,
-            diff_hash=post_hash,
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "verify",
+                "status": verif_status,
+                "diff_hash": post_hash,
+            }
         )
     if scope is not None:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="scope",
-            status="scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
-            target_path=json.dumps(
-                {
-                    "files_touched": scope.get("files_touched"),
-                    "lines_touched": scope.get("lines_touched"),
-                    "declared_files": scope.get("declared_files"),
-                    "loc_source": scope.get("loc_source"),
-                    "declared_scope": scope.get("declared_scope"),
-                    "actual_scope": scope.get("actual_scope"),
-                }
-            ),
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "scope",
+                "status": "scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
+                "target_path": json.dumps(
+                    {
+                        "files_touched": scope.get("files_touched"),
+                        "lines_touched": scope.get("lines_touched"),
+                        "declared_files": scope.get("declared_files"),
+                        "loc_source": scope.get("loc_source"),
+                        "declared_scope": scope.get("declared_scope"),
+                        "actual_scope": scope.get("actual_scope"),
+                    }
+                ),
+            }
         )
     if rolled_back:
         seq += 1
-        ledger.record_run_event(
-            run_id=run_id,
-            seq=seq,
-            phase="rollback",
-            status="rolled_back",
-            diff_hash=restored_hash,
-            rollback_ref=pre_hash,
-            conn=conn,
+        events.append(
+            {
+                "run_id": run_id,
+                "seq": seq,
+                "phase": "rollback",
+                "status": "rolled_back",
+                "diff_hash": restored_hash,
+                "rollback_ref": pre_hash,
+            }
         )
+    ledger.record_run_events(events, conn=conn)
 
 
 def execute_run_with_lifecycle(
@@ -1978,18 +2012,23 @@ def _build_live_prompt(instructions_text: str, arm: str, workspace: Optional[Pat
     )
 
 
-def _extract_partial_step_usage(lines: List[str]) -> Optional[Dict[str, Optional[int]]]:
+def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Optional[int]]]:
     """Sum per-step agent_response usages when a live stream lacks a final result event."""
     steps: Dict[Any, Dict[str, Any]] = {}
     for raw in lines:
-        s = raw.strip()
-        if not s:
-            continue
-        try:
-            ev = json.loads(s)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(ev, dict) and ev.get("event") == "step_update":
+        if isinstance(raw, dict):
+            ev = raw
+        else:
+            s = str(raw).strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+        if ev.get("event") == "step_update":
             su = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
             idx = su.get("step_index")
             if idx is not None:
@@ -2030,7 +2069,11 @@ _INFRA_ERROR_SIGNALS = (
 
 
 def _resolve_cli_binary(cli_cmd: str) -> str:
-    """Resolve a supported CLI executable path."""
+    """Resolve a supported CLI executable path, checking Windows agy and gemini.cmd locations."""
+    if _is_gemini_cli(cli_cmd) and os.name == "nt" and not os.path.exists(cli_cmd):
+        resolved = shutil.which("gemini.cmd") or shutil.which(cli_cmd)
+        if resolved:
+            return resolved
     if not shutil.which(cli_cmd) and cli_cmd == "agy":
         default_agy = os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe")
         if os.path.exists(default_agy):
@@ -2044,10 +2087,33 @@ def _is_codex_cli(cmd_bin: str) -> bool:
     return Path(basename).stem.lower() == "codex"
 
 
+def _is_gemini_cli(cmd_bin: str) -> bool:
+    """Return True if cmd_bin invokes the Google Gemini CLI (including .cmd/.ps1 shims)."""
+    basename = re.split(r"[/\\]", str(cmd_bin))[-1]
+    return Path(basename).stem.lower() == "gemini"
+
+
+def _resolve_gemini_node_argv(cmd_bin: str) -> List[str]:
+    """Bypass Windows ``gemini.cmd`` batch wrapper by running ``node .../bundle/gemini.js`` directly."""
+    if os.name == "nt" and cmd_bin.lower().endswith(".cmd"):
+        bundle_js = (
+            Path(cmd_bin).resolve().parent
+            / "node_modules"
+            / "@google"
+            / "gemini-cli"
+            / "bundle"
+            / "gemini.js"
+        )
+        node_bin = shutil.which("node")
+        if bundle_js.is_file() and node_bin:
+            return [node_bin, str(bundle_js)]
+    return [cmd_bin]
+
+
 def _build_cli_command(
     cmd_bin: str, prompt: str, workspace_path: Path, model: str, timeout_seconds: int,
 ) -> List[str]:
-    """Build invocation arguments for the legacy agy and OpenAI Codex CLIs."""
+    """Build invocation arguments for legacy agy, OpenAI Codex, and Google Gemini CLIs."""
     if _is_codex_cli(cmd_bin):
         effort = os.environ.get("AI_LAB_CODEX_REASONING_EFFORT")
         overrides = ["-c", f"model_reasoning_effort={json.dumps(effort)}"] if effort else []
@@ -2056,28 +2122,40 @@ def _build_cli_command(
             "--add-dir", str(workspace_path),
             "--sandbox", "workspace-write", "--model", model, "--ephemeral", *overrides, prompt,
         ]
+    if _is_gemini_cli(cmd_bin):
+        return [
+            *_resolve_gemini_node_argv(cmd_bin),
+            "--output-format", "stream-json",
+            "--model", model,
+            "--yolo",
+            "--skip-trust",
+            "-p", "",
+        ]
     return [
         cmd_bin, "-p", prompt, "--output-format", "stream-json", "--model", model,
         "--dangerously-skip-permissions", "--print-timeout", f"{int(timeout_seconds)}s",
     ]
 
 
-def _normalize_codex_events(lines: List[str]) -> List[str]:
+def _normalize_codex_events(lines: Sequence[Any]) -> List[Dict[str, Any]]:
     """Map Codex exec JSONL events to the common ledger telemetry schema.
 
     Raw Codex events are retained in evidence. Cached input is reported as a
     subset of total input, matching OpenAI pricing semantics in the ledger.
     """
-    normalized: List[str] = []
+    normalized: List[Dict[str, Any]] = []
     turn_number = 0
     final_usage: Optional[Dict[str, Any]] = None
     for raw in lines:
-        try:
-            event = json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if not isinstance(event, dict):
-            continue
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
         event_type = event.get("type")
         if event_type == "turn.started":
             turn_number += 1
@@ -2096,15 +2174,132 @@ def _normalize_codex_events(lines: List[str]) -> List[str]:
                 "thinking_tokens": usage.get("reasoning_output_tokens"),
             }
             # OpenAI pricing uses cache_read_tokens as a subset of input_tokens.
-            normalized.append(json.dumps({"type": "turn", "turn": turn_number, "usage": mapped_usage}))
+            normalized.append({"type": "turn", "turn": turn_number, "usage": mapped_usage})
             final_usage = mapped_usage
     if final_usage is not None:
-        normalized.append(json.dumps({
+        normalized.append({
             "type": "run_complete", "usage": final_usage, "num_turns": turn_number,
-        }))
+        })
     return normalized
 
 
+def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
+    """Map Gemini CLI stream-json result stats to the common ledger separate schema."""
+    def _is_int(value: Any) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool)
+
+    tool_use_count = 0
+    assistant_turns = 0
+    final_event: Optional[Dict[str, Any]] = None
+
+    for raw in lines:
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+
+        ev_type = event.get("type")
+        if ev_type == "tool_use":
+            tool_use_count += 1
+        elif ev_type == "message" and str(event.get("role") or "").lower() == "assistant":
+            if not event.get("delta"):
+                assistant_turns += 1
+        elif ev_type == "result":
+            stats = event.get("stats")
+            if not isinstance(stats, dict):
+                continue
+
+            cache_read = stats.get("cached") if _is_int(stats.get("cached")) else None
+            prompt_tokens = stats.get("input_tokens") if _is_int(stats.get("input_tokens")) else None
+            if _is_int(stats.get("input")):
+                uncached_input: Optional[int] = stats["input"]
+            elif prompt_tokens is not None:
+                uncached_input = max(0, prompt_tokens - (cache_read or 0))
+            else:
+                uncached_input = None
+
+            output_tokens = stats.get("output_tokens") if _is_int(stats.get("output_tokens")) else None
+            total_tokens = stats.get("total_tokens") if _is_int(stats.get("total_tokens")) else None
+
+            if uncached_input is None and output_tokens is None:
+                continue
+
+            thinking_tokens: Optional[int] = None
+            if total_tokens is not None and prompt_tokens is not None and output_tokens is not None:
+                residual = total_tokens - prompt_tokens - output_tokens
+                if residual > 0:
+                    thinking_tokens = residual
+
+            num_turns = max(1, tool_use_count + 1 if tool_use_count > 0 else max(1, assistant_turns))
+            raw_duration_ms = stats.get("duration_ms")
+            if isinstance(raw_duration_ms, (int, float)) and not isinstance(raw_duration_ms, bool):
+                duration_seconds = round(float(raw_duration_ms) / 1000.0, 3)
+            else:
+                duration_seconds = 0.0
+
+            final_event = {
+                "type": "run_complete",
+                "usage": {
+                    "input_tokens": uncached_input,
+                    "output_tokens": output_tokens,
+                    "cache_read_tokens": cache_read,
+                    "thinking_tokens": thinking_tokens,
+                    "total_tokens": total_tokens,
+                },
+                "num_turns": num_turns,
+                "duration_seconds": duration_seconds,
+            }
+
+    return [json.dumps(final_event)] if final_event is not None else []
+
+
+def _extract_resolved_model(lines: Sequence[Any]) -> Optional[str]:
+    """Extract the provider-reported resolved model identifier from NDJSON output."""
+    init_model: Optional[str] = None
+    stats_model: Optional[str] = None
+    generic_model: Optional[str] = None
+
+    for raw in lines:
+        if isinstance(raw, dict):
+            ev = raw
+        else:
+            s = str(raw).strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+
+        ev_type = str(ev.get("type") or ev.get("event") or "").lower()
+        if ev_type == "init":
+            m = ev.get("model")
+            if not m and isinstance(ev.get("init"), dict):
+                m = ev["init"].get("model")
+            if isinstance(m, str) and m.strip():
+                init_model = m.strip()
+        elif ev_type == "result":
+            stats = ev.get("stats")
+            if isinstance(stats, dict):
+                models_map = stats.get("models")
+                if isinstance(models_map, dict):
+                    for key in models_map.keys():
+                        if isinstance(key, str) and key.strip():
+                            stats_model = key.strip()
+                            break
+        elif ev_type in ("turn.completed", "response.completed"):
+            m = ev.get("model")
+            if isinstance(m, str) and m.strip():
+                generic_model = m.strip()
+
+    return stats_model or init_model or generic_model
 def _resolve_evidence_ref(evidence_file: Path) -> str:
     """Return a workspace-relative POSIX path when inside WORKSPACE_ROOT, else str(path)."""
     try:
@@ -2164,6 +2359,21 @@ def _extract_phase1_plan_text(
             continue
 
         ev_type = str(ev.get("event") or ev.get("type") or "").lower()
+        if ev_type == "item.completed":
+            item = ev.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                message = item.get("text")
+                if isinstance(message, str) and message.strip():
+                    result_response = message
+
+        if ev_type == "message" and str(ev.get("role") or "").lower() == "assistant":
+            content = ev.get("content")
+            if isinstance(content, str) and content:
+                if ev.get("delta"):
+                    text_deltas.append(content)
+                elif content.strip():
+                    result_response = content
+
         if ev_type == "result" or "result" in ev:
             res_obj = ev.get("result") if isinstance(ev.get("result"), dict) else ev
             resp = res_obj.get("response")
@@ -2220,7 +2430,7 @@ def _extract_phase1_plan_text(
     return plan_text, False
 
 
-def _extract_phase_context_metrics(lines: List[str]) -> Tuple[Optional[int], List[int]]:
+def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int], List[int]]:
     """Return ``(initial_context_tokens, turn2_plus_fresh_inputs)`` from agent_response steps."""
     raw_lines = ledger._iter_ndjson_lines(lines)
     ordered_steps = ledger._deduplicate_step_updates(raw_lines)
@@ -2270,15 +2480,18 @@ def _invoke_cli_phase(
     phase_exclusions: List[str] = []
     raw_stderr = b""
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(workspace_path),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=float(timeout_seconds) + 30.0,
-            check=False,
-        )
+        run_kwargs: Dict[str, Any] = {
+            "cwd": str(workspace_path),
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "timeout": float(timeout_seconds) if _is_gemini_cli(cmd_bin) else float(timeout_seconds) + 30.0,
+            "check": False,
+        }
+        if _is_gemini_cli(cmd_bin):
+            run_kwargs["input"] = prompt.encode("utf-8")
+        else:
+            run_kwargs["stdin"] = subprocess.DEVNULL
+        proc = subprocess.run(cmd, **run_kwargs)
         raw_stdout = proc.stdout or b""
         raw_stderr = proc.stderr or b""
         execution_status = "completed" if proc.returncode == 0 else "failed"
@@ -2319,47 +2532,42 @@ def _invoke_cli_phase(
     evidence_ref = _resolve_evidence_ref(evidence_file)
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
-    adapter_name = "subset" if _is_codex_cli(cmd_bin) else None
-    telemetry_lines = (
-        _normalize_codex_events(stdout_lines)
-        if adapter_name is not None
-        else stdout_lines
-    )
+    parsed_events, parse_error = ledger.parse_ndjson_events(stdout_lines)
+    if _is_codex_cli(cmd_bin):
+        adapter_name: Optional[str] = "subset"
+        telemetry_events: Sequence[Any] = _normalize_codex_events(parsed_events)
+    elif _is_gemini_cli(cmd_bin):
+        adapter_name = "separate"
+        telemetry_events = _normalize_gemini_events(parsed_events)
+    else:
+        adapter_name = None
+        telemetry_events = parsed_events
     cost_status: Optional[str] = None
-    try:
-        parsed = ledger.validate_and_parse_telemetry(telemetry_lines, adapter_name=adapter_name)
-    except ledger.TelemetryValidationError:
-        valid_lines = []
-        for raw in telemetry_lines:
-            s = raw.strip()
-            if not s:
-                continue
-            try:
-                obj = json.loads(s)
-                if isinstance(obj, dict):
-                    valid_lines.append(s)
-            except json.JSONDecodeError:
-                continue
-        parsed = ledger.validate_and_parse_telemetry(valid_lines, adapter_name=adapter_name)
+    parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
+    if adapter_name is None and parse_error is not None:
         if "partial_telemetry" not in phase_exclusions:
             phase_exclusions.append("partial_telemetry")
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
     if not parsed["has_usage"] and execution_status in ("timed_out", "failed"):
-        partial_u = _extract_partial_step_usage(telemetry_lines)
+        partial_u = _extract_partial_step_usage(telemetry_events)
         if partial_u is not None:
             usage = partial_u
             cost_status = "incomplete"
             if "partial_telemetry" not in phase_exclusions:
                 phase_exclusions.append("partial_telemetry")
 
-    tool_metrics = ledger.extract_ndjson_tool_metrics(stdout_lines)
+    tool_metrics = (
+        parsed["tool_metrics"]
+        if adapter_name is None
+        else ledger.extract_ndjson_tool_metrics(parsed_events)
+    )
     cache_diagnostics = ledger.extract_ndjson_cache_diagnostics(
-        stdout_lines,
+        parsed_events,
         tool_calls_count=tool_metrics["tool_calls_count"],
     )
-    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(stdout_lines)
+    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(parsed_events)
     duration_seconds = parsed["duration_seconds"] if parsed["duration_seconds"] > 0 else wall_duration
     num_turns = parsed["num_turns"]
 
@@ -2386,6 +2594,8 @@ def _invoke_cli_phase(
                     f"Failed to fetch Devin session ACU telemetry for {resolved_devin_id}: {exc}"
                 )
 
+    resolved_model = _extract_resolved_model(parsed_events)
+
     return {
         "execution_status": execution_status,
         "exclusion_reasons": phase_exclusions,
@@ -2404,6 +2614,7 @@ def _invoke_cli_phase(
         "duration_seconds": duration_seconds,
         "num_turns": num_turns,
         "acus_consumed": resolved_acus,
+        "resolved_model": resolved_model,
     }
 
 
@@ -2438,11 +2649,17 @@ def _invoke_cli_phase_with_infra_retry(
     )
     attempts: List[Dict[str, Any]] = []
     retries_used = 0
+    def _is_zero_or_none_usage(u: Dict[str, Any]) -> bool:
+        return all(
+            (u.get(k) is None or int(u.get(k) or 0) == 0)
+            for k in ("input_tokens", "output_tokens", "cache_read_tokens")
+        )
+
     while (
         retries_used < max(0, int(max_infra_retries))
         and bundle.get("execution_status") == "failed"
         and bundle.get("infra_error")
-        and int(((bundle.get("usage") or {}).get("input_tokens")) or 0) == 0
+        and _is_zero_or_none_usage(bundle.get("usage") or {})
     ):
         attempts.append(
             {
@@ -2497,6 +2714,7 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
             "phase2_initial_context": None,
             "tokens_shed": None,
             "phase1_tool_count": len(p1["tool_metrics"]["events"]),
+            "resolved_model": p1.get("resolved_model"),
         }
 
     u1, u2 = p1["usage"], p2["usage"]
@@ -2584,6 +2802,7 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
         "phase2_initial_context": p2_initial,
         "tokens_shed": tokens_shed,
         "phase1_tool_count": len(p1_events),
+        "resolved_model": p2.get("resolved_model") or p1.get("resolved_model"),
     }
 
 
@@ -2615,6 +2834,7 @@ def _run_staged_two_phase(
 
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
     phase1_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
+    p1_wall_start = time.time()
     p1 = _invoke_cli_phase_with_infra_retry(
         cmd_bin=cmd_bin,
         prompt=phase1_prompt,
@@ -2641,28 +2861,37 @@ def _run_staged_two_phase(
         _append_unique(exclusion_reasons, ["phase1_plan_truncated"])
 
     p2: Optional[Dict[str, Any]] = None
+    p1_timed_out_budget = False
     if p1["execution_status"] == "completed":
-        phase2_prompt = build_staged_exec_prompt(
-            instructions=instructions_text,
-            plan_text=plan_text,
-            workspace=snapshot_dir,
-        )
-        phase2_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
-        p2 = _invoke_cli_phase(
-            cmd_bin=cmd_bin,
-            prompt=phase2_prompt,
-            workspace_path=workspace.path,
-            model=model,
-            timeout_seconds=timeout_seconds,
-            evidence_file=phase2_file,
-            devin_session_id=devin_session_id,
-            devin_org_id=devin_org_id,
-            devin_api_key=devin_api_key,
-            acus_consumed=acus_consumed,
-        )
-        _append_unique(exclusion_reasons, p2["exclusion_reasons"])
+        p1_elapsed = max(time.time() - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
+        remaining_timeout = int(timeout_seconds - p1_elapsed)
+        if remaining_timeout <= 0:
+            p1_timed_out_budget = True
+            _append_unique(exclusion_reasons, ["timeout", "phase1_exhausted_total_timeout"])
+        else:
+            phase2_prompt = build_staged_exec_prompt(
+                instructions=instructions_text,
+                plan_text=plan_text,
+                workspace=snapshot_dir,
+            )
+            phase2_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
+            p2 = _invoke_cli_phase(
+                cmd_bin=cmd_bin,
+                prompt=phase2_prompt,
+                workspace_path=workspace.path,
+                model=model,
+                timeout_seconds=remaining_timeout,
+                evidence_file=phase2_file,
+                devin_session_id=devin_session_id,
+                devin_org_id=devin_org_id,
+                devin_api_key=devin_api_key,
+                acus_consumed=acus_consumed,
+            )
+            _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
     agg = _combine_staged_telemetry(p1, p2)
+    if p1_timed_out_budget:
+        agg["execution_status"] = "timed_out"
     if acus_consumed is not None:
         agg["acus_consumed"] = pricing.validate_acus_consumed(acus_consumed)
 
@@ -2729,6 +2958,9 @@ def run_benchmark_live(
     canonical_workspace: bool = False,
     max_infra_retries: int = 1,
     infra_retry_backoff_seconds: float = 3.0,
+    manifest_id: Optional[str] = None,
+    slot_id: Optional[str] = None,
+    attempt_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Execute a live benchmark task using the agy CLI in an isolated DisposableWorkspace.
@@ -2862,7 +3094,17 @@ def run_benchmark_live(
             stderr_excerpt = exec_bundle["stderr_text"][:400]
 
         infra_retry_attempts = list(exec_bundle.get("infra_retry_attempts") or [])
-        run_notes_json = json.dumps({"infra_retry_attempts": infra_retry_attempts}) if infra_retry_attempts else None
+        resolved_model = exec_bundle.get("resolved_model")
+        notes_dict: Dict[str, Any] = {"requested_model": model}
+        if resolved_model:
+            notes_dict["resolved_model"] = resolved_model
+        if infra_retry_attempts:
+            notes_dict["infra_retry_attempts"] = infra_retry_attempts
+        if slot_id:
+            notes_dict["slot_id"] = slot_id
+        if attempt_id:
+            notes_dict["attempt_id"] = attempt_id
+        run_notes_json = json.dumps(notes_dict)
 
         execution_status = exec_bundle["execution_status"]
         exclusion_reasons: List[str] = list(exec_bundle["exclusion_reasons"])
@@ -2941,6 +3183,7 @@ def run_benchmark_live(
                 acus_consumed=resolved_acus,
                 execution_status=execution_status,
                 verification_status=verif_status,
+                manifest_id=manifest_id,
                 evaluator_hash=ev_hash,
                 tool_calls_count=tool_metrics["tool_calls_count"],
                 tool_errors_count=tool_metrics["tool_errors_count"],
@@ -2987,6 +3230,8 @@ def run_benchmark_live(
             "arm": arm,
             "run_index": run_index,
             "model": model,
+            "requested_model": model,
+            "resolved_model": resolved_model,
             "execution_status": execution_status,
             "verification_status": verif_status,
             "verification": verif,
