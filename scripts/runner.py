@@ -2585,7 +2585,7 @@ def _invoke_cli_phase(
                     f"Failed to fetch Devin session ACU telemetry for {resolved_devin_id}: {exc}"
                 )
 
-    resolved_model = _extract_resolved_model(stdout_lines)
+    resolved_model = _extract_resolved_model(parsed_events)
 
     return {
         "execution_status": execution_status,

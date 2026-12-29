@@ -19,8 +19,9 @@ The React application in `dashboard/` presents recorded agent experiments in a s
 
 | Destination | Responsibility |
 |---|---|
-| `#overview` | Recorded headline statistics, per-task cost comparison, and reading guide |
+| `#overview` | Snapshot coverage, matched workflow comparisons, iteration history, task spend and model summaries |
 | `#tasks` | Searchable experiment comparisons and separate operational quality results |
+| `#analytics` | Detailed suite statistics, cost coverage and model comparisons |
 | `#simulator` | Source-workload repricing and normalized per-arm volume projections |
 | `#sandboxes` | Selection and isolated preview of generated standalone artifacts |
 | `#audit` | Source/evidence filters, sorting, pagination, record details, and filtered JSON export |
@@ -29,11 +30,15 @@ The original types, `deriveDataForModel`, and recorded snapshot remain independe
 
 ## Evidence semantics
 
+`WorkflowComparison` uses `computeIdealZoneMetrics` to compare each workflow with baseline runs for the same task and model. Each card can have a different sample. Pair counts represent task and model combinations. The verified pass rate view reports percentage point differences. Cost per verified pass, cost per run, runtime and tool calls report relative changes. Negative cost changes indicate lower spend. Price comparisons require a priced run on both sides. Each bar has a text value and all bars for a selected metric share one scale.
+
 Measured headlines require measured data and exclude demo or simulation snapshots. Demo fixtures, simulation snapshots, and unavailable measurements have distinct labels. Missing costs remain dashes. Operational defect results are explicitly separate from token-cost benchmarks. Simulator values are saved rate-card projections rather than live executions of target models; normalized volumes apply independently to each arm.
 
 Full report export preserves the source payload. Filtered export preserves generation/build metadata, selected filters, and matching records. Evidence verification and comparison eligibility are distinct fields.
 
 ## Interaction and accessibility
+
+On phones, the five-stage orbit opens from the “Five stages of ICM” button. The selected metric persists when navigating away and back. The model tab count comes from the same run scan as snapshot coverage. Detailed model totals are computed when the model panel mounts.
 
 The mobile drawer traps focus, makes background content inert, and restores focus after dismissal. Hash navigation supports browser history and returns focus to the main landmark. Native details controls expose experiment comparisons and evidence references. Dense tables scroll inside labeled regions rather than widening the page.
 

@@ -6,13 +6,9 @@ import {
   CircleHelp,
   Cpu,
   FlaskConical,
-  Layers,
-  Orbit,
   Pause,
   ShieldCheck,
-  Sparkles,
   TrendingDown,
-  Zap,
 } from "lucide-react";
 import {
   DashboardPayload,
@@ -23,9 +19,7 @@ import {
 import { formatArm, formatCurrency, formatTokens } from "../../lib/formatters";
 import {
   acuTelemetrySummary,
-  computeIdealZoneMetrics,
   formatSignedCostChange,
-  IdealZoneSummary,
   isPricedRun,
 } from "../../lib/analytics";
 import {
@@ -35,6 +29,7 @@ import {
   governedArm,
   governedArmName,
 } from "../../lib/workspace";
+import { WorkflowComparison } from "./WorkflowComparison";
 import AdaptiveICM from "./AdaptiveICM";
 import IterationLineage from "./IterationLineage";
 import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
@@ -80,6 +75,26 @@ function readInitialOrbitPaused(): boolean {
     /* Fall back to reduced-motion / in-memory state when storage is unavailable. */
   }
   return false;
+}
+
+function OrbitPanel() {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="hero-orbit-stage">
+      <button
+        className="orbit-disclosure"
+        type="button"
+        aria-expanded={expanded}
+        aria-controls="workflow-orbit"
+        onClick={() => setExpanded(!expanded)}
+      >
+        Five stages of ICM <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      <div id="workflow-orbit">
+        <ContextOrbit />
+      </div>
+    </div>
+  );
 }
 
 function ContextOrbit() {
@@ -213,7 +228,7 @@ function ContextOrbit() {
               y={y + 4}
               textAnchor="middle"
               fill="#655680"
-              fontSize="11"
+              fontSize="14"
               fontFamily="Manrope, sans-serif"
             >
               {t}
@@ -221,7 +236,6 @@ function ContextOrbit() {
           </g>
         ))}
       </svg>
-      <span>LESS NOISE. MORE SIGNAL.</span>
       <button
         type="button"
         className="orbit-motion-toggle"
@@ -239,30 +253,6 @@ function ContextOrbit() {
       </button>
     </div>
   );
-}
-
-function fmtSignedPct(val: number | null, suffix = "%"): string {
-  if (val == null || !Number.isFinite(val)) return "—";
-  return `${val >= 0 ? `+${val.toFixed(1)}` : `−${Math.abs(val).toFixed(1)}`}${suffix}`;
-}
-
-function fmtSavingsHero(val: number | null): string {
-  if (val == null || !Number.isFinite(val)) return "—";
-  if (val > 0) return `−${val.toFixed(1)}%`;
-  if (val < 0) return `+${Math.abs(val).toFixed(1)}%`;
-  return "0.0%";
-}
-
-function fmtPct(val: number | null, digits = 1): string {
-  return val != null && Number.isFinite(val) ? `${val.toFixed(digits)}%` : "—";
-}
-
-function fmtNum(val: number | null, digits = 1): string {
-  return val != null && Number.isFinite(val) ? val.toFixed(digits) : "—";
-}
-
-function fmtSec(val: number | null): string {
-  return val != null && Number.isFinite(val) ? `${val.toFixed(1)}s` : "—";
 }
 
 function Metric({ stat }: { stat: HeadlineStat }) {
@@ -375,111 +365,23 @@ export const Overview = memo(function Overview({
       uniqueTasksCount: taskIdCounts.size,
     };
   }, [tasks]);
-  const idealZones = useMemo(
-    () => computeIdealZoneMetrics(data.runs || []),
-    [data.runs]
-  );
-  const modelSummaries = useMemo(() => {
-    const byModel = new Map<string, RunRecord[]>();
-    for (const run of data.runs || []) {
-      if (run.source_kind === "imported" || !run.model) continue;
-      const list = byModel.get(run.model) || [];
-      list.push(run);
-      byModel.set(run.model, list);
-    }
-    const runTokens = (r: RunRecord) =>
-      finite(r.total_tokens)
-        ? r.total_tokens
-        : (finite(r.input_tokens) ? r.input_tokens : 0) +
-          (finite(r.output_tokens) ? r.output_tokens : 0);
-    const hasTokens = (r: RunRecord) =>
-      finite(r.total_tokens) ||
-      finite(r.input_tokens) ||
-      finite(r.output_tokens);
-    // Runs without token telemetry are left out, so a cohort with none shows "—", not 0.
-    const tokensPerPass = (runs: RunRecord[]) => {
-      const metered = runs.filter(hasTokens);
-      const passed = metered.filter(
-        (r) => r.verification_status === "passed"
-      ).length;
-      return passed > 0
-        ? metered.reduce((s, r) => s + runTokens(r), 0) / passed
-        : null;
-    };
-    const sumUsd = (runs: RunRecord[]) => {
-      const priced = runs.filter(
-        (r) => r.is_comparison_eligible && finite(r.cost_usd)
-      );
-      return priced.length > 0
-        ? priced.reduce((s, r) => s + (r.cost_usd as number), 0)
-        : null;
-    };
-    return Array.from(byModel.keys())
-      .sort()
-      .map((model) => {
-        const runs = byModel.get(model)!;
-        const baseRuns = runs.filter((r) => r.arm === "baseline");
-        const govRuns = runs.filter((r) => r.arm !== "baseline");
-        const basePassed = baseRuns.filter(
-          (r) => r.verification_status === "passed"
-        ).length;
-        const govPassed = govRuns.filter(
-          (r) => r.verification_status === "passed"
-        ).length;
-        const baseTokPass = tokensPerPass(baseRuns);
-        const govTokPass = tokensPerPass(govRuns);
-        const tokDeltaPct =
-          baseTokPass != null && baseTokPass > 0 && govTokPass != null
-            ? ((baseTokPass - govTokPass) / baseTokPass) * 100
-            : null;
-        const baseTools = baseRuns.reduce(
-          (s, r) => s + (finite(r.tool_calls_count) ? r.tool_calls_count : 0),
-          0
-        );
-        const baseErrors = baseRuns.reduce(
-          (s, r) => s + (finite(r.tool_errors_count) ? r.tool_errors_count : 0),
-          0
-        );
-        const govTools = govRuns.reduce(
-          (s, r) => s + (finite(r.tool_calls_count) ? r.tool_calls_count : 0),
-          0
-        );
-        const govErrors = govRuns.reduce(
-          (s, r) => s + (finite(r.tool_errors_count) ? r.tool_errors_count : 0),
-          0
-        );
-        const acu = acuTelemetrySummary(runs);
-        return {
-          model,
-          liveRuns: runs.length,
-          baseTotal: baseRuns.length,
-          basePassed,
-          govTotal: govRuns.length,
-          govPassed,
-          baseTokPass,
-          govTokPass,
-          tokDeltaPct,
-          baseTools,
-          baseErrors,
-          govTools,
-          govErrors,
-          baseUsd: sumUsd(baseRuns),
-          govUsd: sumUsd(govRuns),
-          acuRuns: acu.runsWithAcus,
-          totalAcus: acu.totalAcus,
-        };
-      });
-  }, [data.runs]);
   const stats = measured ? data.headline?.stats || [] : [];
   const totalRunsCount = data.runs?.length ?? data.cumulative?.total_runs ?? 0;
-  const { pricedRunsCount, archivedRunsCount } = useMemo(() => {
+  const { pricedRunsCount, archivedRunsCount, byModel } = useMemo(() => {
+    const byModel = new Map<string, RunRecord[]>();
     let priced = 0;
     let archived = 0;
     for (const run of data.runs || []) {
       if (isPricedRun(run)) priced += 1;
-      if (run.source_kind === "imported") archived += 1;
+      if (run.source_kind === "imported") {
+        archived += 1;
+      } else if (run.model) {
+        const group = byModel.get(run.model);
+        if (group) group.push(run);
+        else byModel.set(run.model, [run]);
+      }
     }
-    return { pricedRunsCount: priced, archivedRunsCount: archived };
+    return { pricedRunsCount: priced, archivedRunsCount: archived, byModel };
   }, [data.runs]);
   const unmeasuredSuites = useMemo(
     () =>
@@ -493,239 +395,58 @@ export const Overview = memo(function Overview({
   const shownPricedTasks = showAllPriced
     ? pricedTasks
     : pricedTasks.slice(0, 5);
-  const lite: IdealZoneSummary = idealZones.icm_lite;
-  const v3: IdealZoneSummary = idealZones.icm_v3;
-  const staged: IdealZoneSummary = idealZones.icm_staged;
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <div className="eyebrow">THE BIG PICTURE</div>
-          <h1>Your lab, at a glance.</h1>
-          <p>
-            Does structured context make coding agents cheaper and more reliable
-            against plain baselines?
-          </p>
-        </div>
-        <span className={`badge ${measured ? "badge-green" : "badge-amber"}`}>
-          {measured ? <ShieldCheck size={13} /> : <CircleHelp size={13} />}
-          {measured
-            ? "Measured results"
-            : data.is_demo_report
-              ? "Demo snapshot"
-              : data.is_simulation
-                ? "Simulation snapshot"
-                : "Measurements unavailable"}
-        </span>
-      </div>
-
-      {/* Beat 1: Airy Hero Stage with Animated Context Orbit SVG */}
-      <section className="thesis-panel hero-stage">
+      <section
+        className="thesis-panel hero-stage"
+        aria-labelledby="overview-title"
+      >
         <div className="thesis-copy hero-copy">
-          <div className="eyebrow">
-            <Orbit size={14} /> INTERPRETABLE CONTEXT METHODOLOGY
-          </div>
-          <h2>
-            Better context.
-            <br />
-            <span>Measurable impact.</span>
-          </h2>
+          <span className={`badge ${measured ? "badge-green" : "badge-amber"}`}>
+            {measured ? <ShieldCheck size={13} /> : <CircleHelp size={13} />}
+            {measured
+              ? "Measured results"
+              : data.is_demo_report
+                ? "Demo snapshot"
+                : data.is_simulation
+                  ? "Simulation snapshot"
+                  : "Measurements unavailable"}
+          </span>
+          <h1 id="overview-title">ICM benchmarks</h1>
           <p>
-            AI-Lab tests plain baseline prompts head-to-head against structured{" "}
-            <strong>ICM workflows</strong> on identical multi-file tasks—graded
-            automatically by hidden test suites.
+            See how coding agents perform with plain prompts and with the
+            Interpretable Context Methodology (ICM).
           </p>
+          <ul className="snapshot-scope" aria-label="Snapshot coverage">
+            <li>
+              <strong>{totalRunsCount.toLocaleString("en-US")}</strong> runs
+            </li>
+            <li>
+              <strong>{uniqueTasksCount}</strong> tasks
+            </li>
+            <li>
+              <strong>{pricedRunsCount.toLocaleString("en-US")}</strong> priced
+              runs
+            </li>
+          </ul>
           <div className="hero-actions">
             <a href="#tasks" className="button button-primary">
-              Browse {uniqueTasksCount} tasks <ArrowRight size={17} />
+              Browse experiments <ArrowRight size={17} />
             </a>
             <a href="#analytics" className="button button-outline">
               Deep analytics <ArrowUpRight size={16} />
             </a>
           </div>
         </div>
-        <div className="hero-orbit-stage">
-          <ContextOrbit />
-        </div>
+        <OrbitPanel />
       </section>
 
-      {/* Beat 2: Ideal Workflow Zones — strictly each ICM tier vs. matched Baseline */}
       <section className="ideal-zones" aria-labelledby="ideal-zones-title">
-        <div className="section-heading results-heading">
-          <div>
-            <div className="eyebrow">IDEAL WORKFLOW ZONES</div>
-            <h2 id="ideal-zones-title">
-              Each ICM tier vs. its matched baseline
-            </h2>
-            <p className="section-subcopy">
-              Every card benchmarks one ICM workflow strictly against matched
-              Baseline runs on the same task and model—never against other ICM
-              versions.
-            </p>
-          </div>
-          <span>
-            {totalRunsCount} runs · {uniqueTasksCount} tasks
-          </span>
-        </div>
-
-        <div className="ideal-zones-grid">
-          <article className="zone-card">
-            <div className="zone-card-head">
-              <div>
-                <h3>ICM-Lite</h3>
-                <p>Micro-tasks &amp; focused edits</p>
-              </div>
-              <span className="badge badge-purple">
-                <Zap size={12} /> Fast loop
-              </span>
-            </div>
-            <div className="zone-kpi">
-              <strong
-                className={
-                  lite.toolSavingsPct != null && lite.toolSavingsPct >= 0
-                    ? "text-sea"
-                    : "text-rust"
-                }
-              >
-                {fmtSavingsHero(lite.toolSavingsPct)}
-              </strong>
-              <span>tool calls vs. baseline</span>
-            </div>
-            <p className="zone-kpi-sub">
-              {fmtNum(lite.govMeanTools)} vs {fmtNum(lite.baseMeanTools)} avg
-              tool calls
-            </p>
-            <dl className="zone-ledger">
-              <div>
-                <dt>Verified pass rate</dt>
-                <dd>
-                  {fmtPct(lite.govPassRate, 0)} ({lite.govPassed}/{lite.govRuns}
-                  ) vs {fmtPct(lite.basePassRate, 0)} ({lite.basePassed}/
-                  {lite.baseRuns})
-                </dd>
-              </div>
-              <div>
-                <dt>Mean runtime</dt>
-                <dd>
-                  {fmtSec(lite.govMeanDuration)} vs{" "}
-                  {fmtSec(lite.baseMeanDuration)} (
-                  {fmtSavingsHero(lite.durationSavingsPct)})
-                </dd>
-              </div>
-            </dl>
-            <div className="zone-card-foot">
-              {lite.matchedSeries} matched series vs. Baseline · Skips heavy
-              planning when edits stay local.
-            </div>
-          </article>
-
-          <article className="zone-card zone-card-featured">
-            <div className="zone-card-head">
-              <div>
-                <h3>ICM v3</h3>
-                <p>Multi-file engineering</p>
-              </div>
-              <span className="badge badge-green">
-                <Sparkles size={12} /> Cost sweet spot
-              </span>
-            </div>
-            <div className="zone-kpi">
-              <strong
-                className={
-                  v3.costPerPassSavingsPct != null &&
-                  v3.costPerPassSavingsPct >= 0
-                    ? "text-sea"
-                    : "text-rust"
-                }
-              >
-                {fmtSavingsHero(v3.costPerPassSavingsPct)}
-              </strong>
-              <span>cost / verified pass vs. baseline</span>
-            </div>
-            <p className="zone-kpi-sub">
-              {formatCurrency(v3.govCostPerPass)} vs{" "}
-              {formatCurrency(v3.baseCostPerPass)} per solved task
-            </p>
-            <dl className="zone-ledger">
-              <div>
-                <dt>Mean run spend</dt>
-                <dd>
-                  {formatCurrency(v3.govMeanCost)} vs{" "}
-                  {formatCurrency(v3.baseMeanCost)} (
-                  {fmtSavingsHero(v3.runCostSavingsPct)})
-                </dd>
-              </div>
-              <div>
-                <dt>Runtime &amp; tools</dt>
-                <dd>
-                  {fmtSec(v3.govMeanDuration)} vs {fmtSec(v3.baseMeanDuration)}{" "}
-                  · {fmtSavingsHero(v3.toolSavingsPct)} tools
-                </dd>
-              </div>
-            </dl>
-            <div className="zone-card-foot">
-              {v3.pricedSeries} priced series ({v3.matchedSeries} matched vs.
-              Baseline) · Batched reads cut token waste.
-            </div>
-          </article>
-
-          <article className="zone-card">
-            <div className="zone-card-head">
-              <div>
-                <h3>ICM Staged</h3>
-                <p>Complex multi-step suites</p>
-              </div>
-              <span className="badge badge-purple">
-                <Layers size={12} /> Reliability guard
-              </span>
-            </div>
-            <div className="zone-kpi">
-              <strong
-                className={
-                  staged.passDeltaPp != null && staged.passDeltaPp >= 0
-                    ? "text-sea"
-                    : "text-rust"
-                }
-              >
-                {fmtSignedPct(staged.passDeltaPp, " pp")}
-              </strong>
-              <span>pass rate vs. baseline</span>
-            </div>
-            <p className="zone-kpi-sub">
-              {fmtPct(staged.govPassRate)} ({staged.govPassed}/{staged.govRuns})
-              vs {fmtPct(staged.basePassRate)} ({staged.basePassed}/
-              {staged.baseRuns})
-            </p>
-            <dl className="zone-ledger">
-              <div>
-                <dt>Cost / verified pass</dt>
-                <dd>
-                  {formatCurrency(staged.govCostPerPass)} vs{" "}
-                  {formatCurrency(staged.baseCostPerPass)} (
-                  {fmtSavingsHero(staged.costPerPassSavingsPct)})
-                </dd>
-              </div>
-              <div>
-                <dt>Mean run spend</dt>
-                <dd>
-                  {formatCurrency(staged.govMeanCost)} vs{" "}
-                  {formatCurrency(staged.baseMeanCost)}
-                </dd>
-              </div>
-            </dl>
-            <div className="zone-card-foot">
-              {staged.matchedSeries} matched series vs. Baseline · Progressive
-              gates catch errors early.
-            </div>
-          </article>
-        </div>
+        <WorkflowComparison runs={data.runs || []} />
 
         <details className="scope-disclosure">
           <summary>
-            <span>
-              Pooled headline stats, dataset scope &amp; 3-tier routing details
-              ({totalRunsCount} runs · {uniqueTasksCount} tasks)
-            </span>
+            <span>Pooled results, dataset scope and workflow selection</span>
             <ChevronDown size={15} />
           </summary>
           <div className="scope-disclosure-body">
@@ -785,7 +506,7 @@ export const Overview = memo(function Overview({
             onChange={setActiveTab}
             tabs={[
               { value: "cost", label: `Cost by task (${pricedTasks.length})` },
-              { value: "models", label: `By model (${modelSummaries.length})` },
+              { value: "models", label: `By model (${byModel.size})` },
             ]}
           />
         </div>
@@ -921,94 +642,7 @@ export const Overview = memo(function Overview({
           activeValue={activeTab}
           className="hub-tab-body"
         >
-          <div className="panel-heading">
-            <div>
-              <h3 id="cross-model-title">
-                Performance &amp; token efficiency by model
-              </h3>
-              <p>
-                Every live model tested so far. Priced models report estimated
-                USD spend; unpriced models track pass rate, tokens, or tool
-                calls.
-              </p>
-            </div>
-            <span className="badge badge-purple">
-              {modelSummaries.length} models · {liveRunsCount} live runs
-            </span>
-          </div>
-          {modelSummaries.length > 0 ? (
-            <div
-              className="table-scroll"
-              role="region"
-              aria-label="Cross-model performance summary"
-              tabIndex={0}
-            >
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Model</th>
-                    <th scope="col">Live runs</th>
-                    <th scope="col">Pass (Base / Gov)</th>
-                    <th scope="col">Tokens / pass (Base → Gov)</th>
-                    <th scope="col">Δ Tokens</th>
-                    <th scope="col">Tool calls (err)</th>
-                    <th scope="col">ACU (metadata)</th>
-                    <th scope="col">Priced USD (Base → Gov)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {modelSummaries.map((m) => (
-                    <tr key={m.model}>
-                      <th scope="row">{m.model}</th>
-                      <td>{m.liveRuns}</td>
-                      <td>
-                        {m.basePassed}/{m.baseTotal} / {m.govPassed}/
-                        {m.govTotal}
-                      </td>
-                      <td>
-                        {m.baseTokPass != null
-                          ? formatTokens(m.baseTokPass)
-                          : "—"}{" "}
-                        →{" "}
-                        {m.govTokPass != null
-                          ? formatTokens(m.govTokPass)
-                          : "—"}
-                      </td>
-                      <td>
-                        {m.tokDeltaPct != null ? (
-                          <span
-                            className={
-                              m.tokDeltaPct >= 0 ? "text-sea" : "text-rust"
-                            }
-                          >
-                            {m.tokDeltaPct >= 0
-                              ? `−${m.tokDeltaPct.toFixed(1)}%`
-                              : `+${Math.abs(m.tokDeltaPct).toFixed(1)}%`}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td>
-                        {m.baseTools} ({m.baseErrors}) / {m.govTools} (
-                        {m.govErrors})
-                      </td>
-                      <td>
-                        {m.acuRuns > 0 ? `${m.totalAcus.toFixed(2)} ACU` : "—"}
-                      </td>
-                      <td>
-                        {m.baseUsd != null && m.govUsd != null
-                          ? `${formatCurrency(m.baseUsd)} → ${formatCurrency(m.govUsd)}`
-                          : "Unpriced"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="empty-inline">No live model runs in this snapshot.</p>
-          )}
+          <ModelSummary byModel={byModel} liveRunsCount={liveRunsCount} />
         </SegmentedTabPanel>
       </section>
 
@@ -1037,6 +671,184 @@ export const Overview = memo(function Overview({
     </>
   );
 });
+
+function ModelSummary({
+  byModel,
+  liveRunsCount,
+}: {
+  byModel: Map<string, RunRecord[]>;
+  liveRunsCount: number;
+}) {
+  const modelSummaries = useMemo(() => {
+    const runTokens = (r: RunRecord) =>
+      finite(r.total_tokens)
+        ? r.total_tokens
+        : (finite(r.input_tokens) ? r.input_tokens : 0) +
+          (finite(r.output_tokens) ? r.output_tokens : 0);
+    const hasTokens = (r: RunRecord) =>
+      finite(r.total_tokens) ||
+      finite(r.input_tokens) ||
+      finite(r.output_tokens);
+    // Runs without token telemetry are left out, so a cohort with none shows "—", not 0.
+    const tokensPerPass = (runs: RunRecord[]) => {
+      const metered = runs.filter(hasTokens);
+      const passed = metered.filter(
+        (r) => r.verification_status === "passed"
+      ).length;
+      return passed > 0
+        ? metered.reduce((s, r) => s + runTokens(r), 0) / passed
+        : null;
+    };
+    const sumUsd = (runs: RunRecord[]) => {
+      const priced = runs.filter(
+        (r) => r.is_comparison_eligible && finite(r.cost_usd)
+      );
+      return priced.length > 0
+        ? priced.reduce((s, r) => s + (r.cost_usd as number), 0)
+        : null;
+    };
+    return Array.from(byModel.keys())
+      .sort()
+      .map((model) => {
+        const runs = byModel.get(model)!;
+        const baseRuns = runs.filter((r) => r.arm === "baseline");
+        const govRuns = runs.filter((r) => r.arm !== "baseline");
+        const basePassed = baseRuns.filter(
+          (r) => r.verification_status === "passed"
+        ).length;
+        const govPassed = govRuns.filter(
+          (r) => r.verification_status === "passed"
+        ).length;
+        const baseTokPass = tokensPerPass(baseRuns);
+        const govTokPass = tokensPerPass(govRuns);
+        const tokDeltaPct =
+          baseTokPass != null && baseTokPass > 0 && govTokPass != null
+            ? ((baseTokPass - govTokPass) / baseTokPass) * 100
+            : null;
+        const baseTools = baseRuns.reduce(
+          (s, r) => s + (finite(r.tool_calls_count) ? r.tool_calls_count : 0),
+          0
+        );
+        const baseErrors = baseRuns.reduce(
+          (s, r) => s + (finite(r.tool_errors_count) ? r.tool_errors_count : 0),
+          0
+        );
+        const govTools = govRuns.reduce(
+          (s, r) => s + (finite(r.tool_calls_count) ? r.tool_calls_count : 0),
+          0
+        );
+        const govErrors = govRuns.reduce(
+          (s, r) => s + (finite(r.tool_errors_count) ? r.tool_errors_count : 0),
+          0
+        );
+        const acu = acuTelemetrySummary(runs);
+        return {
+          model,
+          liveRuns: runs.length,
+          baseTotal: baseRuns.length,
+          basePassed,
+          govTotal: govRuns.length,
+          govPassed,
+          baseTokPass,
+          govTokPass,
+          tokDeltaPct,
+          baseTools,
+          baseErrors,
+          govTools,
+          govErrors,
+          baseUsd: sumUsd(baseRuns),
+          govUsd: sumUsd(govRuns),
+          acuRuns: acu.runsWithAcus,
+          totalAcus: acu.totalAcus,
+        };
+      });
+  }, [byModel]);
+  return (
+    <>
+      <div className="panel-heading">
+        <div>
+          <h3 id="cross-model-title">
+            Performance &amp; token efficiency by model
+          </h3>
+          <p>
+            Every live model tested so far. Priced models report estimated USD
+            spend; unpriced models track pass rate, tokens, or tool calls.
+          </p>
+        </div>
+        <span className="badge badge-purple">
+          {modelSummaries.length} models · {liveRunsCount} live runs
+        </span>
+      </div>
+      {modelSummaries.length > 0 ? (
+        <div
+          className="table-scroll"
+          role="region"
+          aria-label="Cross-model performance summary"
+          tabIndex={0}
+        >
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                <th scope="col">Live runs</th>
+                <th scope="col">Pass (Base / Gov)</th>
+                <th scope="col">Tokens / pass (Base → Gov)</th>
+                <th scope="col">Δ Tokens</th>
+                <th scope="col">Tool calls (err)</th>
+                <th scope="col">ACU (metadata)</th>
+                <th scope="col">Priced USD (Base → Gov)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {modelSummaries.map((m) => (
+                <tr key={m.model}>
+                  <th scope="row">{m.model}</th>
+                  <td>{m.liveRuns}</td>
+                  <td>
+                    {m.basePassed}/{m.baseTotal} / {m.govPassed}/{m.govTotal}
+                  </td>
+                  <td>
+                    {m.baseTokPass != null ? formatTokens(m.baseTokPass) : "—"}{" "}
+                    → {m.govTokPass != null ? formatTokens(m.govTokPass) : "—"}
+                  </td>
+                  <td>
+                    {m.tokDeltaPct != null ? (
+                      <span
+                        className={
+                          m.tokDeltaPct >= 0 ? "text-sea" : "text-rust"
+                        }
+                      >
+                        {m.tokDeltaPct >= 0
+                          ? `−${m.tokDeltaPct.toFixed(1)}%`
+                          : `+${Math.abs(m.tokDeltaPct).toFixed(1)}%`}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    {m.baseTools} ({m.baseErrors}) / {m.govTools} ({m.govErrors}
+                    )
+                  </td>
+                  <td>
+                    {m.acuRuns > 0 ? `${m.totalAcus.toFixed(2)} ACU` : "—"}
+                  </td>
+                  <td>
+                    {m.baseUsd != null && m.govUsd != null
+                      ? `${formatCurrency(m.baseUsd)} → ${formatCurrency(m.govUsd)}`
+                      : "Unpriced"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="empty-inline">No live model runs in this snapshot.</p>
+      )}
+    </>
+  );
+}
 
 function SlidersIcon() {
   return <Cpu size={24} strokeWidth={1.5} />;

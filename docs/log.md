@@ -1,5 +1,8 @@
 # Knowledge Bundle Update Log
 
+## 2026-12-28
+* **TSK-028** updated the [Frontend Workspace](/concepts/frontend-workspace.md) with selectable matched workflow comparisons, a compact phone layout and deferred model calculations. CLI model detection now reuses parsed provider events. The recorded snapshot and measurement methods are unchanged.
+
 ## 2026-11-07
 * **TSK-027: Full Benchmark Quality Sweep (`EXP-001`..`EXP-011`)**: Audited existing `EXP-001`..`EXP-008` builds/NDJSON logs and executed live head-to-head Baseline vs. ICM evaluations on multi-file repository outlines `EXP-009`..`EXP-011`. Demonstrated a statistically significant **+8.9% mean quality improvement (95% CI: +2.0% to +17.6%)**, **+1.0 pt Design/A11y gain (95% CI: +0.29 to +1.71)**, and **91% reduction in tool execution errors** (11 baseline errors vs. 1 ICM error). Published [Quality Benchmark Findings](/concepts/quality-benchmark-findings.md).
 * **TSK-026: Large-Scale Multi-File Benchmark Suite (`EXP-009`..`EXP-011`) & Blind Judge Protocol**: Added three 1,200–1,800 LOC multi-file benchmark specifications (`EXP-009` 7-file job queue, `EXP-010` 8-file knowledge graph & BM25 search, `EXP-011` 6-file policy API gateway) with deterministic starter repository outlines in `scripts/scaffold_outlines.py`. Extended `scripts/campaign.py` with `prepare_blind_ab_packet()` (diff sanitization and seeded `Arm_Alpha`/`Arm_Beta` blinding) and `compute_quality_ci()` (95% bootstrap CIs per rubric dimension).
