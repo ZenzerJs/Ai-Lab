@@ -58,6 +58,12 @@ Ledger identity cells place one icon beside a stacked experiment/model label. In
 
 Page entrances, bounded row stagger, press feedback, drawer/detail reveals, and confirmation pulses use transform/opacity. Optional native theme crossfade does not block pointer input. Reduced-motion rules disable the additions, including active transforms. See `TSK-023` for verification and proof.
 
+## Reading the charts
+
+The Pareto plot shades outcomes that a frontier version matches or beats on both axes. Switch between cost per run and cost per verified pass, or use tool calls for unpriced cohorts. The side panel compares cohort averages on the selected axis. Task composition can vary. Use Deep analytics for paired evidence.
+
+Deep analytics computes false discovery rate adjustments across the selected scope before filtering results. Dots show percentage changes against baseline and whiskers show exploratory bootstrap intervals. Each page uses a symmetric scale around zero that includes all visible endpoints. The table shares its page and sort order with the chart. Snapshot pricing covers all runs regardless of scope.
+
 ## Verification and publication
 
 Use the output filter for builds and regression suites. Production checks set `VITE_BASE_PATH=/Ai-Lab/`. Browser verification covers all destinations at phone, tablet, desktop, and landscape dimensions, export content, model projections, keyboard focus, and artifact switching. See task `TSK-022` for observed results and screenshot locations.

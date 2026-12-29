@@ -1,5 +1,5 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import { GitBranch, Layers, Sparkles, TrendingDown } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { GitBranch, Layers, TrendingDown } from "lucide-react";
 import { DashboardPayload } from "../../types";
 import {
   formatCurrency,
@@ -12,12 +12,12 @@ import {
   computeParetoFrontier,
   LineageModelCohort,
   LineagePoint,
-  lineageEdges,
   resolveLineageModels,
 } from "../../lib/lineage";
 import { finite, readHashParams, writeHashParams } from "../../lib/workspace";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 import { SegmentedToggleGroup } from "./SegmentedToggleGroup";
+import { ParetoPlot } from "./ParetoPlot";
 import { SrOnly } from "./SrOnly";
 
 type CostAxisMode = "cost_per_run" | "cost_per_pass";
@@ -44,21 +44,6 @@ function pickDefaultModel(cohorts: LineageModelCohort[]): string {
   return flash ? flash.model : priced[0].model;
 }
 
-function niceTicks(minVal: number, maxVal: number, count = 4): number[] {
-  const lo = Math.max(0, minVal);
-  const hi = maxVal > lo ? maxVal : lo + 1;
-  const step = (hi - lo) / (count - 1);
-  return Array.from({ length: count }, (_, idx) => lo + idx * step);
-}
-
-function formatAxisX(val: number, hasPricing: boolean): string {
-  if (!hasPricing)
-    return val >= 10 ? Math.round(val).toString() : val.toFixed(1);
-  if (val >= 1) return `$${val.toFixed(2)}`;
-  if (val >= 0.05) return `$${val.toFixed(3)}`;
-  return `$${val.toFixed(4)}`;
-}
-
 const VERSION_ROLES: Record<string, string> = {
   baseline: "Plain agent prompt with no ICM rules — our reference benchmark.",
   icm_v1:
@@ -72,60 +57,11 @@ const VERSION_ROLES: Record<string, string> = {
     "Splits planning and editing into two fresh sessions to shed exploration bloat.",
 };
 
-function buildTakeaway(
-  cohort: LineageModelCohort,
-  baseline: LineagePoint | undefined,
-  focus: LineagePoint | undefined,
-  paretoSet: Set<string>,
-  hasPricing: boolean
-): string {
-  const target =
-    cohort.points.find(
-      (p) => p.version === "icm_v3" && paretoSet.has(p.version)
-    ) ||
-    cohort.points.find(
-      (p) => p.version !== "baseline" && paretoSet.has(p.version)
-    ) ||
-    focus ||
-    cohort.points[cohort.points.length - 1];
-  if (!target) return "";
-  const passPct =
-    target.pass_rate != null ? `${(target.pass_rate * 100).toFixed(1)}%` : "—";
-  if (!baseline || target.version === "baseline") {
-    return `${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
-  }
-  const basePassPct =
-    baseline.pass_rate != null
-      ? `${(baseline.pass_rate * 100).toFixed(1)}%`
-      : "—";
-  if (
-    hasPricing &&
-    finite(target.mean_cost_usd) &&
-    finite(baseline.mean_cost_usd) &&
-    baseline.mean_cost_usd > 0
-  ) {
-    const pctDiff =
-      ((target.mean_cost_usd - baseline.mean_cost_usd) /
-        baseline.mean_cost_usd) *
-      100;
-    const dir =
-      pctDiff <= 0
-        ? `${Math.abs(pctDiff).toFixed(1)}% cheaper`
-        : `${Math.abs(pctDiff).toFixed(1)}% costlier`;
-    return `Takeaway for ${cohort.model}: ${target.label} averaged ${formatCurrency(target.mean_cost_usd)}/run (${dir} than Baseline's ${formatCurrency(baseline.mean_cost_usd)}) with ${target.passed_count}/${target.n_runs} passes (${passPct} vs Baseline ${basePassPct}, n=${target.n_runs}).`;
-  }
-  if (finite(target.mean_tools) && finite(baseline.mean_tools)) {
-    return `Takeaway for ${cohort.model}: ${target.label} averaged ${formatDecimal(target.mean_tools)} tool calls/run (vs Baseline's ${formatDecimal(baseline.mean_tools)}) and passed ${target.passed_count}/${target.n_runs} tasks (${passPct} vs ${basePassPct}).`;
-  }
-  return `Takeaway for ${cohort.model}: ${target.label} passed ${target.passed_count}/${target.n_runs} tasks (${passPct}).`;
-}
-
 const IterationLineage = memo(function IterationLineage({
   data,
 }: {
   data: DashboardPayload;
 }) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const cohorts = useMemo(() => resolveLineageModels(data), [data]);
   const pricedCohorts = useMemo(
     () => cohorts.filter((c) => c.hasPricing),
@@ -178,7 +114,7 @@ const IterationLineage = memo(function IterationLineage({
   useEffect(() => {
     setLockedVersion(null);
     setHoveredVersion(null);
-  }, [activeCohort?.model]);
+  }, [activeCohort?.model, costAxis]);
 
   const hasExplicitParams = useRef(
     Boolean(
@@ -241,7 +177,6 @@ const IterationLineage = memo(function IterationLineage({
       : "Cost / Run (USD)";
 
   const paretoSet = computeParetoFrontier(activeCohort.points, xAccessor);
-  const edges = lineageEdges(activeCohort.points);
   const baselinePoint = activeCohort.points.find(
     (p) => p.version === "baseline"
   );
@@ -260,7 +195,8 @@ const IterationLineage = memo(function IterationLineage({
     activeCohort.points.find(
       (p) => p.version !== "baseline" && paretoSet.has(p.version)
     )?.version ||
-    activeCohort.points[activeCohort.points.length - 1]?.version ||
+    plottedPoints[0]?.version ||
+    activeCohort.points[0]?.version ||
     null;
 
   const inspectedVersion =
@@ -268,197 +204,6 @@ const IterationLineage = memo(function IterationLineage({
   const inspectedPoint =
     activeCohort.points.find((p) => p.version === inspectedVersion) ||
     activeCohort.points[0];
-
-  // SVG plot geometry
-  const W = 560;
-  const H = 310;
-  const PAD = { top: 34, right: 28, bottom: 48, left: 56 };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-
-  const rawXs = plottedPoints.map((p) => xAccessor(p) as number);
-  const rawMinX = rawXs.length ? Math.min(...rawXs) : 0;
-  const rawMaxX = rawXs.length ? Math.max(...rawXs) : 1;
-  const xSpan = Math.max(
-    rawMaxX - rawMinX,
-    rawMaxX * 0.25,
-    hasPricing ? 0.01 : 1
-  );
-  const xMin = Math.max(0, rawMinX - xSpan * 0.14);
-  const xMax = rawMaxX + xSpan * 0.14;
-
-  const rawYs = plottedPoints.map((p) => (p.pass_rate as number) * 100);
-  const yMin = rawYs.length
-    ? Math.max(0, Math.floor(Math.min(...rawYs) / 10) * 10 - 10)
-    : 0;
-  const yMax = 100;
-
-  const scaleX = (val: number) =>
-    PAD.left + ((val - xMin) / Math.max(1e-9, xMax - xMin)) * plotW;
-  const scaleY = (pct: number) =>
-    PAD.top + (1 - (pct - yMin) / Math.max(1e-9, yMax - yMin)) * plotH;
-
-  const coordsByVersion = new Map<
-    string,
-    { cx: number; cy: number; point: LineagePoint }
-  >();
-  for (const p of plottedPoints) {
-    coordsByVersion.set(p.version, {
-      cx: scaleX(xAccessor(p) as number),
-      cy: scaleY((p.pass_rate as number) * 100),
-      point: p,
-    });
-  }
-
-  type LabelAnchor = "middle" | "start" | "end";
-  type LabelRect = { x1: number; y1: number; x2: number; y2: number };
-  const rectsOverlap = (a: LabelRect, b: LabelRect, pad = 0): boolean =>
-    a.x1 - pad < b.x2 &&
-    a.x2 + pad > b.x1 &&
-    a.y1 - pad < b.y2 &&
-    a.y2 + pad > b.y1;
-
-  const labelPosByVersion = new Map<
-    string,
-    { dx: number; dy: number; anchor: LabelAnchor }
-  >();
-  const placedLabelRects: LabelRect[] = [];
-
-  for (const p of plottedPoints) {
-    const coord = coordsByVersion.get(p.version);
-    if (!coord) continue;
-    const w = Math.max(36, p.label.length * 6.5);
-    const candidates: Array<{
-      dx: number;
-      dy: number;
-      anchor: LabelAnchor;
-      rect: LabelRect;
-    }> = [
-      {
-        dx: 0,
-        dy: -20,
-        anchor: "middle",
-        rect: {
-          x1: coord.cx - w / 2,
-          x2: coord.cx + w / 2,
-          y1: coord.cy - 29,
-          y2: coord.cy - 17,
-        },
-      },
-      {
-        dx: 0,
-        dy: 25,
-        anchor: "middle",
-        rect: {
-          x1: coord.cx - w / 2,
-          x2: coord.cx + w / 2,
-          y1: coord.cy + 15,
-          y2: coord.cy + 27,
-        },
-      },
-      {
-        dx: -15,
-        dy: 4,
-        anchor: "end",
-        rect: {
-          x1: coord.cx - 15 - w,
-          x2: coord.cx - 15,
-          y1: coord.cy - 6,
-          y2: coord.cy + 6,
-        },
-      },
-      {
-        dx: 15,
-        dy: 4,
-        anchor: "start",
-        rect: {
-          x1: coord.cx + 15,
-          x2: coord.cx + 15 + w,
-          y1: coord.cy - 6,
-          y2: coord.cy + 6,
-        },
-      },
-    ];
-
-    let best = candidates[0];
-    let bestScore = Number.POSITIVE_INFINITY;
-
-    candidates.forEach((cand, idx) => {
-      let score = idx;
-      const { x1, y1, x2, y2 } = cand.rect;
-      if (
-        x1 < PAD.left + 2 ||
-        x2 > W - PAD.right - 2 ||
-        y1 < PAD.top - 10 ||
-        y2 > H - PAD.bottom - 2
-      ) {
-        score += 1000;
-      }
-
-      for (const other of plottedPoints) {
-        if (other.version === p.version) continue;
-        const oc = coordsByVersion.get(other.version);
-        if (!oc) continue;
-        const nodeRect: LabelRect = {
-          x1: oc.cx - 16,
-          y1: oc.cy - 16,
-          x2: oc.cx + 16,
-          y2: oc.cy + 16,
-        };
-        if (rectsOverlap(cand.rect, nodeRect)) {
-          score += 500;
-        }
-      }
-
-      for (const placed of placedLabelRects) {
-        if (rectsOverlap(cand.rect, placed, 4)) {
-          score += 500;
-        }
-      }
-
-      for (const edge of edges) {
-        const fromC = coordsByVersion.get(edge.from);
-        const toC = coordsByVersion.get(edge.to);
-        if (!fromC || !toC) continue;
-        for (const t of [0.25, 0.5, 0.75]) {
-          const px = fromC.cx + (toC.cx - fromC.cx) * t;
-          const py = fromC.cy + (toC.cy - fromC.cy) * t;
-          if (px >= x1 && px <= x2 && py >= y1 && py <= y2) {
-            score += 40;
-            break;
-          }
-        }
-      }
-
-      if (score < bestScore) {
-        bestScore = score;
-        best = cand;
-      }
-    });
-
-    labelPosByVersion.set(p.version, {
-      dx: best.dx,
-      dy: best.dy,
-      anchor: best.anchor,
-    });
-    placedLabelRects.push(best.rect);
-  }
-
-  const frontierSorted = plottedPoints
-    .filter((p) => paretoSet.has(p.version))
-    .sort((a, b) => (xAccessor(a) as number) - (xAccessor(b) as number));
-  const frontierPathD =
-    frontierSorted.length >= 2
-      ? frontierSorted
-          .map((p, i) => {
-            const c = coordsByVersion.get(p.version)!;
-            return `${i === 0 ? "M" : "L"}${c.cx.toFixed(1)},${c.cy.toFixed(1)}`;
-          })
-          .join(" ")
-      : "";
-
-  const xTicks = niceTicks(xMin, xMax, 4);
-  const yTicks = niceTicks(yMin, yMax, 4);
 
   // Token-burn vs tool-call bar decomposition
   const hasTokenBars = activeCohort.points.some(
@@ -499,13 +244,12 @@ const IterationLineage = memo(function IterationLineage({
   };
 
   const animKey = `${activeCohort.model}-${hasPricing ? costAxis : "tools"}`;
-  const takeawayText = buildTakeaway(
-    activeCohort,
-    baselinePoint,
-    inspectedPoint,
-    paretoSet,
-    hasPricing
-  );
+  const baseX = baselinePoint ? xAccessor(baselinePoint) : null;
+  const inspectedX = inspectedPoint ? xAccessor(inspectedPoint) : null;
+  const change =
+    finite(baseX) && baseX > 0 && finite(inspectedX)
+      ? (inspectedX / baseX - 1) * 100
+      : null;
 
   return (
     <section
@@ -515,17 +259,12 @@ const IterationLineage = memo(function IterationLineage({
       <div className="panel-heading lineage-header">
         <div>
           <span className="eyebrow">
-            <GitBranch size={13} /> ITERATION LINEAGE &amp; PARETO FRONTIER
+            <GitBranch size={13} /> ITERATION LINEAGE
           </span>
-          <h2 id="lineage-section-title">
-            Harness evolution across {hasPricing ? "spend" : "tool calls"} &amp;
-            pass rate
-          </h2>
+          <h2 id="lineage-section-title">Pareto frontier</h2>
           <p className="lineage-caption">
-            <span className="mono">{activeCohort.model}</span>
-            {" · "}
             {activeCohort.totalRuns} live runs · {activeCohort.taskCount} tasks
-            · {xAxisLabel}
+            · {paretoSet.size} Pareto optimal
           </p>
         </div>
 
@@ -548,30 +287,21 @@ const IterationLineage = memo(function IterationLineage({
         </div>
       </div>
 
-      <div
-        className="lineage-model-pills"
-        role="group"
-        aria-label="Select model cohort"
-      >
-        {visibleCohorts.map((c) => {
-          const active = c.model === activeCohort.model;
-          return (
-            <button
-              key={c.model}
-              type="button"
-              className={`lineage-pill ${active ? "is-active" : ""}`}
-              aria-pressed={active}
-              onClick={() => setSelectedModel(c.model)}
-            >
-              <span className="mono">{c.model}</span>
-              <span
-                className={`lineage-pill-meta ${c.hasPricing ? "is-priced" : "is-unpriced"}`}
-              >
-                {c.hasPricing ? "USD" : "Tools"} · {c.points.length}v
-              </span>
-            </button>
-          );
-        })}
+      <div className="lineage-model-pills">
+        <label className="select-field">
+          Model cohort
+          <select
+            value={activeCohort.model}
+            onChange={(e) => setSelectedModel(e.target.value)}
+          >
+            {visibleCohorts.map((c) => (
+              <option key={c.model} value={c.model}>
+                {c.model} · {c.points.length}{" "}
+                {c.points.length === 1 ? "version" : "versions"}
+              </option>
+            ))}
+          </select>
+        </label>
         {pricedCohorts.length > 0 && unpricedCohorts.length > 0 && (
           <button
             type="button"
@@ -586,461 +316,138 @@ const IterationLineage = memo(function IterationLineage({
         )}
       </div>
 
-      <div className="lineage-summary-strip" role="note">
-        <Sparkles size={15} />
-        <span>
-          <strong>How to read this chart:</strong> Left ={" "}
-          {hasPricing ? "lower cost" : "fewer tool calls"}, up = higher pass
-          rate (dashed frontier marks Pareto-optimal tradeoffs).
-          {takeawayText ? ` ${takeawayText}` : ""}
-        </span>
-      </div>
-
       <div className="lineage-visual-grid">
         <div className="lineage-plot-card">
-          <div className="lineage-plot-head">
-            <span className="lineage-optimal-hint">
-              <Sparkles size={13} />
-              {hasPricing
-                ? "Top-left is best: lower cost · higher pass rate"
-                : "Top-left is best: fewer tool calls · higher pass rate"}
-            </span>
-            <div className="lineage-legend">
-              <span>
-                <i className="dot-pareto" /> Pareto frontier
-              </span>
-              <span>
-                <i className="dot-governed" /> Trajectory
-              </span>
-              <span>
-                <i className="dot-regression" /> Regression
-              </span>
-            </div>
-          </div>
-
-          <div className="lineage-svg-wrap" key={animKey}>
-            <svg
-              viewBox={`0 0 ${W} ${H}`}
-              role="group"
-              aria-label={`Pareto frontier plot for ${activeCohort.model}: ${xAxisLabel} versus pass rate across ${activeCohort.points.length} harness versions`}
-              className="lineage-svg"
-            >
-              <defs>
-                <marker
-                  id={`arrow-iris-${uid}`}
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--iris)" />
-                </marker>
-                <marker
-                  id={`arrow-branch-${uid}`}
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="5"
-                  markerHeight="5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--muted)" />
-                </marker>
-                <linearGradient
-                  id={`optimal-zone-${uid}`}
-                  x1="0"
-                  y1="0"
-                  x2="1"
-                  y2="1"
-                >
-                  <stop offset="0%" stopColor="var(--sea)" stopOpacity="0.14" />
-                  <stop offset="100%" stopColor="var(--sea)" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-
-              <g aria-hidden="true">
-                {/* Hairline grid */}
-                {yTicks.map((yt) => {
-                  const y = scaleY(yt);
-                  return (
-                    <g key={`y-${yt}`}>
-                      <line
-                        x1={PAD.left}
-                        y1={y}
-                        x2={W - PAD.right}
-                        y2={y}
-                        stroke="var(--line)"
-                        strokeWidth="1"
-                      />
-                      <text
-                        x={PAD.left - 8}
-                        y={y + 4}
-                        textAnchor="end"
-                        fill="var(--muted)"
-                        fontSize="10.5"
-                        fontFamily="var(--mono)"
-                      >
-                        {Math.round(yt)}%
-                      </text>
-                    </g>
-                  );
-                })}
-                {xTicks.map((xt, idx) => {
-                  const x = scaleX(xt);
-                  return (
-                    <g key={`x-${idx}`}>
-                      <line
-                        x1={x}
-                        y1={PAD.top}
-                        x2={x}
-                        y2={H - PAD.bottom}
-                        stroke="var(--line)"
-                        strokeWidth="1"
-                      />
-                      <text
-                        x={x}
-                        y={H - PAD.bottom + 18}
-                        textAnchor="middle"
-                        fill="var(--muted)"
-                        fontSize="10.5"
-                        fontFamily="var(--mono)"
-                      >
-                        {formatAxisX(xt, hasPricing)}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Axis titles */}
-                <text
-                  x={PAD.left + plotW / 2}
-                  y={H - 8}
-                  textAnchor="middle"
-                  fill="var(--muted)"
-                  fontSize="11"
-                  fontFamily="var(--body)"
-                  fontWeight="600"
-                >
-                  {xAxisLabel}
-                </text>
-                <text
-                  x={16}
-                  y={PAD.top + plotH / 2}
-                  textAnchor="middle"
-                  fill="var(--muted)"
-                  fontSize="11"
-                  fontFamily="var(--body)"
-                  fontWeight="600"
-                  transform={`rotate(-90 16 ${PAD.top + plotH / 2})`}
-                >
-                  Pass rate
-                </text>
-
-                {/* Subtle optimal quadrant glow + crisp sweet-spot pill above plot top */}
-                <rect
-                  x={PAD.left}
-                  y={PAD.top}
-                  width={plotW * 0.36}
-                  height={plotH * 0.36}
-                  fill={`url(#optimal-zone-${uid})`}
-                  pointerEvents="none"
-                />
-                <g
-                  transform={`translate(${PAD.left}, ${PAD.top - 24})`}
-                  pointerEvents="none"
-                >
-                  <rect
-                    x="0"
-                    y="0"
-                    width={hasPricing ? 210 : 216}
-                    height="18"
-                    rx="9"
-                    fill="var(--sea-soft)"
-                    stroke="var(--sea)"
-                    strokeOpacity="0.4"
-                  />
-                  <text
-                    x="10"
-                    y="12.5"
-                    textAnchor="start"
-                    fill="var(--sea)"
-                    fontSize="9.5"
-                    fontFamily="var(--mono)"
-                    fontWeight="600"
-                  >
-                    {hasPricing
-                      ? "★ Best: lower cost & higher pass"
-                      : "★ Best: fewer tools & higher pass"}
-                  </text>
-                </g>
-
-                {/* Pareto frontier dashed envelope */}
-                {frontierPathD && (
-                  <path
-                    d={frontierPathD}
-                    fill="none"
-                    stroke="var(--sea)"
-                    strokeWidth="2"
-                    strokeDasharray="6 4"
-                    className="pareto-frontier-path"
-                  />
-                )}
-
-                {/* Lineage transition arrows */}
-                {edges.map((edge) => {
-                  const fromC = coordsByVersion.get(edge.from);
-                  const toC = coordsByVersion.get(edge.to);
-                  if (!fromC || !toC) return null;
-                  const dx = toC.cx - fromC.cx;
-                  const dy = toC.cy - fromC.cy;
-                  const dist = Math.hypot(dx, dy);
-                  if (dist < 1) return null;
-                  const offset = 11;
-                  const x1 = fromC.cx + (dx / dist) * offset;
-                  const y1 = fromC.cy + (dy / dist) * offset;
-                  const x2 = toC.cx - (dx / dist) * offset;
-                  const y2 = toC.cy - (dy / dist) * offset;
-                  const isBranch = edge.kind === "branch";
-                  return (
-                    <line
-                      key={`${edge.from}->${edge.to}`}
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke={isBranch ? "var(--muted)" : "var(--iris)"}
-                      strokeWidth={isBranch ? "1.4" : "1.8"}
-                      strokeDasharray={isBranch ? "3 3" : undefined}
-                      strokeOpacity={isBranch ? 0.7 : 0.85}
-                      markerEnd={`url(#${isBranch ? `arrow-branch-${uid}` : `arrow-iris-${uid}`})`}
-                      className="lineage-edge-line"
-                    />
-                  );
-                })}
-              </g>
-
-              {/* Interactive nodes */}
-              {plottedPoints.map((p, idx) => {
-                const coord = coordsByVersion.get(p.version);
-                if (!coord) return null;
-                const isBase = p.version === "baseline";
-                const isPareto = paretoSet.has(p.version);
-                const regressed = isRegression(p);
-                const active = inspectedPoint?.version === p.version;
-                const fill = isBase
-                  ? "var(--paper)"
-                  : isPareto
-                    ? "var(--sea)"
-                    : "var(--iris)";
-                const stroke = regressed
-                  ? "var(--rust)"
-                  : isBase
-                    ? "var(--muted)"
-                    : isPareto
-                      ? "var(--sea)"
-                      : "var(--iris)";
-                const labelPos = labelPosByVersion.get(p.version) ?? {
-                  dx: 0,
-                  dy: coord.cy > PAD.top + 34 ? -20 : 25,
-                  anchor: "middle" as const,
-                };
-                return (
-                  <g
-                    key={p.version}
-                    transform={`translate(${coord.cx}, ${coord.cy})`}
-                    className={`pareto-node ${active ? "is-active" : ""}`}
-                    style={{ ["--node-order" as string]: idx }}
-                    tabIndex={0}
-                    role="button"
-                    aria-pressed={lockedVersion === p.version}
-                    aria-label={`${p.label}: ${formatPercent(
-                      p.pass_rate != null ? p.pass_rate * 100 : null
-                    )} pass rate, ${
-                      hasPricing
-                        ? formatCurrency(xAccessor(p))
-                        : `${formatDecimal(xAccessor(p))} tools`
-                    }${isPareto ? ", Pareto optimal" : ""}`}
-                    onMouseEnter={() => setHoveredVersion(p.version)}
-                    onMouseLeave={() => setHoveredVersion(null)}
-                    onFocus={() => setHoveredVersion(p.version)}
-                    onBlur={() => setHoveredVersion(null)}
-                    onClick={() =>
-                      setLockedVersion((cur) =>
-                        cur === p.version ? null : p.version
-                      )
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setLockedVersion((cur) =>
-                          cur === p.version ? null : p.version
-                        );
-                      }
-                    }}
-                  >
-                    <g className="pareto-node-inner">
-                      <circle r="18" fill="transparent" />
-                      <circle
-                        className="pareto-focus-ring"
-                        r="19"
-                        fill="none"
-                        stroke="var(--iris)"
-                        strokeWidth="2"
-                        strokeDasharray="3 2"
-                      />
-                      {isPareto && (
-                        <circle
-                          r={active ? 14 : 11}
-                          fill="none"
-                          stroke="var(--sea)"
-                          strokeWidth="1.5"
-                          strokeOpacity="0.45"
-                        />
-                      )}
-                      {active && (
-                        <circle
-                          r="16"
-                          fill="none"
-                          stroke="var(--iris)"
-                          strokeWidth="1.5"
-                          strokeOpacity="0.4"
-                        />
-                      )}
-                      <circle
-                        r={active ? 8 : 6.5}
-                        fill={fill}
-                        stroke={stroke}
-                        strokeWidth={regressed || isBase ? 2.5 : 2}
-                      />
-                      <text
-                        x={labelPos.dx}
-                        y={labelPos.dy}
-                        textAnchor={labelPos.anchor}
-                        fill="var(--ink)"
-                        fontSize="10.5"
-                        fontFamily="var(--mono)"
-                        fontWeight={active || isPareto ? "600" : "500"}
-                      >
-                        {p.label}
-                      </text>
-                    </g>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-
+          <ParetoPlot
+            points={activeCohort.points}
+            model={activeCohort.model}
+            axis={xAxisLabel}
+            priced={hasPricing}
+            xValue={xAccessor}
+            frontier={paretoSet}
+            active={inspectedPoint?.version ?? ""}
+            locked={lockedVersion}
+            inspect={setHoveredVersion}
+            select={(version) =>
+              setLockedVersion((cur) => (cur === version ? null : version))
+            }
+            regression={isRegression}
+          />
           {omittedZeroPassPoints.length > 0 && (
             <p className="lineage-omitted-note">
               Omitted from Cost / Verified Pass axis (0 verified passes,
               REP-06): {omittedZeroPassPoints.map((p) => p.label).join(", ")}
             </p>
           )}
-
-          {inspectedPoint && (
-            <LabeledSummaryRegion
-              as="section"
-              className="lineage-readout"
-              ariaLive="polite"
-              ariaLabel="Selected harness version details"
-            >
-              <div
-                className="lineage-readout-body"
-                key={inspectedPoint.version}
-              >
-                <div className="lineage-readout-title">
-                  <strong>{inspectedPoint.label}</strong>
-                  <div className="lineage-readout-badges">
-                    {paretoSet.has(inspectedPoint.version) && (
-                      <span className="badge badge-green">Pareto optimal</span>
-                    )}
-                    {inspectedPoint.version === "baseline" && (
-                      <span className="badge badge-neutral">Anchor</span>
-                    )}
-                    {isRegression(inspectedPoint) && (
-                      <span className="badge badge-amber">Higher cost</span>
-                    )}
-                  </div>
-                </div>
-                <dl className="lineage-readout-grid">
-                  <div>
-                    <dt>Pass rate</dt>
-                    <dd className="mono">
-                      {formatPercent(
-                        inspectedPoint.pass_rate != null
-                          ? inspectedPoint.pass_rate * 100
-                          : null
-                      )}{" "}
-                      ({inspectedPoint.passed_count}/{inspectedPoint.n_runs})
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Cost / run</dt>
-                    <dd className="mono">
-                      {formatCurrency(inspectedPoint.mean_cost_usd)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>$/pass</dt>
-                    <dd className="mono">
-                      {formatCurrency(
-                        inspectedPoint.cost_per_passing_patch_usd
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Delta vs baseline</dt>
-                    <dd
-                      className={`mono ${
-                        finite(inspectedPoint.cost_delta_vs_baseline_pct)
-                          ? inspectedPoint.cost_delta_vs_baseline_pct <= 0
-                            ? "text-sea"
-                            : "text-rust"
-                          : ""
-                      }`}
-                    >
-                      {formatSignedPercent(
-                        inspectedPoint.cost_delta_vs_baseline_pct
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Avg tools</dt>
-                    <dd className="mono">
-                      {formatDecimal(inspectedPoint.mean_tools)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>LLM calls</dt>
-                    <dd className="mono">
-                      {formatDecimal(inspectedPoint.mean_llm_calls)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Cache hit %</dt>
-                    <dd className="mono">
-                      {inspectedPoint.mean_cache_hit_ratio != null
-                        ? formatPercent(
-                            inspectedPoint.mean_cache_hit_ratio * 100
-                          )
-                        : "—"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Cache busts</dt>
-                    <dd className="mono">
-                      {inspectedPoint.total_cache_busts != null
-                        ? String(inspectedPoint.total_cache_busts)
-                        : "—"}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </LabeledSummaryRegion>
-          )}
         </div>
+        {inspectedPoint && (
+          <LabeledSummaryRegion
+            as="section"
+            className="lineage-readout"
+            ariaLive="polite"
+            ariaLabel="Selected harness version details"
+          >
+            <div className="lineage-readout-body" key={inspectedPoint.version}>
+              <div className="lineage-readout-title">
+                <strong>{inspectedPoint.label}</strong>
+                <div className="lineage-readout-badges">
+                  {paretoSet.has(inspectedPoint.version) && (
+                    <span className="badge badge-green">Pareto optimal</span>
+                  )}
+                  {inspectedPoint.version === "baseline" && (
+                    <span className="badge badge-neutral">Anchor</span>
+                  )}
+                  {isRegression(inspectedPoint) && (
+                    <span className="badge badge-amber">
+                      {hasPricing ? "Higher cost" : "More tools"}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <dl className="lineage-readout-grid">
+                <div>
+                  <dt>Pass rate</dt>
+                  <dd className="mono">
+                    {formatPercent(
+                      inspectedPoint.pass_rate != null
+                        ? inspectedPoint.pass_rate * 100
+                        : null
+                    )}{" "}
+                    ({inspectedPoint.passed_count}/{inspectedPoint.n_runs})
+                  </dd>
+                </div>
+                <div>
+                  <dt>Cost / run</dt>
+                  <dd className="mono">
+                    {formatCurrency(inspectedPoint.mean_cost_usd)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>$/pass</dt>
+                  <dd className="mono">
+                    {formatCurrency(inspectedPoint.cost_per_passing_patch_usd)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    {!hasPricing
+                      ? "Tools"
+                      : costAxis === "cost_per_run"
+                        ? "$/run"
+                        : "$/pass"}{" "}
+                    vs baseline
+                  </dt>
+                  <dd
+                    className={
+                      change == null || change === 0
+                        ? ""
+                        : change < 0
+                          ? "text-sea"
+                          : "text-rust"
+                    }
+                  >
+                    {change == null ? "—" : formatSignedPercent(change)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Avg tools</dt>
+                  <dd className="mono">
+                    {formatDecimal(inspectedPoint.mean_tools)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>LLM calls</dt>
+                  <dd className="mono">
+                    {formatDecimal(inspectedPoint.mean_llm_calls)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Cache hit %</dt>
+                  <dd className="mono">
+                    {inspectedPoint.mean_cache_hit_ratio != null
+                      ? formatPercent(inspectedPoint.mean_cache_hit_ratio * 100)
+                      : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Cache busts</dt>
+                  <dd className="mono">
+                    {inspectedPoint.total_cache_busts != null
+                      ? String(inspectedPoint.total_cache_busts)
+                      : "—"}
+                  </dd>
+                </div>
+              </dl>
+              <p className="readout-note">
+                {lockedVersion === inspectedPoint.version
+                  ? "Pinned. Select again to release. "
+                  : ""}
+                Changes compare cohort averages. Task mix and sample sizes can
+                differ.
+              </p>
+            </div>
+          </LabeledSummaryRegion>
+        )}
 
         <div className="lineage-bars-card">
           <div className="lineage-plot-head">
@@ -1140,7 +547,7 @@ const IterationLineage = memo(function IterationLineage({
 
                   <div
                     className="lineage-bar-track"
-                    style={{ width: `${Math.max(4, trackPct)}%` }}
+                    style={{ width: `${trackPct}%` }}
                     aria-hidden="true"
                   >
                     {hasTokenBars ? (
@@ -1243,7 +650,8 @@ const IterationLineage = memo(function IterationLineage({
                 )}
                 {isRegression(inspectedPoint) && (
                   <span className="badge badge-amber">
-                    <TrendingDown size={12} /> Higher cost
+                    <TrendingDown size={12} />{" "}
+                    {hasPricing ? "Higher cost" : "More tools"}
                   </span>
                 )}
               </div>
@@ -1255,7 +663,7 @@ const IterationLineage = memo(function IterationLineage({
                   : `${formatDecimal(inspectedPoint.mean_tools)} tools`}
                 {inspectedPoint.version !== "baseline" &&
                   finite(inspectedPoint.cost_delta_vs_baseline_pct) &&
-                  ` (${formatSignedPercent(inspectedPoint.cost_delta_vs_baseline_pct)} vs base)`}
+                  ` per run (${formatSignedPercent(inspectedPoint.cost_delta_vs_baseline_pct)} matched cost vs baseline)`}
               </span>
             </div>
             {VERSION_ROLES[inspectedPoint.version] && (
@@ -1349,7 +757,7 @@ const IterationLineage = memo(function IterationLineage({
                       {p.version === "baseline"
                         ? "Baseline anchor"
                         : finite(p.cost_delta_vs_baseline_pct)
-                          ? `${formatSignedPercent(p.cost_delta_vs_baseline_pct)} vs base`
+                          ? `${formatSignedPercent(p.cost_delta_vs_baseline_pct)} matched cost vs baseline`
                           : p.mean_cache_hit_ratio != null
                             ? `${formatPercent(p.mean_cache_hit_ratio * 100)} cache`
                             : "Unpriced"}
