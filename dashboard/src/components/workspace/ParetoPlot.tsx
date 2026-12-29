@@ -9,6 +9,8 @@ import { finite } from "../../lib/workspace";
 
 type Props = {
   points: LineagePoint[];
+  extent?: LineagePoint[];
+  zoom?: number;
   model: string;
   axis: string;
   priced: boolean;
@@ -70,6 +72,8 @@ function domain(low: number, high: number, count: number, padding: number) {
 
 export function ParetoPlot({
   points,
+  extent = [],
+  zoom = 1,
   model,
   axis,
   priced,
@@ -82,7 +86,8 @@ export function ParetoPlot({
   regression,
 }: Props) {
   const wrapper = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(650);
+  const [viewport, setWidth] = useState(650);
+  const width = viewport * zoom;
   const [links, setLinks] = useState(false);
   const marker = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   useEffect(() => {
@@ -95,14 +100,18 @@ export function ParetoPlot({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const valid = points.flatMap((point) => {
-    const val = xValue(point);
-    return finite(val) && finite(point.pass_rate)
-      ? [{ point, val, pass: point.pass_rate * 100 }]
-      : [];
-  });
-  const xs = valid.map((p) => p.val);
-  const ys = valid.map((p) => p.pass);
+  const project = (entries: LineagePoint[]) =>
+    entries.flatMap((point) => {
+      const val = xValue(point);
+      return finite(val) && finite(point.pass_rate)
+        ? [{ point, val, pass: point.pass_rate * 100 }]
+        : [];
+    });
+  const valid = project(points);
+  const all = valid.concat(project(extent));
+  const maxN = Math.max(1, ...all.map((d) => d.point.n_runs ?? 0));
+  const xs = all.map((p) => p.val);
+  const ys = all.map((p) => p.pass);
   const x = domain(
     xs.length ? Math.min(...xs) : 0,
     xs.length ? Math.max(...xs) : 1,
@@ -125,6 +134,19 @@ export function ParetoPlot({
     y: sy(pass),
     point,
   }));
+  const cursor = dots.find((d) => d.point.version === active);
+  const cursorX = cursor?.x;
+  useEffect(() => {
+    const node = wrapper.current;
+    if (!node) return;
+    if (zoom === 1) node.scrollLeft = 0;
+    else if (
+      cursorX != null &&
+      (cursorX < node.scrollLeft + 25 ||
+        cursorX > node.scrollLeft + viewport - 25)
+    )
+      node.scrollLeft = cursorX - viewport / 2;
+  }, [zoom, viewport, cursorX]);
   const labels = placeLabels(dots, left - 10, right + 15, bottom);
   const efficient = dots
     .filter((d) => frontier.has(d.point.version))
@@ -181,6 +203,7 @@ export function ParetoPlot({
             role="group"
             aria-label={`Pareto frontier plot for ${model}: ${axis} versus pass rate`}
             className="lineage-svg"
+            style={{ width: `${zoom * 100}%`, maxWidth: "none" }}
           >
             <g aria-hidden="true">
               <defs>
@@ -231,6 +254,22 @@ export function ParetoPlot({
                       </text>
                     </g>
                   )
+              )}
+              {cursor && (
+                <text
+                  x={width - 10}
+                  y={13}
+                  textAnchor="end"
+                  className="axis-name cursor-value"
+                >
+                  {width > 390 && cursor.point.label + " · "}
+                  {cursor.point.passed_count}/{cursor.point.n_runs} passed
+                  {width > 320 &&
+                    " · " +
+                      (priced
+                        ? formatCurrency(xValue(cursor.point))
+                        : formatDecimal(xValue(cursor.point)) + " tools")}
+                </text>
               )}
               <text x={left} y={13} className="axis-name">
                 Pass rate ↑
@@ -285,17 +324,26 @@ export function ParetoPlot({
                     />
                   );
                 })}
+              {cursor && (
+                <g stroke="var(--muted)" strokeDasharray="3 4" opacity=".7">
+                  <path
+                    d={`M${left} ${cursor.y} H${cursor.x} V${bottom}`}
+                    fill="none"
+                  />
+                </g>
+              )}
             </g>
             {dots.map(({ x, y, point: p }, i) => {
               const label = labels[i];
               const optimal = frontier.has(p.version);
               const on = active === p.version;
+              const radius = Math.sqrt(16 + (56 * (p.n_runs ?? 0)) / maxN);
               const color = optimal
                 ? "var(--sea)"
                 : regression(p)
                   ? "var(--rust)"
                   : "var(--iris)";
-              const description = `${p.label}, ${formatPercent((p.pass_rate ?? 0) * 100)} pass rate, ${priced ? formatCurrency(xValue(p)) : formatDecimal(xValue(p)) + " tools"}${optimal ? ", Pareto optimal" : ""}`;
+              const description = `${p.label}, ${p.n_runs} runs, ${formatPercent((p.pass_rate ?? 0) * 100)} pass rate, ${priced ? formatCurrency(xValue(p)) : formatDecimal(xValue(p)) + " tools"}${optimal ? ", Pareto optimal" : ""}`;
               return (
                 <g
                   className={`pareto-node${on ? " is-active" : ""}`}
@@ -326,6 +374,12 @@ export function ParetoPlot({
                       opacity=".65"
                     />
                   )}
+                  <title>
+                    {model} · {p.label} · {p.passed_count}/{p.n_runs} passed ·{" "}
+                    {priced
+                      ? formatCurrency(xValue(p))
+                      : formatDecimal(xValue(p)) + " tools"}
+                  </title>
                   <circle cx={x} cy={y} r="16" fill="transparent" />
                   <circle
                     cx={x}
@@ -349,7 +403,7 @@ export function ParetoPlot({
                     <circle
                       cx={x}
                       cy={y}
-                      r="10"
+                      r={radius + 4}
                       fill="var(--paper)"
                       stroke={color}
                       strokeWidth="1.6"
@@ -358,7 +412,7 @@ export function ParetoPlot({
                   <circle
                     cx={x}
                     cy={y}
-                    r={on ? 6.5 : 5.5}
+                    r={radius}
                     fill={p.version === "baseline" ? "var(--paper)" : color}
                     stroke={color}
                     strokeWidth="2.5"
@@ -379,8 +433,8 @@ export function ParetoPlot({
       </div>
       <p className="frontier-caption">
         Upper left means {priced ? "lower cost" : "fewer tool calls"} and higher
-        pass rate. Shading marks outcomes matched or beaten on both axes. Select
-        a version to pin it.
+        pass rate. Larger circles mean more runs. Shading marks outcomes matched
+        or beaten on both axes. Select a version to pin it.
       </p>
     </>
   );

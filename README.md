@@ -29,18 +29,19 @@ A coding agent can spend tokens rereading files or planning an edit. Which use o
 
 | Question | Where to look |
 | --- | --- |
-| Which workflows pass more often for the same task and model? | [Overview](https://zenzerjs.github.io/Ai-Lab/#overview) compares matched workflows. Scroll to the Pareto frontier to compare cost per run or verified pass, then select a point to pin its details. |
+| Which workflows pass more often for the same task and model? | [Overview](https://zenzerjs.github.io/Ai-Lab/#overview) compares each workflow with its matched baseline. |
+| How do two models compare? | Choose **Explore models** on Overview. Select a matrix cell to inspect a workflow, compare two models on shared tasks in **Head-to-head**, or follow a version in **Evolution**. |
 | What happened on a particular task? | [Experiments](https://zenzerjs.github.io/Ai-Lab/#tasks) breaks down individual runs and rubric scores. |
-| How consistent is a difference? | [Deep analytics](https://zenzerjs.github.io/Ai-Lab/#analytics) plots paired changes and exploratory 95% intervals. Switch to the table for exact values or filter for results that pass the false discovery rate adjustment. |
+| How consistent is a difference? | [Deep analytics](https://zenzerjs.github.io/Ai-Lab/#analytics) lets you inspect paired changes and exploratory 95% intervals. Use the histograms and correlation grid to explore run measurements within a pricing scope. |
 | How would different prices affect spend? | [Model simulator](https://zenzerjs.github.io/Ai-Lab/#simulator) applies saved rates to recorded token counts. It makes no model calls. |
 | What did the agents build? | [Sandboxes](https://zenzerjs.github.io/Ai-Lab/#sandboxes) lets you try the artifacts and switch between versions. |
-| Can I inspect the source records? | [Evidence ledger](https://zenzerjs.github.io/Ai-Lab/#audit) filters runs by model, task, pricing and evidence status. Export the filtered records as JSON. |
+| Can I inspect the source records? | [Evidence ledger](https://zenzerjs.github.io/Ai-Lab/#audit) has compact rows for scanning. Choose **Inspect** beside a run ID to see token and cache usage, or export the filtered records as JSON. |
 
 ---
 
 ## 🧭 The ICM Versions at a Glance
 
-The Pareto frontier shows which versions achieve a given pass rate at the lowest recorded cost. For unpriced models, it uses average tool calls instead.
+The Pareto frontier shows which versions achieve a given pass rate at the lowest recorded cost. For unpriced models, it uses average tool calls instead. Add a second model to compare plots on shared scales. Larger circles indicate more runs. Zoom in and select a point to pin its details.
 
 | Version | What changed | Best suited for |
 |---|---|---|
