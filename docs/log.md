@@ -1,5 +1,8 @@
 # Knowledge Bundle Update Log
 
+## 2026-12-29
+* **TSK-031** added responsive Pareto and paired interval plots to the [Frontend Workspace](/concepts/frontend-workspace.md), with clearer experiment, spending, sandbox and evidence views.
+
 ## 2026-12-28
 * **TSK-030** aligned the [Overview charts](/concepts/frontend-workspace.md) by workflow and metric, added the five-layer ICM illustration and isolated the Windows adapter test environment for Linux CI.
 * **TSK-029** added the All metrics view to the [Frontend Workspace](/concepts/frontend-workspace.md). It shows signed changes with separate scales for pass rate and relative differences, and respects reduced motion.
