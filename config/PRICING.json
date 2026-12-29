@@ -87,14 +87,14 @@
       "fetched_at": "2026-11-20T00:00:00Z"
     },
     "gemini-4-argon": {
-      "input_usd_per_mtok": 2.00,
-      "cache_read_usd_per_mtok": 0.10,
-      "output_usd_per_mtok": 10.00,
+      "input_usd_per_mtok": 4.00,
+      "cache_read_usd_per_mtok": 0.20,
+      "output_usd_per_mtok": 20.00,
       "cache_accounting": "separate",
       "thinking_billed_as": "output",
       "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
-      "fetched_at": "2026-11-20T00:00:00Z",
-      "prompt_tier_note": "Introductory rate through Nov 30, 2026 ($4.00/$0.20/$20.00 starting Dec 1, 2026)."
+      "fetched_at": "2026-12-23T00:00:00Z",
+      "prompt_tier_note": "Standard rate effective Dec 1, 2026 (introductory rate of $2.00/$0.10/$10.00 expired Nov 30, 2026)."
     },
     "gemini-4-hydrogen": {
       "input_usd_per_mtok": 1.50,
