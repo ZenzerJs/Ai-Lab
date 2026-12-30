@@ -3133,6 +3133,17 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
     }
 
 
+def _check_staged_phase_accounting(phase: Dict[str, Any], rate_card: Optional[Mapping[str, Any]]) -> None:
+    """Mark an individual phase before its counters can be added to another."""
+    state = ledger.usage_accounting_state(phase["usage"], rate_card)
+    if state != "complete":
+        phase["cost_status"] = "incomplete"
+        _append_unique(phase["exclusion_reasons"], ["partial_telemetry"])
+    if state == "conflict":
+        phase["usage"]["total_tokens"] = None
+        _append_unique(phase["exclusion_reasons"], ["telemetry_conflict"])
+
+
 def _run_staged_two_phase(
     *,
     task_id: str,
@@ -3154,6 +3165,7 @@ def _run_staged_two_phase(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    rate_card: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run two-session icm_staged (Phase 1 read-only plan -> fresh-context Phase 2 exec)."""
     ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
@@ -3180,6 +3192,8 @@ def _run_staged_two_phase(
         acus_consumed=acus_consumed,
         deadline=invocation_deadline,
     )
+    phase_usages = [dict(p1["usage"])]
+    _check_staged_phase_accounting(p1, rate_card)
     _append_unique(exclusion_reasons, p1["exclusion_reasons"])
     p1_finished = time.monotonic()
     # Reported duration may conservatively exceed measured wall time. It must
@@ -3224,6 +3238,8 @@ def _run_staged_two_phase(
                 acus_consumed=acus_consumed,
                 deadline=deadline,
             )
+            phase_usages.append(dict(p2["usage"]))
+            _check_staged_phase_accounting(p2, rate_card)
             _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
     if p2 is not None and p1.get("resolved_model") and p2.get("resolved_model") and (
@@ -3272,6 +3288,7 @@ def _run_staged_two_phase(
 
     return {
         **agg,
+        "phase_usages": phase_usages,
         "infra_retry_attempts": list(p1.get("infra_retry_attempts") or []),
         "exclusion_reasons": exclusion_reasons,
         "evidence_ref": evidence_ref,
@@ -3382,6 +3399,10 @@ def run_benchmark_live(
         staged_meta: Dict[str, Any] = {}
 
         if arm == ICM_STAGED:
+            try:
+                staged_rate_card = ledger.get_pricing(model, db_path=db_path)
+            except ValueError:
+                staged_rate_card = None
             exec_bundle = _run_staged_two_phase(
                 task_id=task_id,
                 arm=arm,
@@ -3396,6 +3417,7 @@ def run_benchmark_live(
                 evidence_dir=evidence_dir,
                 safe_model=safe_model,
                 start_epoch=start_epoch,
+                rate_card=staged_rate_card,
                 max_infra_retries=max_infra_retries,
                 infra_retry_backoff_seconds=infra_retry_backoff_seconds,
                 devin_session_id=devin_session_id,
@@ -3530,6 +3552,7 @@ def run_benchmark_live(
                 acus_consumed=resolved_acus,
                 execution_status=execution_status,
                 validate_live_total=True,
+                phase_usages=exec_bundle.get("phase_usages"),
                 verification_status=verif_status,
                 manifest_id=manifest_id,
                 evaluator_hash=ev_hash,

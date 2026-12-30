@@ -41,7 +41,7 @@ def persist(conn, bundle, **extra):
     run_id = ledger.record_run(
         task_id="offline", arm="baseline", model=MODEL, run_index=1, timestamp="2026-01-01T00:00:00Z",
         cost_status=bundle["cost_status"], exclusion_reasons=bundle["exclusion_reasons"],
-        **bundle["usage"], conn=conn, validate_live_total=True, **extra,
+        **bundle["usage"], conn=conn, validate_live_total=True, phase_usages=bundle.get("phase_usages"), **extra,
     )
     return dict(conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
 
@@ -163,6 +163,7 @@ def test_staged_phase_identity_and_zero_plus_positive_reasoning(tmp_path, monkey
         task_id="offline", arm="icm_staged", run_index=1, model=MODEL, cmd_bin="gemini",
         timeout_seconds=10, workspace=ws, snapshot_dir=tmp_path, pre_hash="base",
         instructions_text="offline", evidence_dir=tmp_path, safe_model="m", start_epoch=1,
+        rate_card=ledger.get_pricing(MODEL, conn=priced_ledger),
     )
     assert bundle["usage"]["thinking_tokens"] == 10
     row = persist(priced_ledger, bundle)
@@ -251,3 +252,69 @@ def test_late_work_and_invalid_step_counter_cannot_settle(tmp_path, monkeypatch,
     assert bundle["cost_status"] == "incomplete" and "telemetry_conflict" in bundle["exclusion_reasons"]
     row = persist(priced_ledger, bundle)
     assert row["cost_usd"] is None and row["total_tokens"] is None
+
+
+@pytest.mark.parametrize("scenario,complete", [("cancelled_totals", False), ("masked_cache", False), ("valid", True)])
+def test_staged_checks_each_phase_not_only_aggregate(tmp_path, monkeypatch, scenario, complete):
+    model = "claude-fable-5-2"
+    conn = ledger.get_connection(tmp_path / "phase-accounting.db")
+    try:
+        ledger.seed_pricing(conn=conn)
+        base = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 10,
+                "thinking_tokens": 10, "total_tokens": 130}
+        if scenario == "cancelled_totals":
+            first, second = {**base, "total_tokens": 120}, {**base, "total_tokens": 140}
+        elif scenario == "masked_cache":
+            first = {**base, "input_tokens": 1, "total_tokens": 31}
+            second = {**base, "input_tokens": 199, "cache_read_tokens": 0, "total_tokens": 229}
+        else:
+            first = second = base
+        responses = [subprocess.CompletedProcess([], 0, stdout=raw([
+            {"event": "result", "result": {"status": "SUCCESS", "model": model, "usage": usage}}
+        ]), stderr=b"") for usage in (first, second)]
+        monkeypatch.setattr(runner, "_run_cli_process", Mock(side_effect=responses))
+        monkeypatch.setattr(runner, "build_staged_prompts", lambda *a, **kw: ("plan", None))
+        monkeypatch.setattr(runner, "build_staged_exec_prompt", lambda **kw: "execute")
+        ws = SimpleNamespace(path=tmp_path, snapshot_tree_hash=lambda: "base")
+        bundle = runner._run_staged_two_phase(
+            task_id="offline", arm="icm_staged", run_index=1, model=model, cmd_bin="fake-agy",
+            timeout_seconds=10, workspace=ws, snapshot_dir=tmp_path, pre_hash="base",
+            instructions_text="offline", evidence_dir=tmp_path, safe_model="m", start_epoch=1,
+            rate_card=ledger.get_pricing(model, conn=conn),
+        )
+        assert bundle["cost_status"] == (None if complete else "incomplete")
+        assert bundle["usage"]["total_tokens"] == (260 if complete else None)
+        run_id = ledger.record_run(task_id="offline", arm="icm_staged", model=model, run_index=1,
+            timestamp="2026-01-01T00:00:00Z", cost_status=bundle["cost_status"],
+            exclusion_reasons=bundle["exclusion_reasons"], validate_live_total=True,
+            phase_usages=bundle["phase_usages"], conn=conn, **bundle["usage"])
+        row = dict(conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
+        if complete:
+            assert row["cost_status"] == "usage_estimate" and row["total_tokens"] == 260 and row["cost_usd"] > 0
+        else:
+            assert row["cost_status"] == "incomplete" and row["cost_usd"] is None and row["total_tokens"] is None
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("scenario", ["cancelled_totals", "masked_cache"])
+def test_persistence_rechecks_staged_phases_under_current_rate_card(tmp_path, scenario):
+    conn = ledger.get_connection(tmp_path / "persistence-accounting.db")
+    try:
+        ledger.seed_pricing(conn=conn)
+        base = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 10,
+                "thinking_tokens": 10, "total_tokens": 130}
+        if scenario == "cancelled_totals":
+            phases = [{**base, "total_tokens": 120}, {**base, "total_tokens": 140}]
+        else:
+            phases = [{**base, "input_tokens": 1, "total_tokens": 31},
+                      {**base, "input_tokens": 199, "cache_read_tokens": 0, "total_tokens": 229}]
+        aggregate = {key: sum(phase[key] for phase in phases) for key in base}
+        rates = ledger.get_pricing("claude-fable-5-2", conn=conn)
+        assert ledger.usage_accounting_state(aggregate, rates) == "complete"
+        rid = ledger.record_run(task_id="offline", arm="icm_staged", model="claude-fable-5-2", run_index=1,
+            timestamp="2026-01-01T00:00:00Z", validate_live_total=True, phase_usages=phases, conn=conn, **aggregate)
+        row = conn.execute("SELECT cost_status,cost_usd,total_tokens,exclusion_reasons FROM runs WHERE id=?", (rid,)).fetchone()
+        assert tuple(row)[:3] == ("incomplete", None, None) and "telemetry_conflict" in json.loads(row[3])
+    finally:
+        conn.close()

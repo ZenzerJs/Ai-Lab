@@ -2586,6 +2586,32 @@ def clear_task_runs(task_id: str, conn: Optional[sqlite3.Connection] = None, db_
     return count
 
 
+def usage_accounting_state(usage: Mapping[str, Any], rates: Optional[Mapping[str, Any]]) -> str:
+    """Classify exact receipt counters under one applicable rate-card schema.
+
+    A missing counter or unknown schema is incomplete, not zero. A subset
+    counter cannot exceed its containing counter, and separate counters must
+    contribute to the observed total. This check is additive only after each
+    individual receipt has passed.
+    """
+    keys = ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+    values = [usage.get(key) for key in keys]
+    if any(value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0) for value in values):
+        return "conflict"
+    inp, out, cache, think, total = values
+    if rates is None or any(value is None for value in (inp, out, cache, total)):
+        return "incomplete"
+    cache_mode = rates.get("cache_accounting")
+    thinking_subset = rates.get("thinking_billed_as") == "included_in_output"
+    if cache_mode not in ("subset", "separate") or (think is None and not thinking_subset):
+        return "incomplete"
+    expected = inp + out + (cache if cache_mode == "separate" else 0) + (0 if thinking_subset else think)
+    if (total != expected or (cache_mode == "subset" and cache > inp)
+            or (thinking_subset and think is not None and think > out)):
+        return "conflict"
+    return "complete"
+
+
 def record_run(
     task_id: str,
     arm: str,
@@ -2628,6 +2654,7 @@ def record_run(
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
     validate_live_total: bool = False,
+    phase_usages: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> int:
     """Record a run into the SQLite ledger with full provenance and accounting metadata."""
     should_close = False
@@ -2643,38 +2670,31 @@ def record_run(
         reason in (exclusion_reasons or []) for reason in
         ("mixed_resolved_models", "resolved_model_mismatch", "resolved_model_unverified", "telemetry_conflict")
     )
-    if validate_live_total and not is_part and not price_uncertain and total_tokens is not None:
-        # Validate the actual terminal total against the requested rate card's
-        # accounting schema; generic streams can otherwise admit both subset
-        # and separate arithmetic before the ledger knows the applicable rate.
+    if validate_live_total and not is_part and not price_uncertain:
+        # Recheck each staged receipt with the same rate card used at the
+        # persistence boundary, even if the earlier runner check passed.
+        # Contradictory phases may otherwise cancel in aggregate arithmetic.
         try:
             rates = get_pricing(model, conn=conn, db_path=db_path)
         except ValueError:
             rates = None
-        if rates is not None and input_tokens is not None and output_tokens is not None:
-            cache_mode = rates.get("cache_accounting")
-            thinking_mode = rates.get("thinking_billed_as")
-            thinking_subset = thinking_mode == "included_in_output"
-            thinking_known = thinking_tokens is not None or thinking_subset
-            cache_known = cache_read_tokens is not None
-            if cache_mode in ("subset", "separate") and cache_known and thinking_known:
-                expected = input_tokens + output_tokens
-                if cache_mode == "separate":
-                    expected += cache_read_tokens
-                if not thinking_subset:
-                    expected += thinking_tokens
-                if (
-                    total_tokens != expected
-                    or (cache_mode == "subset" and cache_read_tokens > input_tokens)
-                    or (thinking_subset and thinking_tokens is not None and thinking_tokens > output_tokens)
-                ):
-                    total_tokens = None
-                    price_uncertain = is_part = True
-                    if exclusion_reasons is None:
-                        exclusion_reasons = []
-                    for reason in ("telemetry_conflict", "partial_telemetry"):
-                        if reason not in exclusion_reasons:
-                            exclusion_reasons.append(reason)
+        aggregate_usage = {
+            "input_tokens": input_tokens, "output_tokens": output_tokens,
+            "cache_read_tokens": cache_read_tokens, "thinking_tokens": thinking_tokens,
+            "total_tokens": total_tokens,
+        }
+        states = [usage_accounting_state(receipt, rates) for receipt in [aggregate_usage, *(phase_usages or [])]]
+        if "conflict" in states or "incomplete" in states:
+            is_part = True
+            if exclusion_reasons is None:
+                exclusion_reasons = []
+            if "conflict" in states:
+                total_tokens = None
+                price_uncertain = True
+                if "telemetry_conflict" not in exclusion_reasons:
+                    exclusion_reasons.append("telemetry_conflict")
+            if "partial_telemetry" not in exclusion_reasons:
+                exclusion_reasons.append("partial_telemetry")
     if total_tokens is None and input_tokens is not None and not is_part and not price_uncertain:
         rates = None
         try:
