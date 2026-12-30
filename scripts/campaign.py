@@ -937,7 +937,7 @@ def _finalize_linked_attempt(
     result: Dict[str, Any],
     observed_cache: str,
     require_run: bool,
-) -> Tuple[bool, bool]:
+) -> Tuple[bool, bool, Optional[float]]:
     """Atomically finalize only the claimed attempt and its positively owned run.
 
     Missing/mismatched ownership or a duplicate terminal result cannot re-link
@@ -951,7 +951,7 @@ def _finalize_linked_attempt(
         ).fetchone()
         if owner is None or owner["attempt_id"] != attempt_id:
             conn.rollback()
-            return False, False
+            return False, False, None
         if owner["status"] not in _IN_FLIGHT_SLOT_STATUSES:
             conn.execute(
                 "UPDATE campaign_slots SET cost_complete=0, error_message=COALESCE(error_message, ?) "
@@ -959,7 +959,7 @@ def _finalize_linked_attempt(
                 ("duplicate_finalization_conflict", slot.campaign_id, slot.slot_id, attempt_id),
             )
             conn.commit()
-            return False, False
+            return False, False, None
 
         notes = None
         if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0:
@@ -988,8 +988,30 @@ def _finalize_linked_attempt(
                     ).fetchone() is None
                 ):
                     notes = candidate_notes
+                    ledger_price = _finite_nonnegative_usd(row["cost_usd"])
+                    prices = [amount for amount in (cost_usd, ledger_price) if amount is not None]
+                    known_price = max(prices) if prices else None
+                    # An owned run and its returned outcome must agree on
+                    # reported spend. Keep the larger observed estimate even
+                    # when the conflict prevents settling either value.
+                    price_conflict = cost_usd is not None and ledger_price is not None and cost_usd != ledger_price
+                    status_conflict = (
+                        result.get("cost_status") is not None
+                        and result["cost_status"] != row["cost_status"]
+                    )
+                    if price_conflict or status_conflict:
+                        conn.execute(
+                            "UPDATE campaign_slots SET status='ambiguous',run_id=?,estimated_cost_usd=?,"
+                            "cost_complete=0,error_message=?,updated_at=? WHERE campaign_id=? AND slot_id=? "
+                            "AND attempt_id=? AND status IN ('claimed','running')",
+                            (run_id, known_price, "result_cost_conflict", datetime.now(timezone.utc).isoformat(),
+                             slot.campaign_id, slot.slot_id, attempt_id),
+                        )
+                        conn.commit()
+                        return False, False, known_price
                     cost_complete = bool(cost_complete and row["cost_status"] == "usage_estimate"
-                                         and _finite_nonnegative_usd(row["cost_usd"]) == cost_usd)
+                                         and ledger_price == cost_usd)
+                    cost_usd = known_price
 
         if (run_id is not None and notes is None) or (require_run and run_id is None):
             conn.execute(
@@ -998,7 +1020,7 @@ def _finalize_linked_attempt(
                 ("result_link_conflict", datetime.now(timezone.utc).isoformat(), slot.campaign_id, slot.slot_id, attempt_id),
             )
             conn.commit()
-            return False, False
+            return False, False, None
 
         if notes is not None:
             notes.update({
@@ -1017,9 +1039,9 @@ def _finalize_linked_attempt(
         )
         if cur.rowcount != 1:
             conn.rollback()
-            return False, False
+            return False, False, None
         conn.commit()
-        return True, cost_complete
+        return True, cost_complete, cost_usd
     except Exception:
         if conn.in_transaction:
             conn.rollback()
@@ -1202,7 +1224,7 @@ def execute_campaign_batch(
             complete = _has_complete_cost(res, exec_status, gemini_cli=runner._is_gemini_cli(cli_cmd))
             if link_conn is not None and attempt_id is not None:
                 try:
-                    finalized, complete = _finalize_linked_attempt(
+                    finalized, complete, price = _finalize_linked_attempt(
                         link_conn, slot, attempt_id, exec_status, res.get("run_id"), price,
                         complete, res, str(res.get("observed_cache_condition") or "unknown"),
                         require_run=run_callable is None,

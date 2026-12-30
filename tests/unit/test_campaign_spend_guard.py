@@ -324,3 +324,35 @@ def test_plan_hash_conflict_does_not_quarantine_old_attempt(tmp_path):
         assert tuple(state) == ("claimed", "old")
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("persisted,returned", [(2.0, 0.1), (0.1, 2.0)])
+def test_owned_result_cost_conflict_retains_highest_estimate_and_halts(tmp_path, persisted, returned):
+    plan = manifest(2)
+    db = tmp_path / "test.db"
+    def fake_runner(**kwargs):
+        conn = ledger.get_connection(db)
+        try:
+            result = _owned_result(conn, kwargs)
+            with conn:
+                conn.execute("UPDATE runs SET cost_usd=? WHERE id=?", (persisted, result["run_id"]))
+            return {**result, "cost_usd": returned}
+        finally:
+            conn.close()
+    answer = campaign.execute_campaign_batch(
+        plan, db_path=db, run_callable=fake_runner, budget_usd=2, slot_cap_usd=1,
+        suspend_on_missing_telemetry=False,
+    )
+    assert answer["executed_count"] == 1 and answer["halted_reason"] == "bookkeeping_conflict"
+    conn = ledger.get_connection(db)
+    try:
+        row = conn.execute("SELECT status,estimated_cost_usd,reserved_cost_usd,cost_complete FROM campaign_slots "
+                           "WHERE attempt_id IS NOT NULL").fetchone()
+        assert tuple(row) == ("ambiguous", 2.0, 1.0, 0)
+    finally:
+        conn.close()
+    resumed = campaign.execute_campaign_batch(
+        plan, db_path=db, run_callable=lambda **kw: pytest.fail("known high cost was discarded"),
+        budget_usd=2, slot_cap_usd=1, suspend_on_missing_telemetry=False,
+    )
+    assert resumed["halted_reason"] == "budget_ceiling_reached" and resumed["executed_count"] == 0
