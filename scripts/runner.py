@@ -2251,7 +2251,13 @@ def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
 
 
 def _gemini_terminal_conflict(events: Sequence[Dict[str, Any]]) -> bool:
+    seen_result = False
     for event in events:
+        kind = event.get("type")
+        if kind == "result":
+            seen_result = True
+        elif seen_result and kind in {"init", "message", "tool_use", "tool_result"}:
+            return True
         stats = event.get("stats")
         if event.get("type") != "result" or not isinstance(stats, dict):
             continue
@@ -2323,40 +2329,126 @@ def _codex_terminal_complete(events: Sequence[Dict[str, Any]]) -> bool:
     return completed > 0 and not open_turn
 
 
+_TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+
+
+def _generic_event_parts(event: Dict[str, Any]) -> Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]:
+    kind = str(event.get("type") or event.get("event") or "").lower()
+    nested = next((event[key] for key in ("result", "step_update", "init") if isinstance(event.get(key), dict)), None)
+    payload = nested if nested is not None else event
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        usage = payload if any(key in payload for key in _TOKEN_FIELDS) else None
+    return kind, payload, usage
+
+
+def _generic_terminal_state(events: Sequence[Dict[str, Any]]) -> Tuple[bool, bool]:
+    """Check the terminal receipt itself, not the parser's turn fallback.
+
+    The generic protocol has both per-turn and per-step evidence. Compare
+    each independently to the cumulative terminal; don't sum them together.
+    Pricing-specific accounting is checked against the rate card at persistence.
+    """
+    terminal: Optional[Tuple[int, ...]] = None
+    complete = True
+    turn_usage: Dict[Any, Dict[str, Any]] = {}
+    step_usage: Dict[Any, Dict[str, Any]] = {}
+    seen_terminal = False
+    for event in events:
+        kind, payload, usage = _generic_event_parts(event)
+        is_terminal = kind in ("run_complete", "session_end", "summary", "result") or "result" in event
+        is_turn = kind == "turn" or "turn" in event
+        is_step = kind == "step_update"
+        if is_terminal:
+            seen_terminal = True
+            if usage is None or any(_nonnegative_counter(usage.get(key)) is None for key in _TOKEN_FIELDS):
+                complete = False
+                continue
+            values = tuple(usage[key] for key in _TOKEN_FIELDS)
+            inp, out, cache, think, total = values
+            # Every supported accounting schema includes at least input and
+            # output. Cache and thinking may overlap or be separate.
+            possible_totals = {inp + out + c + t for c in (0, cache) for t in (0, think)}
+            if total not in possible_totals or (terminal is not None and terminal != values):
+                return False, True
+            terminal = values
+        elif is_turn or is_step or usage is not None or kind in {"message", "tool_use", "tool_result", "agent_response"}:
+            if seen_terminal:
+                return False, True
+            if usage is not None:
+                if any(usage.get(key) is not None and _nonnegative_counter(usage[key]) is None for key in _TOKEN_FIELDS):
+                    return False, True
+                if is_turn:
+                    turn_index = _nonnegative_counter(event.get("turn", 0))
+                    if turn_index is None:
+                        return False, True
+                    turn_usage[turn_index] = usage
+                elif is_step and payload.get("step_type") == "agent_response":
+                    step_index = payload.get("step_index", len(step_usage))
+                    if not isinstance(step_index, (str, int)) or isinstance(step_index, bool):
+                        return False, True
+                    step_usage[step_index] = usage
+    if terminal is None:
+        return False, False
+    for group in (turn_usage, step_usage):
+        for i, key in enumerate(_TOKEN_FIELDS):
+            values = [_nonnegative_counter(usage.get(key)) for usage in group.values()]
+            if sum(value for value in values if value is not None) > terminal[i]:
+                return False, True
+    return complete, False
+
+
+def _model_identity(value: Any) -> Optional[str]:
+    if isinstance(value, str):
+        value = value.strip()
+        if value and value.lower() not in {"auto", "unknown", "default"}:
+            return value
+    return None
+
+
+def _model_observations(event: Dict[str, Any]) -> List[Any]:
+    """Read explicit identity fields on init, usage-bearing, and terminal records."""
+    kind, payload, usage = _generic_event_parts(event)
+    terminal = kind in {"result", "turn.completed", "response.completed", "run_complete", "session_end", "summary"}
+    if not (kind == "init" or usage is not None or terminal):
+        return []
+    values = [obj["model"] for obj in (event, payload, usage) if isinstance(obj, dict) and "model" in obj]
+    stats = event.get("stats")
+    if isinstance(stats, dict) and isinstance(stats.get("models"), dict):
+        values.extend(stats["models"])
+    return values
+
+
 def _extract_reported_model_ids(lines: Sequence[Any]) -> Set[str]:
     """Retain all observed non-placeholder model identities, not only the first."""
     reported: Set[str] = set()
-
-    def add(value: Any) -> None:
-        if isinstance(value, str):
-            value = value.strip()
-            if value and value.lower() not in {"auto", "unknown", "default"}:
-                reported.add(value)
-
     for raw in lines:
-        if isinstance(raw, dict):
-            event = raw
-        else:
-            try:
-                event = json.loads(raw)
-            except (TypeError, json.JSONDecodeError):
-                continue
-            if not isinstance(event, dict):
-                continue
-        ev_type = str(event.get("type") or event.get("event") or "").lower()
-        if ev_type == "init":
-            add(event.get("model"))
-            if isinstance(event.get("init"), dict):
-                add(event["init"].get("model"))
-        elif ev_type in {"result", "turn.completed", "response.completed", "run_complete"}:
-            add(event.get("model"))
-            if isinstance(event.get("result"), dict):
-                add(event["result"].get("model"))
-            stats = event.get("stats")
-            if isinstance(stats, dict) and isinstance(stats.get("models"), dict):
-                for model_id in stats["models"]:
-                    add(model_id)
+        try:
+            event = raw if isinstance(raw, dict) else json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(event, dict):
+            reported.update(identity for value in _model_observations(event) if (identity := _model_identity(value)))
     return reported
+
+
+def _actual_model_identity_verified(events: Sequence[Dict[str, Any]], gemini: bool) -> bool:
+    """Init is not terminal billing evidence; placeholders do not disappear."""
+    terminals = []
+    for event in events:
+        kind, payload, usage = _generic_event_parts(event)
+        observations = _model_observations(event)
+        if kind != "init" and any(_model_identity(value) is None for value in observations):
+            return False
+        if gemini and kind == "result":
+            stats = event.get("stats")
+            models = stats.get("models") if isinstance(stats, dict) else None
+            if not isinstance(models, dict) or not models or any(_model_identity(key) is None for key in models):
+                return False
+            terminals.append(True)
+        elif not gemini and kind in {"result", "turn.completed", "response.completed", "run_complete", "session_end", "summary"}:
+            terminals.append(bool(observations))
+    return bool(terminals) and all(terminals)
 
 
 def _extract_resolved_model(lines: Sequence[Any]) -> Optional[str]:
@@ -2691,6 +2783,19 @@ def _invoke_cli_phase(
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
     parsed_events, parse_error = ledger.parse_ndjson_events(stdout_lines)
+    if execution_status == "completed" and _is_gemini_cli(cmd_bin) and any(
+        event.get("type") == "result" and str(event.get("status", "")).lower() in {"error", "failed", "failure"}
+        for event in parsed_events
+    ):
+        # Successful process exit does not override the native execution result.
+        execution_status = "failed"
+        _append_unique(phase_exclusions, ["execution_failed"])
+        quota_exhausted = any(sig in combined_err for sig in _QUOTA_SIGNALS)
+        infra_error = quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS)
+        if quota_exhausted:
+            _append_unique(phase_exclusions, ["quota_exhausted"])
+        if infra_error:
+            _append_unique(phase_exclusions, ["infra_error"])
     if _is_codex_cli(cmd_bin):
         adapter_name: Optional[str] = "subset"
         telemetry_events: Sequence[Any] = _normalize_codex_events(parsed_events)
@@ -2713,11 +2818,13 @@ def _invoke_cli_phase(
     required_fields = ("input_tokens", "output_tokens", "cache_read_tokens")
     if not _is_codex_cli(cmd_bin):
         required_fields += ("thinking_tokens",)
-    native_complete = (
-        _gemini_terminal_complete(parsed_events) if _is_gemini_cli(cmd_bin)
-        else _codex_terminal_complete(parsed_events) if _is_codex_cli(cmd_bin)
-        else parsed["has_run_complete"]
-    )
+    generic_conflict = False
+    if _is_gemini_cli(cmd_bin):
+        native_complete = _gemini_terminal_complete(parsed_events)
+    elif _is_codex_cli(cmd_bin):
+        native_complete = _codex_terminal_complete(parsed_events)
+    else:
+        native_complete, generic_conflict = _generic_terminal_state(parsed_events)
     if (
         parse_error is not None or parsed["is_partial"] or not native_complete
         or not all(parsed["field_completeness"].get(key) for key in required_fields)
@@ -2725,12 +2832,13 @@ def _invoke_cli_phase(
         _append_unique(phase_exclusions, ["partial_telemetry"])
         cost_status = "incomplete"
 
-    if _is_gemini_cli(cmd_bin) and _gemini_terminal_conflict(parsed_events):
+    telemetry_conflict = generic_conflict or (_is_gemini_cli(cmd_bin) and _gemini_terminal_conflict(parsed_events))
+    if telemetry_conflict:
         _append_unique(phase_exclusions, ["telemetry_conflict", "partial_telemetry"])
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
-    if _is_gemini_cli(cmd_bin) and not native_complete:
+    if telemetry_conflict or (_is_gemini_cli(cmd_bin) and not native_complete):
         # The common parser can reconstruct totals from incomplete normalized
         # fields. Do not treat that derived number as an observed terminal total.
         usage["total_tokens"] = None
@@ -2799,7 +2907,8 @@ def _invoke_cli_phase(
     if len(reported_models) > 1:
         _append_unique(phase_exclusions, ["mixed_resolved_models"])
         cost_status = "incomplete"
-    elif resolved_model is None:
+    elif resolved_model is None or not _actual_model_identity_verified(parsed_events, _is_gemini_cli(cmd_bin)):
+        resolved_model = None
         _append_unique(phase_exclusions, ["resolved_model_unverified"])
         cost_status = "incomplete"
     elif resolved_model != model:
@@ -3420,6 +3529,7 @@ def run_benchmark_live(
                 cost_status=cost_status,
                 acus_consumed=resolved_acus,
                 execution_status=execution_status,
+                validate_live_total=True,
                 verification_status=verif_status,
                 manifest_id=manifest_id,
                 evaluator_hash=ev_hash,

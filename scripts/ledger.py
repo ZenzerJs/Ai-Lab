@@ -2627,6 +2627,7 @@ def record_run(
     contract_hash: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    validate_live_total: bool = False,
 ) -> int:
     """Record a run into the SQLite ledger with full provenance and accounting metadata."""
     should_close = False
@@ -2642,6 +2643,38 @@ def record_run(
         reason in (exclusion_reasons or []) for reason in
         ("mixed_resolved_models", "resolved_model_mismatch", "resolved_model_unverified", "telemetry_conflict")
     )
+    if validate_live_total and not is_part and not price_uncertain and total_tokens is not None:
+        # Validate the actual terminal total against the requested rate card's
+        # accounting schema; generic streams can otherwise admit both subset
+        # and separate arithmetic before the ledger knows the applicable rate.
+        try:
+            rates = get_pricing(model, conn=conn, db_path=db_path)
+        except ValueError:
+            rates = None
+        if rates is not None and input_tokens is not None and output_tokens is not None:
+            cache_mode = rates.get("cache_accounting")
+            thinking_mode = rates.get("thinking_billed_as")
+            thinking_subset = thinking_mode == "included_in_output"
+            thinking_known = thinking_tokens is not None or thinking_subset
+            cache_known = cache_read_tokens is not None
+            if cache_mode in ("subset", "separate") and cache_known and thinking_known:
+                expected = input_tokens + output_tokens
+                if cache_mode == "separate":
+                    expected += cache_read_tokens
+                if not thinking_subset:
+                    expected += thinking_tokens
+                if (
+                    total_tokens != expected
+                    or (cache_mode == "subset" and cache_read_tokens > input_tokens)
+                    or (thinking_subset and thinking_tokens is not None and thinking_tokens > output_tokens)
+                ):
+                    total_tokens = None
+                    price_uncertain = is_part = True
+                    if exclusion_reasons is None:
+                        exclusion_reasons = []
+                    for reason in ("telemetry_conflict", "partial_telemetry"):
+                        if reason not in exclusion_reasons:
+                            exclusion_reasons.append(reason)
     if total_tokens is None and input_tokens is not None and not is_part and not price_uncertain:
         rates = None
         try:

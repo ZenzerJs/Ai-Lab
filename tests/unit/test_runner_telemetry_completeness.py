@@ -41,7 +41,7 @@ def persist(conn, bundle, **extra):
     run_id = ledger.record_run(
         task_id="offline", arm="baseline", model=MODEL, run_index=1, timestamp="2026-01-01T00:00:00Z",
         cost_status=bundle["cost_status"], exclusion_reasons=bundle["exclusion_reasons"],
-        **bundle["usage"], conn=conn, **extra,
+        **bundle["usage"], conn=conn, validate_live_total=True, **extra,
     )
     return dict(conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
 
@@ -171,3 +171,83 @@ def test_staged_phase_identity_and_zero_plus_positive_reasoning(tmp_path, monkey
         assert row["cost_status"] == "incomplete" and row["cost_usd"] is None
     else:
         assert row["cost_status"] == "usage_estimate" and row["cost_usd"] == 250 / 1_000_000
+
+
+@pytest.mark.parametrize("models", [None, {MODEL: {}, "unknown": {}}, {MODEL: {}, "auto": {}}])
+def test_gemini_init_or_placeholder_cannot_establish_terminal_model(tmp_path, monkeypatch, priced_ledger, models):
+    stats = {key: value for key, value in BASE_STATS.items() if key != "models"}
+    if models is not None:
+        stats["models"] = models
+    bundle = invoke(tmp_path, monkeypatch, raw([{"type": "init", "model": MODEL}, native(stats)]))
+    assert bundle["cost_status"] == "incomplete" and "resolved_model_unverified" in bundle["exclusion_reasons"]
+    assert persist(priced_ledger, bundle)["cost_usd"] is None
+
+
+AGY_USAGE = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 0,
+             "thinking_tokens": 0, "total_tokens": 120}
+
+
+def agy_terminal(usage=AGY_USAGE):
+    return {"event": "result", "result": {"status": "SUCCESS", "model": MODEL, "usage": usage}}
+
+
+def agy_turn(model=MODEL, turn=1, usage=AGY_USAGE):
+    return {"event": "turn", "turn": turn, "model": model, "usage": usage}
+
+
+@pytest.mark.parametrize("events,reason", [
+    ([agy_turn(FALLBACK), agy_terminal()], "mixed_resolved_models"),
+    ([agy_turn(), {"type": "run_complete", "model": MODEL}], "partial_telemetry"),
+    ([agy_terminal({**AGY_USAGE, "total_tokens": 1})], "telemetry_conflict"),
+    ([agy_terminal(), agy_turn(turn=2)], "telemetry_conflict"),
+    ([agy_turn(usage={**AGY_USAGE, "input_tokens": 200, "total_tokens": 220}), agy_terminal()], "telemetry_conflict"),
+    ([{"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response",
+       "model": FALLBACK, "usage": AGY_USAGE}}, agy_terminal()], "mixed_resolved_models"),
+])
+def test_generic_invalid_terminal_or_usage_identity_never_settles(tmp_path, monkeypatch, priced_ledger, events, reason):
+    bundle = invoke(tmp_path, monkeypatch, raw([{"type": "init", "model": MODEL}, *events]), cli="fake-agy")
+    assert bundle["cost_status"] == "incomplete" and reason in bundle["exclusion_reasons"]
+    row = persist(priced_ledger, bundle)
+    assert row["cost_status"] == "incomplete"
+    if reason != "partial_telemetry":
+        assert row["cost_usd"] is None
+    if reason == "telemetry_conflict":
+        assert row["total_tokens"] is None
+
+
+def test_generic_coherent_actual_terminal_and_prior_usage_settle(tmp_path, monkeypatch, priced_ledger):
+    bundle = invoke(tmp_path, monkeypatch, raw([agy_turn(), agy_terminal()]), cli="fake-agy")
+    assert bundle["cost_status"] is None and persist(priced_ledger, bundle)["cost_status"] == "usage_estimate"
+
+
+def test_gemini_error_terminal_is_failed_but_complete_positive_cost_can_settle(tmp_path, monkeypatch, priced_ledger):
+    bundle = invoke(tmp_path, monkeypatch, raw([{**native(), "status": "error"}]))
+    assert bundle["execution_status"] == "failed" and "execution_failed" in bundle["exclusion_reasons"]
+    row = persist(priced_ledger, bundle, execution_status=bundle["execution_status"])
+    assert row["cost_status"] == "usage_estimate" and row["cost_usd"] > 0
+
+
+@pytest.mark.parametrize("total,expected_cost", [(120, None), (135, 135 / 1_000_000)])
+def test_generic_total_must_match_actual_separate_rate_card(tmp_path, monkeypatch, priced_ledger, total, expected_cost):
+    # 120 could be valid for subset accounting, but not this rate card.
+    usage = {**AGY_USAGE, "cache_read_tokens": 10, "thinking_tokens": 5, "total_tokens": total}
+    bundle = invoke(tmp_path, monkeypatch, raw([agy_terminal(usage)]), cli="fake-agy")
+    assert bundle["cost_status"] is None
+    row = persist(priced_ledger, bundle)
+    assert row["cost_usd"] == expected_cost
+    assert row["cost_status"] == ("incomplete" if expected_cost is None else "usage_estimate")
+    if expected_cost is None:
+        assert row["total_tokens"] is None and "telemetry_conflict" in json.loads(row["exclusion_reasons"])
+
+
+@pytest.mark.parametrize("cli,events", [
+    ("gemini", [native(), {"type": "tool_use", "name": "later"}]),
+    ("fake-agy", [agy_terminal(), {"type": "message", "role": "assistant", "text": "later"}]),
+    ("fake-agy", [{"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response",
+        "usage": {"input_tokens": -1}}}, agy_terminal()]),
+])
+def test_late_work_and_invalid_step_counter_cannot_settle(tmp_path, monkeypatch, priced_ledger, cli, events):
+    bundle = invoke(tmp_path, monkeypatch, raw(events), cli=cli)
+    assert bundle["cost_status"] == "incomplete" and "telemetry_conflict" in bundle["exclusion_reasons"]
+    row = persist(priced_ledger, bundle)
+    assert row["cost_usd"] is None and row["total_tokens"] is None
