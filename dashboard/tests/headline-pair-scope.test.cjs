@@ -21,11 +21,14 @@ for (const extension of [".ts"]) {
 const { matchedHeadlinePairScope } = require("../src/lib/headlineScope.ts");
 const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
 const snapshot = hydrateDashboardPayload(
-  JSON.parse(fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8"))
+  JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
+  )
 );
 
 test("headline scope reconstructs selected pairs rather than all priced records", () => {
   const scope = matchedHeadlinePairScope(snapshot.tasks);
+  assert.equal(scope.reconstructable, true);
   assert.equal(scope.series, snapshot.headline.scope.paired_priced_task_count);
   assert.ok(
     Math.abs(scope.baselineUsd - snapshot.cumulative.total_baseline_cost_usd) <
@@ -44,6 +47,8 @@ test("headline scope reconstructs selected pairs rather than all priced records"
     assert.equal(scope.jointlyPassing, 149);
     assert.equal(scope.series, 80);
     assert.equal(scope.distinctTasks, 37);
+    assert.equal(scope.repeatedIndexRows, 9);
+    assert.equal(scope.repeatedIndexSeries, 6);
     assert.deepEqual(scope.armCounts, { icm: 77, icm_v3: 71, icm_lite: 1 });
     assert.ok(Math.abs(scope.baselineUsd - 46.485566) < 1e-6);
     assert.ok(Math.abs(scope.governedUsd - 32.061517) < 1e-6);
@@ -74,6 +79,7 @@ test("headline scope follows the selected arm and distinguishes passing pairs fr
     },
   };
   const scope = matchedHeadlinePairScope([task]);
+  assert.equal(scope.reconstructable, true);
   assert.equal(scope.pairs, 2);
   assert.equal(scope.jointlyPassing, 1);
   assert.equal(scope.series, 1);
@@ -81,4 +87,44 @@ test("headline scope follows the selected arm and distinguishes passing pairs fr
   assert.deepEqual(scope.armCounts, { icm_v3: 2 });
   assert.equal(scope.baselineUsd, 3);
   assert.equal(scope.governedUsd, 1.7);
+});
+
+test("headline scope fails closed on unknown or missing selections and duplicate series", () => {
+  const run = { run_index: 1, cost_usd: 1, verification_status: "passed" };
+  const task = {
+    task_id: "sample",
+    model: "sample-model",
+    has_measured_data: true,
+    savings: {},
+    governed_arm: "icm",
+    arms: {
+      baseline: { runs: [run] },
+      icm: { runs: [run] },
+      custom: { runs: [run] },
+    },
+  };
+  const unknown = matchedHeadlinePairScope([
+    { ...task, governed_arm: "custom" },
+  ]);
+  const missing = matchedHeadlinePairScope([
+    { ...task, governed_arm: undefined },
+  ]);
+  assert.equal(unknown.reconstructable, false);
+  assert.equal(unknown.pairs, 0);
+  assert.equal(missing.reconstructable, false);
+  assert.equal(missing.pairs, 0);
+  const duplicateIndex = matchedHeadlinePairScope([
+    {
+      ...task,
+      arms: { ...task.arms, icm: { runs: [run, { ...run, cost_usd: 0.5 }] } },
+    },
+  ]);
+  assert.equal(duplicateIndex.reconstructable, true);
+  assert.equal(duplicateIndex.pairs, 1);
+  assert.equal(duplicateIndex.repeatedIndexRows, 1);
+  assert.equal(duplicateIndex.repeatedIndexSeries, 1);
+  assert.equal(duplicateIndex.governedUsd, 0.5);
+  const duplicateSeries = matchedHeadlinePairScope([task, task]);
+  assert.equal(duplicateSeries.reconstructable, false);
+  assert.equal(duplicateSeries.pairs, 1);
 });
