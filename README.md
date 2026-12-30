@@ -72,7 +72,7 @@ Differences are in percentage points. For a comparison that also matches repetit
 
 ### Estimated cost on matched passing pairs
 
-Among **149 matched baseline/governed pairs** where both patches passed and both had USD estimates, the pooled estimate was **`$32.06` governed versus `$46.49` baseline**, or **31.0% lower**. These 298 rows span 80 task/model series (37 distinct tasks) and combine 77 `icm`, 71 `icm_v3` and one `icm_lite` pair. Giving each series equal weight instead gives **3.9% lower**.
+Among **149 matched baseline/governed pairs** where both patches passed and both had USD estimates, the pooled estimate was **`$32.06` governed versus `$46.49` baseline**, or **31.0% lower**. These 298 rows span 80 task/model series (37 distinct tasks) and combine 77 `icm`, 71 `icm_v3` and one `icm_lite` pair. Giving each series equal weight instead gives **3.9% lower**. Repeated arm/repetition keys in six series use the exporter's last-record selection (nine earlier rows overwritten), so this aggregate is not a reconciliation of planned campaign slots.
 
 This is conditional on joint passing, recorded pricing and the selected governed arm. Failed, unmatched, unpriced and other governed attempts are excluded. It is not all-attempt spend, an isolated workflow effect, an invoice or expected savings for a new workload. The 757 priced records describe the whole snapshot, not the matched-pair sample.
 
