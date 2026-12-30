@@ -17,6 +17,7 @@ import argparse
 from contextlib import contextmanager
 import dataclasses
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -2473,18 +2474,27 @@ def _invoke_cli_phase(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Invoke a single CLI session, persist raw NDJSON, and extract parsed telemetry."""
+    phase_start = time.monotonic()
+    deadline = min(deadline, phase_start + float(timeout_seconds)) if deadline is not None else (
+        phase_start + float(timeout_seconds)
+    )
     cmd = _build_cli_command(cmd_bin, prompt, workspace_path, model, timeout_seconds)
-    phase_start = time.time()
     phase_exclusions: List[str] = []
     raw_stderr = b""
+    provider_dispatched = True
     try:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            provider_dispatched = False
+            raise subprocess.TimeoutExpired(cmd, timeout_seconds)
         run_kwargs: Dict[str, Any] = {
             "cwd": str(workspace_path),
             "stdout": subprocess.PIPE,
             "stderr": subprocess.PIPE,
-            "timeout": float(timeout_seconds) if _is_gemini_cli(cmd_bin) else float(timeout_seconds) + 30.0,
+            "timeout": remaining,
             "check": False,
         }
         if _is_gemini_cli(cmd_bin):
@@ -2506,8 +2516,21 @@ def _invoke_cli_phase(
             raw_stderr = raw_stderr.encode("utf-8", errors="replace")
         execution_status = "timed_out"
         phase_exclusions.extend(["timeout", "partial_telemetry"])
+    except OSError as exc:
+        # Only positive OS launch errors establish that the CLI never ran.
+        # Unknown OS errors (e.g. pipe I/O) may occur after launch.
+        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC):
+            raise
+        provider_dispatched = False
+        execution_status = "failed"
+        phase_exclusions.extend(["execution_failed", "local_exec_failure"])
+        raw_stdout = (json.dumps({
+            "type": "local_exec_failure", "errno": exc.errno,
+            "provider_dispatched": False,
+        }, sort_keys=True) + "\n").encode("utf-8")
+        raw_stderr = b"local CLI launch failed"
 
-    wall_duration = time.time() - phase_start
+    wall_duration = time.monotonic() - phase_start
     if isinstance(raw_stdout, str):
         raw_stdout = raw_stdout.encode("utf-8", errors="replace")
     if isinstance(raw_stderr, str):
@@ -2522,7 +2545,7 @@ def _invoke_cli_phase(
         phase_exclusions.append("quota_exhausted")
     infra_error = bool(
         execution_status == "failed"
-        and (quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
+        and (not provider_dispatched or quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
     )
     if infra_error and "infra_error" not in phase_exclusions:
         phase_exclusions.append("infra_error")
@@ -2558,6 +2581,16 @@ def _invoke_cli_phase(
             if "partial_telemetry" not in phase_exclusions:
                 phase_exclusions.append("partial_telemetry")
 
+    # An ambiguous non-completed provider execution with no observed usage is
+    # not proof of zero spend. Preserve the uncertainty, rather than settling
+    # the reservation at zero or relaunching on that basis.
+    if execution_status != "completed" and not any(
+        isinstance(usage.get(key), int) and not isinstance(usage[key], bool) and usage[key] > 0
+        for key in ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+    ):
+        cost_status = "incomplete"
+        _append_unique(phase_exclusions, ["partial_telemetry"])
+
     tool_metrics = (
         parsed["tool_metrics"]
         if adapter_name is None
@@ -2582,7 +2615,7 @@ def _invoke_cli_phase(
         )
         resolved_org = devin_org_id or os.environ.get("DEVIN_ORG_ID")
         resolved_key = devin_api_key or os.environ.get("DEVIN_API_KEY")
-        if resolved_devin_id and resolved_org and resolved_key:
+        if provider_dispatched and resolved_devin_id and resolved_org and resolved_key:
             try:
                 resolved_acus = fetch_devin_session_acus(
                     devin_id=resolved_devin_id,
@@ -2601,6 +2634,7 @@ def _invoke_cli_phase(
         "exclusion_reasons": phase_exclusions,
         "quota_exhausted": quota_exhausted,
         "infra_error": infra_error,
+        "provider_dispatched": provider_dispatched,
         "stderr_text": stderr_text,
         "evidence_ref": evidence_ref,
         "evidence_hash": evidence_hash,
@@ -2633,8 +2667,11 @@ def _invoke_cli_phase_with_infra_retry(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Invoke CLI phase and retry zero-token startup/infra failures up to `max_infra_retries`."""
+    """Retry only positive local exec failures under one elapsed-time budget."""
+    local_deadline = time.monotonic() + float(timeout_seconds)
+    deadline = min(deadline, local_deadline) if deadline is not None else local_deadline
     bundle = _invoke_cli_phase(
         cmd_bin=cmd_bin,
         prompt=prompt,
@@ -2646,34 +2683,34 @@ def _invoke_cli_phase_with_infra_retry(
         devin_org_id=devin_org_id,
         devin_api_key=devin_api_key,
         acus_consumed=acus_consumed,
+        deadline=deadline,
     )
     attempts: List[Dict[str, Any]] = []
     retries_used = 0
-    def _is_zero_or_none_usage(u: Dict[str, Any]) -> bool:
-        return all(
-            (u.get(k) is None or int(u.get(k) or 0) == 0)
-            for k in ("input_tokens", "output_tokens", "cache_read_tokens")
-        )
-
     while (
         retries_used < max(0, int(max_infra_retries))
         and bundle.get("execution_status") == "failed"
         and bundle.get("infra_error")
-        and _is_zero_or_none_usage(bundle.get("usage") or {})
+        and bundle.get("provider_dispatched") is False
     ):
-        attempts.append(
-            {
-                "attempt": retries_used + 1,
-                "evidence_ref": bundle.get("evidence_ref"),
-                "evidence_hash": bundle.get("evidence_hash"),
-                "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
-                "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
-            }
-        )
         if workspace is not None:
             workspace.rollback_to_backup()
+        remaining = deadline - time.monotonic()
+        if remaining <= max(0.0, infra_retry_backoff_seconds):
+            break
         if infra_retry_backoff_seconds > 0:
             time.sleep(infra_retry_backoff_seconds)
+        remaining_timeout = int(max(0.0, deadline - time.monotonic()))
+        if remaining_timeout <= 0:
+            break
+        attempts.append({
+            "attempt": retries_used + 1,
+            "retry_basis": "local_exec_failure",
+            "evidence_ref": bundle.get("evidence_ref"),
+            "evidence_hash": bundle.get("evidence_hash"),
+            "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
+            "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
+        })
         retries_used += 1
         attempt_file = evidence_file.with_name(
             f"{evidence_file.stem}_attempt{retries_used + 1}{evidence_file.suffix}"
@@ -2683,12 +2720,13 @@ def _invoke_cli_phase_with_infra_retry(
             prompt=prompt,
             workspace_path=workspace_path,
             model=model,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=remaining_timeout,
             evidence_file=attempt_file,
             devin_session_id=devin_session_id,
             devin_org_id=devin_org_id,
             devin_api_key=devin_api_key,
             acus_consumed=acus_consumed,
+            deadline=deadline,
         )
     bundle = dict(bundle)
     bundle["infra_retry_attempts"] = attempts
@@ -2832,9 +2870,10 @@ def _run_staged_two_phase(
     ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
     exclusion_reasons: List[str] = []
 
+    p1_wall_start = time.monotonic()
+    invocation_deadline = p1_wall_start + timeout_seconds
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
     phase1_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
-    p1_wall_start = time.time()
     p1 = _invoke_cli_phase_with_infra_retry(
         cmd_bin=cmd_bin,
         prompt=phase1_prompt,
@@ -2849,8 +2888,14 @@ def _run_staged_two_phase(
         devin_org_id=devin_org_id,
         devin_api_key=devin_api_key,
         acus_consumed=acus_consumed,
+        deadline=invocation_deadline,
     )
     _append_unique(exclusion_reasons, p1["exclusion_reasons"])
+    p1_finished = time.monotonic()
+    # Reported duration may conservatively exceed measured wall time. It must
+    # never extend the deadline, including rollback and prompt preparation.
+    p1_elapsed = max(p1_finished - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
+    deadline = min(invocation_deadline, p1_finished + timeout_seconds - p1_elapsed)
 
     if workspace.snapshot_tree_hash() != pre_hash:
         _append_unique(exclusion_reasons, ["phase1_mutation_violation"])
@@ -2863,17 +2908,18 @@ def _run_staged_two_phase(
     p2: Optional[Dict[str, Any]] = None
     p1_timed_out_budget = False
     if p1["execution_status"] == "completed":
-        p1_elapsed = max(time.time() - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
-        remaining_timeout = int(timeout_seconds - p1_elapsed)
-        if remaining_timeout <= 0:
-            p1_timed_out_budget = True
-            _append_unique(exclusion_reasons, ["timeout", "phase1_exhausted_total_timeout"])
-        else:
+        remaining_timeout = int(max(0.0, deadline - time.monotonic()))
+        if remaining_timeout > 0:
             phase2_prompt = build_staged_exec_prompt(
                 instructions=instructions_text,
                 plan_text=plan_text,
                 workspace=snapshot_dir,
             )
+            remaining_timeout = int(max(0.0, deadline - time.monotonic()))
+        if remaining_timeout <= 0:
+            p1_timed_out_budget = True
+            _append_unique(exclusion_reasons, ["timeout", "phase1_exhausted_total_timeout"])
+        else:
             phase2_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
             p2 = _invoke_cli_phase(
                 cmd_bin=cmd_bin,
@@ -2886,6 +2932,7 @@ def _run_staged_two_phase(
                 devin_org_id=devin_org_id,
                 devin_api_key=devin_api_key,
                 acus_consumed=acus_consumed,
+                deadline=deadline,
             )
             _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
