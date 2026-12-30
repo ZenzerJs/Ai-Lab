@@ -238,21 +238,34 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
     raw_ndjson = BASELINE_EXP006_NDJSON.read_bytes()
     captured_calls = []
 
-    def fake_subprocess_run(cmd, **kwargs):
+    original_popen = subprocess.Popen
+
+    class FakeAgyProcess:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, input=None, timeout=None):
+            assert input is None
+            assert 0 < timeout <= 180
+            return raw_ndjson, b""
+
+        def poll(self):
+            return 0
+
+    def fake_popen(cmd, *args, **kwargs):
         if cmd and cmd[0] == "agy":
             captured_calls.append({"cmd": cmd, "kwargs": kwargs})
             # Simulate agent creating a stray file inside workspace cwd before failing benchmark
             cwd_path = Path(kwargs["cwd"])
             (cwd_path / "rogue.py").write_text("# stray artifact\n", encoding="utf-8")
-            return subprocess.CompletedProcess(
-                args=cmd,
-                returncode=0,
-                stdout=raw_ndjson,
-                stderr=b"",
-            )
-        raise AssertionError(f"unexpected CLI command: {cmd!r}")
+            return FakeAgyProcess()
+        # Preserve real local workspace and evaluator subprocesses.
+        return original_popen(cmd, *args, **kwargs)
 
-    monkeypatch.setattr(runner, "_run_cli_process", fake_subprocess_run)
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-002",
