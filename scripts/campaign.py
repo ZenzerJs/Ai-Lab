@@ -863,6 +863,16 @@ def claim_campaign_slot(
             conn.rollback()
             return False, f"skip_{status}"
 
+        # A known bookkeeping contradiction is not merely missing telemetry.
+        # Increasing/disabling a budget or restarting must not bypass review.
+        if conn.execute(
+            "SELECT 1 FROM campaign_slots WHERE campaign_id=? AND error_message IN "
+            "('result_cost_conflict','result_link_conflict','duplicate_finalization_conflict') LIMIT 1",
+            (campaign_id,),
+        ).fetchone() is not None:
+            conn.rollback()
+            return False, "bookkeeping_conflict"
+
         if budget_usd is not None or suspend_on_missing_telemetry:
             committed, unknown_terminal = _campaign_spend_state(conn, campaign_id, slot_cap_usd)
             if suspend_on_missing_telemetry and unknown_terminal:
@@ -919,7 +929,7 @@ def finalize_campaign_slot(
         )
         if cur.rowcount != 1:
             conn.execute(
-                "UPDATE campaign_slots SET cost_complete=0, error_message=COALESCE(error_message, ?) "
+                "UPDATE campaign_slots SET cost_complete=0, error_message=? "
                 "WHERE campaign_id=? AND slot_id=? AND attempt_id=? AND status NOT IN ('pending','claimed','running')",
                 ("duplicate_finalization_conflict", campaign_id, slot_id, attempt_id),
             )
@@ -954,7 +964,7 @@ def _finalize_linked_attempt(
             return False, False, None
         if owner["status"] not in _IN_FLIGHT_SLOT_STATUSES:
             conn.execute(
-                "UPDATE campaign_slots SET cost_complete=0, error_message=COALESCE(error_message, ?) "
+                "UPDATE campaign_slots SET cost_complete=0, error_message=? "
                 "WHERE campaign_id=? AND slot_id=? AND attempt_id=?",
                 ("duplicate_finalization_conflict", slot.campaign_id, slot.slot_id, attempt_id),
             )
@@ -1361,7 +1371,7 @@ def execute_campaign_batch(
         )
         if claimed:
             return True, attempt_id
-        if claim_reason in ("budget_ceiling_reached", "missing_telemetry"):
+        if claim_reason in ("budget_ceiling_reached", "missing_telemetry", "bookkeeping_conflict"):
             halted_reason = claim_reason
             return False, None
         skipped_count += 1

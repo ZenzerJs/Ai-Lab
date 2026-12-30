@@ -351,8 +351,28 @@ def test_owned_result_cost_conflict_retains_highest_estimate_and_halts(tmp_path,
         assert tuple(row) == ("ambiguous", 2.0, 1.0, 0)
     finally:
         conn.close()
-    resumed = campaign.execute_campaign_batch(
-        plan, db_path=db, run_callable=lambda **kw: pytest.fail("known high cost was discarded"),
-        budget_usd=2, slot_cap_usd=1, suspend_on_missing_telemetry=False,
-    )
-    assert resumed["halted_reason"] == "budget_ceiling_reached" and resumed["executed_count"] == 0
+    for budget in (2, 3, None):
+        resumed = campaign.execute_campaign_batch(
+            plan, db_path=db, run_callable=lambda **kw: pytest.fail("known conflict was bypassed"),
+            budget_usd=budget, slot_cap_usd=1, suspend_on_missing_telemetry=False,
+        )
+        assert resumed["halted_reason"] == "bookkeeping_conflict" and resumed["executed_count"] == 0
+
+
+@pytest.mark.parametrize("marker", ["result_cost_conflict", "result_link_conflict", "duplicate_finalization_conflict"])
+def test_durable_bookkeeping_conflict_blocks_direct_claim_without_budget(tmp_path, marker):
+    plan = manifest(2)
+    conn = ledger.get_connection(tmp_path / "offline.db")
+    try:
+        campaign.sync_campaign_slots(conn, plan)
+        with conn:
+            conn.execute("UPDATE campaign_slots SET status='ambiguous',error_message=? WHERE slot_id=?",
+                         (marker, plan.slots[0].slot_id))
+        assert campaign.claim_campaign_slot(conn, plan.campaign_id, plan.slots[1].slot_id, "next") == (
+            False, "bookkeeping_conflict",
+        )
+        row = conn.execute("SELECT status,attempt_id FROM campaign_slots WHERE slot_id=?",
+                           (plan.slots[1].slot_id,)).fetchone()
+        assert tuple(row) == ("pending", None)
+    finally:
+        conn.close()
