@@ -1,5 +1,18 @@
 import type { TaskSummaryItem } from "../types";
-import { finite, governedArmName } from "./workspace";
+import { finite } from "./workspace";
+
+// The exporter only falls back to these governed arms. For headline scope,
+// require an explicit, recognized selection instead of guessing a fallback.
+const GOVERNED_ARMS = new Set([
+  "icm-subagents",
+  "icm",
+  "delegation",
+  "governed",
+  "icm_v3",
+  "icm_staged",
+  "icm_v2",
+  "icm_lite",
+]);
 
 /**
  * Reconstruct the exporter-selected priced pairs from hydrated task arms.
@@ -8,22 +21,45 @@ import { finite, governedArmName } from "./workspace";
  */
 export function matchedHeadlinePairScope(tasks: TaskSummaryItem[]) {
   const taskIds = new Set<string>();
+  const seenSeries = new Set<string>();
+  let reconstructable = true;
   const armCounts = new Map<string, number>();
   let pairs = 0;
   let jointlyPassing = 0;
   let series = 0;
+  let repeatedIndexRows = 0;
+  let repeatedIndexSeries = 0;
   let baselineUsd = 0;
   let governedUsd = 0;
   for (const task of tasks) {
     if (!task.has_measured_data || !task.savings) continue;
-    const arm = governedArmName(task);
-    if (!arm) continue;
-    const baseline = new Map(
-      (task.arms.baseline?.runs || []).map((r) => [r.run_index, r])
-    );
-    const governed = new Map(
-      (task.arms[arm]?.runs || []).map((r) => [r.run_index, r])
-    );
+    const arm = task.governed_arm;
+    if (!arm || !GOVERNED_ARMS.has(arm) || !task.arms[arm]) {
+      reconstructable = false;
+      continue;
+    }
+    const seriesKey = JSON.stringify([
+      task.task_id,
+      task.model || task.arms.baseline?.model || task.arms[arm]?.model || "",
+    ]);
+    const baselineRuns = task.arms.baseline?.runs || [];
+    const governedRuns = task.arms[arm]?.runs || [];
+    const baseline = new Map(baselineRuns.map((r) => [r.run_index, r]));
+    const governed = new Map(governedRuns.map((r) => [r.run_index, r]));
+    // Duplicate task/model series make the scope ambiguous. Repeated arm
+    // indices within a series instead follow the exporter's last-record
+    // selection (Map overwrites); disclose that conditioning separately.
+    if (seenSeries.has(seriesKey)) {
+      reconstructable = false;
+      continue;
+    }
+    seenSeries.add(seriesKey);
+    const overwritten =
+      baselineRuns.length - baseline.size + governedRuns.length - governed.size;
+    if (overwritten > 0) {
+      repeatedIndexRows += overwritten;
+      repeatedIndexSeries += 1;
+    }
     let seriesPairs = 0;
     for (const [index, b] of baseline) {
       const g = governed.get(index);
@@ -46,10 +82,13 @@ export function matchedHeadlinePairScope(tasks: TaskSummaryItem[]) {
     }
   }
   return {
+    reconstructable,
     pairs,
     jointlyPassing,
     series,
     distinctTasks: taskIds.size,
+    repeatedIndexRows,
+    repeatedIndexSeries,
     baselineUsd,
     governedUsd,
     armCounts: Object.fromEntries(armCounts),
