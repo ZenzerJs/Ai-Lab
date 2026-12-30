@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from manifest import (
-    ValidationError, require_hash, require_keys, require_version,
+    DEFAULT_LIMITS, ValidationError, ValidationLimits, require_hash, require_keys, require_version,
     validate_manifest, verify_artifacts, verify_frozen_digest,
 )
 
@@ -18,6 +18,7 @@ def validate_gold_sidecar(
     sidecar: dict[str, Any], manifest: dict[str, Any],
     public_artifacts: dict[str, bytes], private_evidence: dict[str, bytes],
     expected_manifest_sha256: str, expected_sidecar_sha256: str,
+    limits: ValidationLimits = DEFAULT_LIMITS,
 ) -> str:
     """Private-only validation, never imported by the judge process.
 
@@ -26,7 +27,7 @@ def validate_gold_sidecar(
     record. Adjudication and filesystem isolation remain external.
     """
     manifest_digest = validate_manifest(
-        manifest, public_artifacts, expected_manifest_sha256,
+        manifest, public_artifacts, expected_manifest_sha256, limits,
     )
     require_keys(sidecar, SIDECAR_KEYS, "gold sidecar")
     require_version(sidecar["schema_version"])
@@ -66,7 +67,7 @@ def validate_gold_sidecar(
         raise ValidationError("private evidence overlaps public artifact bytes")
     # Verify a curator-supplied digest distinct from public manifest digest.
     digest = verify_frozen_digest(sidecar, expected_sidecar_sha256, "gold sidecar")
-    verify_artifacts(private_evidence, expected_evidence, "private")
+    verify_artifacts(private_evidence, expected_evidence, "private", limits)
     if any(not value for value in private_evidence.values()):
         raise ValidationError("empty private evidence")
     return digest

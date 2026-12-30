@@ -4,7 +4,8 @@ import json
 import unittest
 
 from manifest import (
-    ValidationError, canonical_bytes, candidate_id_for, digest_json, judge_payload,
+    ValidationError, ValidationLimits, audit_shared_artifacts, canonical_bytes,
+    candidate_id_for, digest_json, judge_payload,
     load_json, sha256, task_id_for, validate_manifest,
 )
 from gold_sidecar import validate_gold_sidecar
@@ -12,7 +13,7 @@ from gold_sidecar import validate_gold_sidecar
 
 def build_fixture():
     """Invented repo/commit IDs; no real project data."""
-    manifest = {"schema_version": 1, "study_id": "synthetic-pilot", "tasks": []}
+    manifest = {"schema_version": 1, "study_id": "synthetic-pilot", "tasks": [], "shared_artifacts": []}
     public = {}
     private = {}
     labels = []
@@ -192,7 +193,8 @@ class ManifestTests(unittest.TestCase):
                     self.valid(malformed)
 
     def test_duplicate_json_keys_and_invalid_json(self):
-        for payload in (b'{"task":{"id":"x","id":"y"}}', b'{"a":NaN}', b'{', b'\xff'):
+        for payload in (b'{"task":{"id":"x","id":"y"}}', b'{"a":NaN}', b'{"a":Infinity}',
+                        b'{"a":-Infinity}', b'{"a":1e400}', b'{"a":-1e400}', b'{', b'\xff'):
             with self.subTest(payload=payload):
                 with self.assertRaises(ValidationError):
                     load_json(payload)
@@ -342,6 +344,211 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(length=len(pool)):
                 with self.assertRaisesRegex(ValidationError, "artifact set differs"):
                     self.valid_gold(private=pool)
+
+    def test_judge_requires_exact_string_ids_and_returns_matched_str(self):
+        class EqualityTrap:
+            equality_calls = 0
+
+            def __eq__(self, other):
+                self.equality_calls += 1
+                return True
+
+        class StrSubclass(str):
+            pass
+
+        task = self.manifest["tasks"][0]
+        tid = task["task_id"]
+        cid = task["candidates"][0]["candidate_id"]
+        trap = EqualityTrap()
+        for bad in (trap, StrSubclass(tid), 1, None, b"task"):
+            with self.subTest(type=type(bad)):
+                with self.assertRaisesRegex(ValidationError, "exact strings"):
+                    judge_payload(self.manifest, self.public, self.manifest_hash, bad, cid)
+                with self.assertRaisesRegex(ValidationError, "exact strings"):
+                    judge_payload(self.manifest, self.public, self.manifest_hash, tid, bad)
+        self.assertEqual(trap.equality_calls, 0)
+        payload = judge_payload(self.manifest, self.public, self.manifest_hash, tid, cid)
+        self.assertIs(type(payload["task_id"]), str)
+        self.assertIs(type(payload["candidate_id"]), str)
+        self.assertEqual((payload["task_id"], payload["candidate_id"]), (tid, cid))
+
+    def test_finite_byte_limits_configured_and_exact_bounds(self):
+        largest = max(map(len, self.public.values()))
+        total = sum(map(len, self.public.values()))
+        limits = ValidationLimits(max_artifact_bytes=largest, max_total_artifact_bytes=total)
+        self.assertEqual(validate_manifest(self.manifest, self.public, self.manifest_hash, limits),
+                         self.manifest_hash)
+        with self.assertRaisesRegex(ValidationError, "per-artifact byte limit"):
+            validate_manifest(self.manifest, self.public, self.manifest_hash,
+                              ValidationLimits(max_artifact_bytes=largest - 1))
+        with self.assertRaisesRegex(ValidationError, "total artifact byte limit"):
+            validate_manifest(self.manifest, self.public, self.manifest_hash,
+                              ValidationLimits(max_total_artifact_bytes=total - 1))
+        for key, value in (("max_artifact_bytes", True), ("max_artifact_bytes", 0),
+                           ("max_artifact_bytes", 16 * 1024 * 1024 + 1),
+                           ("max_total_artifact_bytes", 256 * 1024 * 1024 + 1),
+                           ("max_judge_payload_bytes", float("inf")),
+                           ("max_judge_payload_bytes", 16 * 1024 * 1024 + 1)):
+            with self.subTest(key=key, value=value):
+                with self.assertRaisesRegex(ValidationError, "bounded positive integer"):
+                    ValidationLimits(**{key: value})
+        with self.assertRaisesRegex(ValidationError, "invalid validation limits"):
+            validate_manifest(self.manifest, self.public, self.manifest_hash, None)
+
+    def test_private_artifact_byte_limits(self):
+        # Public bytes are short; private review records are deliberately longer.
+        public_max = max(map(len, self.public.values()))
+        self.assertGreater(max(map(len, self.private.values())), public_max)
+        with self.assertRaisesRegex(ValidationError, "private: per-artifact byte limit"):
+            validate_gold_sidecar(self.sidecar, self.manifest, self.public, self.private,
+                                  self.manifest_hash, self.sidecar_hash,
+                                  ValidationLimits(max_artifact_bytes=public_max))
+        public_total = sum(map(len, self.public.values()))
+        self.assertGreater(sum(map(len, self.private.values())), public_total)
+        with self.assertRaisesRegex(ValidationError, "private: total artifact byte limit"):
+            validate_gold_sidecar(self.sidecar, self.manifest, self.public, self.private,
+                                  self.manifest_hash, self.sidecar_hash,
+                                  ValidationLimits(max_total_artifact_bytes=public_total))
+
+    def test_judge_payload_cap_counts_actual_serialized_bytes(self):
+        task = self.manifest["tasks"][0]
+        candidate = task["candidates"][0]
+        tid, cid = task["task_id"], candidate["candidate_id"]
+        payload = judge_payload(self.manifest, self.public, self.manifest_hash, tid, cid)
+        exact = len(canonical_bytes(payload))
+        raw = len(self.public[task["contract_sha256"]]) + len(self.public[candidate["patch_sha256"]])
+        self.assertGreater(exact, raw)
+        self.assertEqual(judge_payload(self.manifest, self.public, self.manifest_hash, tid, cid,
+                                       ValidationLimits(max_judge_payload_bytes=exact)), payload)
+        with self.assertRaisesRegex(ValidationError, "serialized judge payload byte limit"):
+            judge_payload(self.manifest, self.public, self.manifest_hash, tid, cid,
+                          ValidationLimits(max_judge_payload_bytes=exact - 1))
+        with self.assertRaisesRegex(ValidationError, "raw judge text byte limit"):
+            judge_payload(self.manifest, self.public, self.manifest_hash, tid, cid,
+                          ValidationLimits(max_judge_payload_bytes=raw - 1))
+
+    def test_judge_unicode_payload_byte_limit(self):
+        manifest = deepcopy(self.manifest)
+        task = manifest["tasks"][0]
+        patch = ("\u2603" * 30).encode("utf-8")
+        digest = sha256(patch)
+        cid = candidate_id_for(task["task_id"], digest)
+        task["candidates"].append({"candidate_id": cid, "patch_sha256": digest})
+        rekey(manifest)
+        public = {**self.public, digest: patch}
+        frozen = digest_json(manifest)
+        payload = judge_payload(manifest, public, frozen, task["task_id"], cid)
+        raw = len(public[task["contract_sha256"]]) + len(patch)
+        non_ascii_json_length = len(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                              ensure_ascii=False).encode("utf-8"))
+        exact = len(canonical_bytes(payload))
+        self.assertGreater(exact, non_ascii_json_length)
+        self.assertGreater(non_ascii_json_length, raw)
+        with self.assertRaisesRegex(ValidationError, "serialized judge payload byte limit"):
+            judge_payload(manifest, public, frozen, task["task_id"], cid,
+                          ValidationLimits(max_judge_payload_bytes=non_ascii_json_length))
+        self.assertEqual(judge_payload(manifest, public, frozen, task["task_id"], cid,
+                                       ValidationLimits(max_judge_payload_bytes=exact)), payload)
+
+    def _overlap(self, role):
+        manifest = deepcopy(self.manifest)
+        dev = next(task for task in manifest["tasks"] if task["split"] == "dev")
+        held = next(task for task in manifest["tasks"] if task["split"] == "heldout")
+        if role == "observable_tests":
+            old = held["observable_tests_sha256"]
+            digest = dev["observable_tests_sha256"]
+            held["observable_tests_sha256"] = digest
+        else:
+            orig = next(c for c in dev["candidates"] if c["patch_sha256"] != sha256(b""))
+            target = next(c for c in held["candidates"] if c["patch_sha256"] != sha256(b""))
+            old, digest = target["patch_sha256"], orig["patch_sha256"]
+            target["patch_sha256"] = digest
+        public = dict(self.public)
+        public.pop(old)
+        return rekey(manifest), public, digest
+
+    def test_empty_noop_overlap_automatically_disclosed(self):
+        self.assertEqual(audit_shared_artifacts(self.manifest, self.public, self.manifest_hash), [{
+            "sha256": sha256(b""), "role": "patch", "disposition": "empty_noop",
+            "reason": "Common empty no-op patch bytes",
+        }])
+
+    def test_nonempty_patch_and_observable_test_overlap_require_declaration(self):
+        for role in ("patch", "observable_tests"):
+            with self.subTest(role=role):
+                manifest, public, digest = self._overlap(role)
+                with self.assertRaisesRegex(ValidationError, "undeclared"):
+                    self.valid(manifest, public)
+                manifest["shared_artifacts"] = [{
+                    "sha256": digest, "role": role, "reason": "Deliberate synthetic common artifact",
+                }]
+                frozen = digest_json(manifest)
+                self.assertEqual(self.valid(manifest, public), frozen)
+                report = audit_shared_artifacts(manifest, public, frozen)
+                self.assertEqual([row for row in report if row["disposition"] == "declared_nonempty"], [{
+                    "sha256": digest, "role": role, "disposition": "declared_nonempty",
+                    "reason": "Deliberate synthetic common artifact",
+                }])
+                changed = deepcopy(manifest)
+                changed["shared_artifacts"][0]["reason"] = "Changed declaration"
+                with self.assertRaisesRegex(ValidationError, "frozen digest mismatch"):
+                    validate_manifest(changed, public, frozen)
+                declared_wrong_role = deepcopy(manifest)
+                declared_wrong_role["shared_artifacts"][0]["role"] = (
+                    "patch" if role == "observable_tests" else "observable_tests"
+                )
+                with self.assertRaisesRegex(ValidationError, "mismatched"):
+                    self.valid(declared_wrong_role, public)
+
+    def test_cross_role_overlap_refused_even_if_declared(self):
+        manifest = deepcopy(self.manifest)
+        dev = next(task for task in manifest["tasks"] if task["split"] == "dev")
+        held = next(task for task in manifest["tasks"] if task["split"] == "heldout")
+        old = held["observable_tests_sha256"]
+        digest = dev["contract_sha256"]
+        held["observable_tests_sha256"] = digest
+        public = dict(self.public)
+        public.pop(old)
+        manifest["shared_artifacts"] = [{
+            "sha256": digest, "role": "observable_tests", "reason": "Misleading declaration",
+        }]
+        rekey(manifest)
+        with self.assertRaisesRegex(ValidationError, "cross-role"):
+            self.valid(manifest, public)
+
+    def test_stale_empty_and_malformed_declarations_refused(self):
+        manifest = deepcopy(self.manifest)
+        for digest in (sha256(b""), manifest["tasks"][0]["contract_sha256"], "f" * 64):
+            with self.subTest(digest=digest):
+                manifest["shared_artifacts"] = [{
+                    "sha256": digest, "role": "patch", "reason": "Unnecessary declaration",
+                }]
+                with self.assertRaisesRegex(ValidationError, "stale or unnecessary"):
+                    self.valid(manifest)
+        manifest, public, digest = self._overlap("patch")
+        for reason in ("", " ", "trailing ", "line\nbreak", "a" * 501, False):
+            with self.subTest(reason=reason):
+                manifest["shared_artifacts"] = [{"sha256": digest, "role": "patch", "reason": reason}]
+                with self.assertRaisesRegex(ValidationError, "bounded nonblank reason"):
+                    self.valid(manifest, public)
+        manifest["shared_artifacts"] = [
+            {"sha256": digest, "role": "patch", "reason": "One"},
+            {"sha256": digest, "role": "patch", "reason": "Two"},
+        ]
+        with self.assertRaisesRegex(ValidationError, "duplicate or unsorted"):
+            self.valid(manifest, public)
+
+    def test_declarations_and_private_evidence_do_not_enter_judge_payload(self):
+        manifest, public, digest = self._overlap("patch")
+        manifest["shared_artifacts"] = [{
+            "sha256": digest, "role": "patch", "reason": "Synthetic disclosure reason",
+        }]
+        task = manifest["tasks"][0]
+        candidate = task["candidates"][0]
+        payload = judge_payload(manifest, public, digest_json(manifest),
+                                task["task_id"], candidate["candidate_id"])
+        self.assertNotIn(b"shared_artifacts", canonical_bytes(payload))
+        self.assertNotIn(b"Synthetic disclosure reason", canonical_bytes(payload))
 
 
 if __name__ == "__main__":
