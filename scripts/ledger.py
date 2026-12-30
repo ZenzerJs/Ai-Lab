@@ -1526,6 +1526,8 @@ def init_db(conn: sqlite3.Connection) -> None:
                     attempt_id TEXT,
                     run_id INTEGER,
                     estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
                     error_message TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (campaign_id, slot_id)
@@ -1613,11 +1615,27 @@ def init_db(conn: sqlite3.Connection) -> None:
                     attempt_id TEXT,
                     run_id INTEGER,
                     estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
                     error_message TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (campaign_id, slot_id)
                 );
             """)
+
+    # Existing ledgers lack cost-completeness and dispatch reservation evidence.
+    # Keep those fields NULL for legacy rows rather than inventing settled costs.
+    slot_cols = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+    if not {"cost_complete", "reserved_cost_usd"}.issubset(slot_cols):
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Re-read after acquiring the write lock; another worker may have
+            # upgraded the schema while we waited.
+            slot_cols = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+            if "cost_complete" not in slot_cols:
+                conn.execute("ALTER TABLE campaign_slots ADD COLUMN cost_complete INTEGER")
+            if "reserved_cost_usd" not in slot_cols:
+                conn.execute("ALTER TABLE campaign_slots ADD COLUMN reserved_cost_usd REAL")
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:
