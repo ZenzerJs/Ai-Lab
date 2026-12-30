@@ -2636,8 +2636,13 @@ def record_run(
 
     record_task(task_id, conn=conn)
 
-    # Reconstruct total_tokens strictly under an explicit adapter schema (Finding 4)
-    if total_tokens is None and input_tokens is not None:
+    # Do not reconstruct a missing total from telemetry already known incomplete.
+    is_part = cost_status == "incomplete" or "partial_telemetry" in (exclusion_reasons or [])
+    price_uncertain = any(
+        reason in (exclusion_reasons or []) for reason in
+        ("mixed_resolved_models", "resolved_model_mismatch", "resolved_model_unverified", "telemetry_conflict")
+    )
+    if total_tokens is None and input_tokens is not None and not is_part and not price_uncertain:
         rates = None
         try:
             rates = get_pricing(model, conn=conn, db_path=db_path)
@@ -2683,8 +2688,12 @@ def record_run(
 
     # Calculate cost if not provided (Devin ACUs are metadata only; never converted to USD)
     validated_acus = validate_acus_consumed(acus_consumed)
-    is_part = (cost_status == "incomplete") or (exclusion_reasons is not None and "partial_telemetry" in exclusion_reasons)
-    if cost_usd is None and input_tokens is not None:
+    if price_uncertain:
+        # The requested rate cannot price unknown/mixed actual usage, and
+        # contradictory counters cannot support even a reliable partial estimate.
+        cost_usd = None
+        cost_status = "incomplete"
+    elif cost_usd is None and input_tokens is not None:
         cost_calc = calculate_cost_detailed(
             input_tokens=input_tokens,
             cache_read_tokens=cache_read_tokens,
@@ -2697,14 +2706,16 @@ def record_run(
             is_partial=is_part,
         )
         cost_usd = cost_calc["cost_usd"]
-        if not cost_status:
-            cost_status = cost_calc["cost_status"]
+        if not cost_status or is_part:
+            cost_status = "incomplete" if is_part else cost_calc["cost_status"]
         if cost_calc["reasons"]:
             if exclusion_reasons is None:
                 exclusion_reasons = []
             for r in cost_calc["reasons"]:
                 if r not in exclusion_reasons:
                     exclusion_reasons.append(r)
+    elif is_part:
+        cost_status = "incomplete"
     elif cost_status is None:
         cost_status = "unavailable" if input_tokens is None else "usage_estimate"
 

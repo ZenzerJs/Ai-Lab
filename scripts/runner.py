@@ -2185,14 +2185,153 @@ def _normalize_codex_events(lines: Sequence[Any]) -> List[Dict[str, Any]]:
     return normalized
 
 
-def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
-    """Map Gemini CLI stream-json result stats to the common ledger separate schema."""
-    def _is_int(value: Any) -> bool:
-        return isinstance(value, int) and not isinstance(value, bool)
+def _nonnegative_counter(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
+
+def _gemini_stats_usage(stats: Dict[str, Any]) -> Dict[str, Optional[int]]:
+    prompt = _nonnegative_counter(stats.get("input_tokens"))
+    cached = _nonnegative_counter(stats.get("cached"))
+    if "input" in stats:
+        fresh = _nonnegative_counter(stats.get("input"))
+    else:
+        fresh = prompt - cached if prompt is not None and cached is not None and cached <= prompt else None
+    output = _nonnegative_counter(stats.get("output_tokens"))
+    total = _nonnegative_counter(stats.get("total_tokens"))
+    # Zero reasoning is an observed residual, not a default for missing data.
+    thinking = None
+    if all(value is not None for value in (fresh, cached, prompt, output, total)):
+        if fresh + cached == prompt and total >= prompt + output:
+            thinking = total - prompt - output
+    return {
+        "input_tokens": fresh, "output_tokens": output, "cache_read_tokens": cached,
+        "thinking_tokens": thinking, "total_tokens": total,
+    }
+
+
+def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
+    """Map explicit Gemini terminal stats; let the ledger compare duplicate cumulative records."""
     tool_use_count = 0
     assistant_turns = 0
-    final_event: Optional[Dict[str, Any]] = None
+    final_events: List[str] = []
+    for raw in lines:
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+        ev_type = event.get("type")
+        if ev_type == "tool_use":
+            tool_use_count += 1
+        elif ev_type == "message" and str(event.get("role") or "").lower() == "assistant":
+            if not event.get("delta"):
+                assistant_turns += 1
+        elif ev_type == "result":
+            stats = event.get("stats")
+            if not isinstance(stats, dict):
+                continue
+            usage = _gemini_stats_usage(stats)
+            if usage["input_tokens"] is None and usage["output_tokens"] is None:
+                continue
+            num_turns = max(1, tool_use_count + 1 if tool_use_count > 0 else max(1, assistant_turns))
+            raw_duration_ms = stats.get("duration_ms")
+            if ledger._is_numeric_nonbool(raw_duration_ms) and raw_duration_ms >= 0:
+                duration_seconds = round(float(raw_duration_ms) / 1000.0, 3)
+            else:
+                duration_seconds = 0.0
+            final_events.append(json.dumps({
+                "type": "run_complete", "usage": usage, "num_turns": num_turns,
+                "duration_seconds": duration_seconds,
+            }))
+    return final_events
+
+
+def _gemini_terminal_conflict(events: Sequence[Dict[str, Any]]) -> bool:
+    for event in events:
+        stats = event.get("stats")
+        if event.get("type") != "result" or not isinstance(stats, dict):
+            continue
+        for counter_name in ("input", "input_tokens", "cached", "output_tokens", "total_tokens"):
+            if counter_name in stats and stats[counter_name] is not None and _nonnegative_counter(stats[counter_name]) is None:
+                return True
+        fresh, cached, prompt = (_nonnegative_counter(stats.get(k)) for k in ("input", "cached", "input_tokens"))
+        output, total = (_nonnegative_counter(stats.get(k)) for k in ("output_tokens", "total_tokens"))
+        if prompt is not None and cached is not None and cached > prompt:
+            return True
+        if fresh is not None and cached is not None and prompt is not None and fresh + cached != prompt:
+            return True
+        if total is not None and prompt is not None and output is not None and total < prompt + output:
+            return True
+    return False
+
+
+def _gemini_terminal_complete(events: Sequence[Dict[str, Any]]) -> bool:
+    """Every terminal result must have consistent, explicitly priced counters."""
+    results = [ev for ev in events if ev.get("type") == "result"]
+    if not results:
+        return False
+    observed = []
+    for result in results:
+        stats = result.get("stats")
+        if not isinstance(stats, dict):
+            return False
+        usage = _gemini_stats_usage(stats)
+        if any(value is None for value in usage.values()):
+            return False
+        observed.append(usage)
+    return all(usage == observed[0] for usage in observed)
+
+
+def _codex_terminal_complete(events: Sequence[Dict[str, Any]]) -> bool:
+    """Retain valid cumulative turns but reject unclosed or contradictory ones."""
+    open_turn = False
+    saw_start = False
+    completed = 0
+    previous: Optional[Tuple[int, int, int]] = None
+    for ev in events:
+        event_type = ev.get("type")
+        if event_type == "turn.started":
+            if open_turn:
+                return False
+            open_turn = saw_start = True
+        elif event_type in ("turn.failed", "turn.interrupted"):
+            return False
+        elif event_type == "turn.completed":
+            if saw_start and not open_turn:
+                return False
+            open_turn = False
+            usage = ev.get("usage")
+            if not isinstance(usage, dict):
+                return False
+            inp = _nonnegative_counter(usage.get("input_tokens"))
+            cache = _nonnegative_counter(usage.get("cached_input_tokens"))
+            out = _nonnegative_counter(usage.get("output_tokens"))
+            if inp is None or cache is None or out is None or cache > inp:
+                return False
+            thinking = _nonnegative_counter(usage.get("reasoning_output_tokens"))
+            if "reasoning_output_tokens" in usage and (thinking is None or thinking > out):
+                return False
+            values = (inp, cache, out)
+            if previous is not None and any(new < old for new, old in zip(values, previous)):
+                return False
+            previous = values
+            completed += 1
+    return completed > 0 and not open_turn
+
+
+def _extract_reported_model_ids(lines: Sequence[Any]) -> Set[str]:
+    """Retain all observed non-placeholder model identities, not only the first."""
+    reported: Set[str] = set()
+
+    def add(value: Any) -> None:
+        if isinstance(value, str):
+            value = value.strip()
+            if value and value.lower() not in {"auto", "unknown", "default"}:
+                reported.add(value)
 
     for raw in lines:
         if isinstance(raw, dict):
@@ -2204,104 +2343,28 @@ def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
                 continue
             if not isinstance(event, dict):
                 continue
-
-        ev_type = event.get("type")
-        if ev_type == "tool_use":
-            tool_use_count += 1
-        elif ev_type == "message" and str(event.get("role") or "").lower() == "assistant":
-            if not event.get("delta"):
-                assistant_turns += 1
-        elif ev_type == "result":
+        ev_type = str(event.get("type") or event.get("event") or "").lower()
+        if ev_type == "init":
+            add(event.get("model"))
+            if isinstance(event.get("init"), dict):
+                add(event["init"].get("model"))
+        elif ev_type in {"result", "turn.completed", "response.completed", "run_complete"}:
+            add(event.get("model"))
+            if isinstance(event.get("result"), dict):
+                add(event["result"].get("model"))
             stats = event.get("stats")
-            if not isinstance(stats, dict):
-                continue
-
-            cache_read = stats.get("cached") if _is_int(stats.get("cached")) else None
-            prompt_tokens = stats.get("input_tokens") if _is_int(stats.get("input_tokens")) else None
-            if _is_int(stats.get("input")):
-                uncached_input: Optional[int] = stats["input"]
-            elif prompt_tokens is not None:
-                uncached_input = max(0, prompt_tokens - (cache_read or 0))
-            else:
-                uncached_input = None
-
-            output_tokens = stats.get("output_tokens") if _is_int(stats.get("output_tokens")) else None
-            total_tokens = stats.get("total_tokens") if _is_int(stats.get("total_tokens")) else None
-
-            if uncached_input is None and output_tokens is None:
-                continue
-
-            thinking_tokens: Optional[int] = None
-            if total_tokens is not None and prompt_tokens is not None and output_tokens is not None:
-                residual = total_tokens - prompt_tokens - output_tokens
-                if residual > 0:
-                    thinking_tokens = residual
-
-            num_turns = max(1, tool_use_count + 1 if tool_use_count > 0 else max(1, assistant_turns))
-            raw_duration_ms = stats.get("duration_ms")
-            if isinstance(raw_duration_ms, (int, float)) and not isinstance(raw_duration_ms, bool):
-                duration_seconds = round(float(raw_duration_ms) / 1000.0, 3)
-            else:
-                duration_seconds = 0.0
-
-            final_event = {
-                "type": "run_complete",
-                "usage": {
-                    "input_tokens": uncached_input,
-                    "output_tokens": output_tokens,
-                    "cache_read_tokens": cache_read,
-                    "thinking_tokens": thinking_tokens,
-                    "total_tokens": total_tokens,
-                },
-                "num_turns": num_turns,
-                "duration_seconds": duration_seconds,
-            }
-
-    return [json.dumps(final_event)] if final_event is not None else []
+            if isinstance(stats, dict) and isinstance(stats.get("models"), dict):
+                for model_id in stats["models"]:
+                    add(model_id)
+    return reported
 
 
 def _extract_resolved_model(lines: Sequence[Any]) -> Optional[str]:
-    """Extract the provider-reported resolved model identifier from NDJSON output."""
-    init_model: Optional[str] = None
-    stats_model: Optional[str] = None
-    generic_model: Optional[str] = None
+    """Return a unique reported identity, or None if unknown or ambiguous."""
+    ids = _extract_reported_model_ids(lines)
+    return next(iter(ids)) if len(ids) == 1 else None
 
-    for raw in lines:
-        if isinstance(raw, dict):
-            ev = raw
-        else:
-            s = str(raw).strip()
-            if not s:
-                continue
-            try:
-                ev = json.loads(s)
-            except (TypeError, json.JSONDecodeError):
-                continue
-            if not isinstance(ev, dict):
-                continue
 
-        ev_type = str(ev.get("type") or ev.get("event") or "").lower()
-        if ev_type == "init":
-            m = ev.get("model")
-            if not m and isinstance(ev.get("init"), dict):
-                m = ev["init"].get("model")
-            if isinstance(m, str) and m.strip():
-                init_model = m.strip()
-        elif ev_type == "result":
-            stats = ev.get("stats")
-            if isinstance(stats, dict):
-                models_map = stats.get("models")
-                if isinstance(models_map, dict):
-                    for key in models_map.keys():
-                        if isinstance(key, str) and key.strip():
-                            stats_model = key.strip()
-                            break
-        elif ev_type in ("turn.completed", "response.completed"):
-            m = ev.get("model")
-            if isinstance(m, str) and m.strip():
-                generic_model = m.strip()
-
-    return stats_model or init_model or generic_model
 def _resolve_evidence_ref(evidence_file: Path) -> str:
     """Return a workspace-relative POSIX path when inside WORKSPACE_ROOT, else str(path)."""
     try:
@@ -2638,13 +2701,39 @@ def _invoke_cli_phase(
         adapter_name = None
         telemetry_events = parsed_events
     cost_status: Optional[str] = None
-    parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
-    if adapter_name is None and parse_error is not None:
-        if "partial_telemetry" not in phase_exclusions:
-            phase_exclusions.append("partial_telemetry")
+    try:
+        parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
+    except ledger.TelemetryValidationError:
+        # Conflicting terminal/cumulative records have no trustworthy total.
+        # Preserve the raw receipt and report unknown usage, not a chosen record.
+        parsed = ledger.validate_and_parse_telemetry([], adapter_name=adapter_name)
+        _append_unique(phase_exclusions, ["telemetry_conflict", "partial_telemetry"])
+        cost_status = "incomplete"
+
+    required_fields = ("input_tokens", "output_tokens", "cache_read_tokens")
+    if not _is_codex_cli(cmd_bin):
+        required_fields += ("thinking_tokens",)
+    native_complete = (
+        _gemini_terminal_complete(parsed_events) if _is_gemini_cli(cmd_bin)
+        else _codex_terminal_complete(parsed_events) if _is_codex_cli(cmd_bin)
+        else parsed["has_run_complete"]
+    )
+    if (
+        parse_error is not None or parsed["is_partial"] or not native_complete
+        or not all(parsed["field_completeness"].get(key) for key in required_fields)
+    ):
+        _append_unique(phase_exclusions, ["partial_telemetry"])
+        cost_status = "incomplete"
+
+    if _is_gemini_cli(cmd_bin) and _gemini_terminal_conflict(parsed_events):
+        _append_unique(phase_exclusions, ["telemetry_conflict", "partial_telemetry"])
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
+    if _is_gemini_cli(cmd_bin) and not native_complete:
+        # The common parser can reconstruct totals from incomplete normalized
+        # fields. Do not treat that derived number as an observed terminal total.
+        usage["total_tokens"] = None
     if not parsed["has_usage"] and execution_status in ("timed_out", "failed"):
         partial_u = _extract_partial_step_usage(telemetry_events)
         if partial_u is not None:
@@ -2705,7 +2794,17 @@ def _invoke_cli_phase(
                     f"Failed to fetch Devin session ACU telemetry for {resolved_devin_id}: {exc}"
                 )
 
-    resolved_model = _extract_resolved_model(parsed_events)
+    reported_models = _extract_reported_model_ids(parsed_events)
+    resolved_model = next(iter(reported_models)) if len(reported_models) == 1 else None
+    if len(reported_models) > 1:
+        _append_unique(phase_exclusions, ["mixed_resolved_models"])
+        cost_status = "incomplete"
+    elif resolved_model is None:
+        _append_unique(phase_exclusions, ["resolved_model_unverified"])
+        cost_status = "incomplete"
+    elif resolved_model != model:
+        _append_unique(phase_exclusions, ["resolved_model_mismatch"])
+        cost_status = "incomplete"
 
     return {
         "execution_status": execution_status,
@@ -2898,7 +2997,10 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
         "tools_per_llm_call": tools_per_llm_call,
     }
 
-    cost_status = "incomplete" if "incomplete" in (p1["cost_status"], p2["cost_status"]) else None
+    shared_model = p1.get("resolved_model") if p1.get("resolved_model") == p2.get("resolved_model") else None
+    cost_status = "incomplete" if (
+        "incomplete" in (p1["cost_status"], p2["cost_status"]) or shared_model is None
+    ) else None
     acus1, acus2 = p1.get("acus_consumed"), p2.get("acus_consumed")
     combined_acus = (acus1 + acus2) if (acus1 is not None and acus2 is not None) else None
     combined_stderr = (p2["stderr_text"] or p1["stderr_text"])[:400]
@@ -2918,7 +3020,7 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
         "phase2_initial_context": p2_initial,
         "tokens_shed": tokens_shed,
         "phase1_tool_count": len(p1_events),
-        "resolved_model": p2.get("resolved_model") or p1.get("resolved_model"),
+        "resolved_model": shared_model,
     }
 
 
@@ -3015,6 +3117,10 @@ def _run_staged_two_phase(
             )
             _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
+    if p2 is not None and p1.get("resolved_model") and p2.get("resolved_model") and (
+        p1["resolved_model"] != p2["resolved_model"]
+    ):
+        _append_unique(exclusion_reasons, ["mixed_resolved_models"])
     agg = _combine_staged_telemetry(p1, p2)
     if p1_timed_out_budget:
         agg["execution_status"] = "timed_out"
