@@ -4,7 +4,6 @@ import {
   ArrowDownToLine,
   BookOpen,
   CalendarDays,
-  Code2,
   Braces,
   ChartColumn,
   Check,
@@ -31,16 +30,16 @@ interface NavItem {
 
 const navGroups: { heading: string; items: NavItem[] }[] = [
   {
-    heading: "START HERE",
+    heading: "Research",
     items: [
       { id: "overview", icon: LayoutDashboard },
       { id: "tasks", icon: FlaskConical },
+      { id: "analytics", icon: ChartColumn },
     ],
   },
   {
-    heading: "EXPLORE & AUDIT",
+    heading: "Tools & records",
     items: [
-      { id: "analytics", icon: ChartColumn },
       { id: "simulator", icon: SlidersHorizontal },
       { id: "sandboxes", icon: Braces },
       { id: "audit", icon: ShieldCheck },
@@ -212,24 +211,6 @@ export function Shell({
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="open-lab-note">
-            <span className="sidebar-note-icon">
-              <FlaskConical size={19} />
-            </span>
-            <strong>A little less guesswork.</strong>
-            <p>
-              A little more evidence.
-              <br />
-              Built in the open.
-            </p>
-            <a
-              href="https://github.com/ZenzerJs/Ai-Lab"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Explore the project <ArrowUpRight size={15} />
-            </a>
-          </div>
           <a
             className="sidebar-link"
             href="https://github.com/ZenzerJs/Ai-Lab/tree/main/docs"
@@ -246,9 +227,6 @@ export function Shell({
           >
             <Github size={17} /> View on GitHub <ArrowUpRight size={14} />
           </a>
-          <div className="sidebar-foot">
-            <Code2 size={13} /> Independent. Open source.
-          </div>
         </div>
       </aside>
       <div

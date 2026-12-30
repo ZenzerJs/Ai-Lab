@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowDownUp,
@@ -18,7 +18,12 @@ import {
   writeHashParams,
 } from "../../lib/workspace";
 import { isPricedRun, pricingSplit } from "../../lib/analytics";
-import { formatArm, formatCurrency, formatPercent, formatTokens } from "../../lib/formatters";
+import {
+  formatArm,
+  formatCurrency,
+  formatPercent,
+  formatTokens,
+} from "../../lib/formatters";
 import { ProviderIcon } from "./ProviderIcon";
 import { AccessibleLabel } from "./SrOnly";
 
@@ -72,11 +77,16 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
   const [source, setSource] = useState("all");
   const [evidence, setEvidence] = useState("all");
   const [cost, setCost] = useState(() => {
-    if (readDestination() === "audit" && readHashParams().get("unpriced") === "1") {
+    if (
+      readDestination() === "audit" &&
+      readHashParams().get("unpriced") === "1"
+    ) {
       return "all";
     }
     return defaultCost;
   });
+  const [compact, setCompact] = useState(false);
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [ascending, setAscending] = useState(true);
   const [page, setPage] = useState(1);
   const [exported, setExported] = useState(false);
@@ -98,10 +108,10 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
               (cost === "priced" ? isPricedRun(run) : !isPricedRun(run))) &&
             `${run.id} ${run.task_id} ${run.model} ${run.arm} ${formatArm(run.arm)} ${run.evidence_ref || ""} ${run.notes || ""}`
               .toLowerCase()
-              .includes(query.toLowerCase()),
+              .includes(query.toLowerCase())
         )
         .sort((a, b) => (ascending ? a.id - b.id : b.id - a.id)),
-    [runs, query, task, model, arm, source, evidence, cost, ascending],
+    [runs, query, task, model, arm, source, evidence, cost, ascending]
   );
   const pages = Math.max(1, Math.ceil(filtered.length / 10));
   const currentPage = Math.min(page, pages);
@@ -120,11 +130,11 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">SHOW YOUR WORK</div>
-          <h1>Evidence, down to the run.</h1>
+          <div className="eyebrow">RUN HISTORY</div>
+          <h1>Evidence ledger</h1>
           <p>
-            Trace every number to its source. Filter, inspect, and take the
-            records with you.
+            Trace results to individual runs and export the records that match
+            your filters.
           </p>
         </div>
         <span className="badge badge-purple">
@@ -132,7 +142,10 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
           Provenance ledger
         </span>
       </div>
-      <section className="ledger-summary">
+      <section
+        className="ledger-summary evidence-totals"
+        aria-label="Full snapshot"
+      >
         <div>
           <span>Total records</span>
           <strong>{data.runs?.length || 0}</strong>
@@ -140,10 +153,34 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
         <div>
           <span>Verified evidence</span>
           <strong>{verifiedCount}</strong>
+          {data.runs?.length > 0 && (
+            <div className="record-ratio">
+              <span className="meter-track" aria-hidden="true">
+                <i
+                  style={{
+                    width: `${(100 * verifiedCount) / data.runs.length}%`,
+                  }}
+                />
+              </span>
+              {((100 * verifiedCount) / data.runs.length).toFixed(1)}%
+            </div>
+          )}
         </div>
         <div>
           <span>Comparison eligible</span>
           <strong>{eligibleCount}</strong>
+          {data.runs?.length > 0 && (
+            <div className="record-ratio">
+              <span className="meter-track" aria-hidden="true">
+                <i
+                  style={{
+                    width: `${(100 * eligibleCount) / data.runs.length}%`,
+                  }}
+                />
+              </span>
+              {((100 * eligibleCount) / data.runs.length).toFixed(1)}%
+            </div>
+          )}
         </div>
         <div>
           <span>Snapshot</span>
@@ -166,7 +203,18 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
               }}
             />
           </label>
+          <span role="status" className="result-count">
+            {filtered.length} of {data.runs?.length || 0} records
+          </span>
           <div className="ledger-toolbar-actions">
+            <button
+              type="button"
+              className="button button-outline"
+              aria-pressed={compact}
+              onClick={() => setCompact(!compact)}
+            >
+              Compact rows
+            </button>
             {pricedCount > 0 && unpricedCount > 0 && (
               <button
                 type="button"
@@ -189,10 +237,18 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                   {
                     generated_at: data.generated_at,
                     build_identity: data.build_identity,
-                    filters: { query, task, model, arm, source, evidence, cost },
+                    filters: {
+                      query,
+                      task,
+                      model,
+                      arm,
+                      source,
+                      evidence,
+                      cost,
+                    },
                     runs: filtered,
                   },
-                  "ai-lab-evidence.json",
+                  "ai-lab-evidence.json"
                 );
                 setExported(true);
               }}
@@ -279,7 +335,10 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
           aria-label="Evidence records"
           tabIndex={0}
         >
-          <table className="data-table evidence-table">
+          <table
+            className="data-table evidence-table"
+            data-density={compact ? "compact" : "standard"}
+          >
             <caption className="sr-only">
               Source evidence and costs for each agent run
             </caption>
@@ -299,13 +358,22 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                 <th scope="col">Experiment / model</th>
                 <th scope="col">Arm / source</th>
                 <th scope="col">Contract</th>
-                <th scope="col" className="num-col">Input tokens</th>
-                <th scope="col" className="num-col">LLM Calls</th>
-                <th scope="col" className="num-col">Cache Hit %</th>
-                <th scope="col" className="num-col">Cache Busts</th>
-                <th scope="col" className="num-col">Cost</th>
+                <th scope="col" className="num-col">
+                  Input tokens
+                </th>
+                <th scope="col" className="num-col">
+                  LLM Calls
+                </th>
+                <th scope="col" className="num-col">
+                  Cache Hit %
+                </th>
+                <th scope="col" className="num-col">
+                  Cache Busts
+                </th>
+                <th scope="col" className="num-col">
+                  Cost
+                </th>
                 <th scope="col">Evidence</th>
-                <th scope="col">Details</th>
               </tr>
             </thead>
             <tbody>
@@ -314,137 +382,237 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                   finite(run.input_tokens) &&
                   finite(run.cache_read_tokens) &&
                   run.input_tokens + run.cache_read_tokens > 0
-                    ? (run.cache_read_tokens / (run.input_tokens + run.cache_read_tokens)) * 100
+                    ? (run.cache_read_tokens /
+                        (run.input_tokens + run.cache_read_tokens)) *
+                      100
                     : null;
                 return (
-                <tr key={run.id}>
-                  <th scope="row" className="mono">
-                    #{run.id}
-                  </th>
-                  <td>
-                    <div className="ledger-record">
-                      <ProviderIcon model={run.model} />
-                      <span className="ledger-record-text">
-                        <strong>{run.task_id}</strong>
-                        <span className="cell-subtitle">{run.model}</span>
-                      </span>
-                    </div>
-                  </td>
-                  <td>
-                    <span
-                      className={`badge ${run.arm === "baseline" ? "badge-neutral" : "badge-purple"}`}
-                    >
-                      {formatArm(run.arm)}
-                    </span>
-                    <span className="cell-subtitle">
-                      {run.source_kind || "unknown"}
-                      {run.is_simulation ? " · simulation" : ""}
-                    </span>
-                  </td>
-                  <td>
-                    {run.contract_version ? formatArm(run.contract_version) : "—"}
-                    {run.contract_hash && (
-                      <span className="cell-subtitle mono">{run.contract_hash.slice(0, 7)}</span>
-                    )}
-                  </td>
-                  <td className="num-col">{formatTokens(run.input_tokens)}</td>
-                  <td className="num-col">
-                    {run.llm_calls_count != null ? String(run.llm_calls_count) : "—"}
-                  </td>
-                  <td className="num-col">{formatPercent(cacheHitPct)}</td>
-                  <td className="num-col">
-                    {run.cache_bust_count != null ? String(run.cache_bust_count) : "—"}
-                  </td>
-                  <td className="num-col">
-                    {formatCurrency(run.cost_usd)}
-                    <span className="cell-subtitle">
-                      {run.cost_status || "unknown"}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      className={`evidence-status ${run.evidence_status === "verified" ? "is-verified" : ""}`}
-                    >
-                      {run.evidence_status === "verified" ? (
-                        <ShieldCheck size={14} />
-                      ) : (
-                        <ShieldAlert size={14} />
-                      )}
-                      {run.evidence_status || "missing"}
-                    </span>
-                  </td>
-                  <td>
-                    <details className="run-details">
-                      <summary>
-                        <AccessibleLabel
-                          visible="Inspect"
-                          srSuffix={`run ${run.id}`}
-                        />
-                      </summary>
-                      <dl>
-                        <dt>Evidence reference</dt>
-                        <dd>{run.evidence_ref || "Not supplied"}</dd>
-                        <dt>Execution / verification</dt>
-                        <dd>
-                          {run.execution_status || "unknown"} /{" "}
-                          {run.verification_status || "not_run"}
-                        </dd>
-                        <dt>Comparison eligible</dt>
-                        <dd>{run.is_comparison_eligible ? "Yes" : "No"}</dd>
-                        {(run.contract_version || run.contract_hash) && (
-                          <>
-                            <dt>Contract</dt>
-                            <dd>
-                              {run.contract_version ? formatArm(run.contract_version) : "—"}
-                              {run.contract_hash ? ` · ${run.contract_hash.slice(0, 12)}` : ""}
-                            </dd>
-                          </>
+                  <Fragment key={run.id}>
+                    <tr>
+                      <th scope="row" className="mono">
+                        #{run.id}
+                        <details
+                          className="run-details"
+                          open={expanded.has(run.id)}
+                          onToggle={(e) => {
+                            const open = e.currentTarget.open;
+                            setExpanded((prev) => {
+                              if (prev.has(run.id) === open) return prev;
+                              const next = new Set(prev);
+                              if (open) next.add(run.id);
+                              else next.delete(run.id);
+                              return next;
+                            });
+                          }}
+                        >
+                          <summary aria-controls={`details-${run.id}`}>
+                            <AccessibleLabel
+                              visible="Inspect"
+                              srSuffix={`run ${run.id}`}
+                            />
+                          </summary>
+                        </details>
+                      </th>
+                      <td>
+                        <div className="ledger-record">
+                          <ProviderIcon model={run.model} />
+                          <span className="ledger-record-text">
+                            <strong>{run.task_id}</strong>
+                            <span className="cell-subtitle">{run.model}</span>
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${run.arm === "baseline" ? "badge-neutral" : "badge-purple"}`}
+                        >
+                          {formatArm(run.arm)}
+                        </span>
+                        <span className="cell-subtitle">
+                          {run.source_kind || "unknown"}
+                          {run.is_simulation ? " · simulation" : ""}
+                        </span>
+                      </td>
+                      <td>
+                        {run.contract_version
+                          ? formatArm(run.contract_version)
+                          : "—"}
+                        {run.contract_hash && (
+                          <span className="cell-subtitle mono">
+                            {run.contract_hash.slice(0, 7)}
+                          </span>
                         )}
-                        {(run.llm_calls_count != null || run.cache_bust_count != null || run.peak_context_tokens != null) && (
-                          <>
-                            <dt>LLM calls / peak ctx / busts</dt>
-                            <dd>
-                              {run.llm_calls_count ?? "—"} calls ·{" "}
-                              {run.peak_context_tokens != null ? `${formatTokens(run.peak_context_tokens)} peak` : "—"} ·{" "}
-                              {run.cache_bust_count != null ? `${run.cache_bust_count} busts` : "—"}
-                            </dd>
-                          </>
+                      </td>
+                      <td className="num-col">
+                        {formatTokens(run.input_tokens)}
+                      </td>
+                      <td className="num-col">
+                        {run.llm_calls_count != null
+                          ? String(run.llm_calls_count)
+                          : "—"}
+                      </td>
+                      <td className="num-col">
+                        {formatPercent(cacheHitPct)}
+                        {cacheHitPct != null && (
+                          <span
+                            className="meter-track cache-scale"
+                            aria-hidden="true"
+                          >
+                            <i style={{ width: `${cacheHitPct}%` }} />
+                          </span>
                         )}
-                        <dt>Input / cache / output / thinking</dt>
-                        <dd>
-                          {formatTokens(run.input_tokens)} /{" "}
-                          {formatTokens(run.cache_read_tokens)} /{" "}
-                          {formatTokens(run.output_tokens)} /{" "}
-                          {formatTokens(run.thinking_tokens)}
-                        </dd>
-                        {run.tool_calls_count != null ? (
-                          <>
-                            <dt>Tools / errors / loop</dt>
+                      </td>
+                      <td className="num-col">
+                        {run.cache_bust_count != null
+                          ? String(run.cache_bust_count)
+                          : "—"}
+                      </td>
+                      <td className="num-col">
+                        {formatCurrency(run.cost_usd)}
+                        <span className="cell-subtitle">
+                          {run.cost_status || "unknown"}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className={`evidence-status ${run.evidence_status === "verified" ? "is-verified" : ""}`}
+                        >
+                          {run.evidence_status === "verified" ? (
+                            <ShieldCheck size={14} />
+                          ) : (
+                            <ShieldAlert size={14} />
+                          )}
+                          {run.evidence_status || "missing"}
+                        </span>
+                      </td>
+                    </tr>
+                    <tr
+                      id={`details-${run.id}`}
+                      hidden={!expanded.has(run.id)}
+                      className="ledger-expanded"
+                    >
+                      <td colSpan={10}>
+                        <div className="run-sheet">
+                          <h3>
+                            Run #{run.id} · {run.task_id}
+                          </h3>
+                          <p>
+                            {run.model} · {formatArm(run.arm)}
+                          </p>
+                          {expanded.has(run.id) && (
+                            <div className="run-usage">
+                              {(
+                                [
+                                  ["Fresh input", run.input_tokens],
+                                  ["Cache read", run.cache_read_tokens],
+                                  ["Output", run.output_tokens],
+                                ] as const
+                              ).map(([label, value]) => {
+                                const max = Math.max(
+                                  1,
+                                  ...[
+                                    run.input_tokens,
+                                    run.cache_read_tokens,
+                                    run.output_tokens,
+                                  ].filter(finite)
+                                );
+                                return (
+                                  <div key={label}>
+                                    <span>{label}</span>
+                                    <span
+                                      className="meter-track"
+                                      aria-hidden="true"
+                                    >
+                                      {finite(value) && (
+                                        <i
+                                          style={{
+                                            width: `${(100 * value) / max}%`,
+                                          }}
+                                        />
+                                      )}
+                                    </span>
+                                    <strong>{formatTokens(value)}</strong>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <dl>
+                            <dt>Evidence reference</dt>
+                            <dd>{run.evidence_ref || "Not supplied"}</dd>
+                            <dt>Execution / verification</dt>
                             <dd>
-                              {run.tool_calls_count} calls ·{" "}
-                              {run.tool_errors_count ?? 0} errors
-                              {run.loop_detected ? " · loop flagged" : ""}
+                              {run.execution_status || "unknown"} /{" "}
+                              {run.verification_status || "not_run"}
                             </dd>
-                          </>
-                        ) : null}
-                        <dt>Recorded</dt>
-                        <dd>{run.timestamp}</dd>
-                        {run.exclusion_reasons?.length ? (
-                          <>
-                            <dt>Exclusion reasons</dt>
-                            <dd>{run.exclusion_reasons.join(", ")}</dd>
-                          </>
-                        ) : null}
-                        {run.notes ? (
-                          <>
-                            <dt>Notes</dt>
-                            <dd>{run.notes}</dd>
-                          </>
-                        ) : null}
-                      </dl>
-                    </details>
-                  </td>
-                </tr>
+                            <dt>Comparison eligible</dt>
+                            <dd>{run.is_comparison_eligible ? "Yes" : "No"}</dd>
+                            {(run.contract_version || run.contract_hash) && (
+                              <>
+                                <dt>Contract</dt>
+                                <dd>
+                                  {run.contract_version
+                                    ? formatArm(run.contract_version)
+                                    : "—"}
+                                  {run.contract_hash
+                                    ? ` · ${run.contract_hash.slice(0, 12)}`
+                                    : ""}
+                                </dd>
+                              </>
+                            )}
+                            {(run.llm_calls_count != null ||
+                              run.cache_bust_count != null ||
+                              run.peak_context_tokens != null) && (
+                              <>
+                                <dt>LLM calls / peak ctx / busts</dt>
+                                <dd>
+                                  {run.llm_calls_count ?? "—"} calls ·{" "}
+                                  {run.peak_context_tokens != null
+                                    ? `${formatTokens(run.peak_context_tokens)} peak`
+                                    : "—"}{" "}
+                                  ·{" "}
+                                  {run.cache_bust_count != null
+                                    ? `${run.cache_bust_count} busts`
+                                    : "—"}
+                                </dd>
+                              </>
+                            )}
+                            <dt>Input / cache / output / thinking</dt>
+                            <dd>
+                              {formatTokens(run.input_tokens)} /{" "}
+                              {formatTokens(run.cache_read_tokens)} /{" "}
+                              {formatTokens(run.output_tokens)} /{" "}
+                              {formatTokens(run.thinking_tokens)}
+                            </dd>
+                            {run.tool_calls_count != null ? (
+                              <>
+                                <dt>Tools / errors / loop</dt>
+                                <dd>
+                                  {run.tool_calls_count} calls ·{" "}
+                                  {run.tool_errors_count ?? 0} errors
+                                  {run.loop_detected ? " · loop flagged" : ""}
+                                </dd>
+                              </>
+                            ) : null}
+                            <dt>Recorded</dt>
+                            <dd>{run.timestamp}</dd>
+                            {run.exclusion_reasons?.length ? (
+                              <>
+                                <dt>Exclusion reasons</dt>
+                                <dd>{run.exclusion_reasons.join(", ")}</dd>
+                              </>
+                            ) : null}
+                            {run.notes ? (
+                              <>
+                                <dt>Notes</dt>
+                                <dd>{run.notes}</dd>
+                              </>
+                            ) : null}
+                          </dl>
+                        </div>
+                      </td>
+                    </tr>
+                  </Fragment>
                 );
               })}
             </tbody>

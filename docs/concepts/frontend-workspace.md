@@ -19,8 +19,9 @@ The React application in `dashboard/` presents recorded agent experiments in a s
 
 | Destination | Responsibility |
 |---|---|
-| `#overview` | Recorded headline statistics, per-task cost comparison, and reading guide |
+| `#overview` | Snapshot coverage, matched workflows, model matrix, head-to-head comparisons, version history and Pareto plots |
 | `#tasks` | Searchable experiment comparisons and separate operational quality results |
+| `#analytics` | Paired intervals, distributions, correlations, cost coverage and model comparisons |
 | `#simulator` | Source-workload repricing and normalized per-arm volume projections |
 | `#sandboxes` | Selection and isolated preview of generated standalone artifacts |
 | `#audit` | Source/evidence filters, sorting, pagination, record details, and filtered JSON export |
@@ -29,11 +30,17 @@ The original types, `deriveDataForModel`, and recorded snapshot remain independe
 
 ## Evidence semantics
 
+`WorkflowComparison` uses `computeIdealZoneMetrics` to compare each workflow with baseline runs for the same task and model. Each card can have a different sample. Pair counts represent task and model combinations. The verified pass rate view reports percentage point differences. Cost per verified pass, cost per run, runtime and tool calls report relative changes. Negative cost changes indicate lower spend. Price comparisons require a priced run on both sides. Each bar has a text value and all bars for a selected metric share one scale.
+
 Measured headlines require measured data and exclude demo or simulation snapshots. Demo fixtures, simulation snapshots, and unavailable measurements have distinct labels. Missing costs remain dashes. Operational defect results are explicitly separate from token-cost benchmarks. Simulator values are saved rate-card projections rather than live executions of target models; normalized volumes apply independently to each arm.
 
 Full report export preserves the source payload. Filtered export preserves generation/build metadata, selected filters, and matching records. Evidence verification and comparison eligibility are distinct fields.
 
+The single metric view aligns three workflow and baseline pairs on the same scale with a shared legend and numeric columns. All metrics groups signed changes by metric. Each SVG centers zero, with a percentage point scale for pass rate and a common percentage scale for the other four rows. The labels show each row's range and signed change. On phones each row stacks three labeled workflows. Returning to the single metric view restores the previous metric.
+
 ## Interaction and accessibility
+
+The intro SVG shows a five-layer processor with numbered stages. The motion control pauses the rings, satellites and floating top layer. On phones the diagram opens from the “Five stages of ICM” button. The selected metric persists when navigating away and back. The model tab count comes from the same run scan as snapshot coverage. Detailed model totals are computed when the model panel mounts.
 
 The mobile drawer traps focus, makes background content inert, and restores focus after dismissal. Hash navigation supports browser history and returns focus to the main landmark. Native details controls expose experiment comparisons and evidence references. Dense tables scroll inside labeled regions rather than widening the page.
 
@@ -47,9 +54,21 @@ Secondary pages preserve filters and selections across navigation. Sandbox ifram
 
 `ProviderIcon.tsx` maps model families to local Google, OpenAI, Anthropic, and Z.ai / GLM assets. Official asset URLs and ownership attribution live in `dashboard/public/providers/README.md`. Dark provider backgrounds match the canvas. Monochrome marks display white for contrast; Google retains its brand colors.
 
-Ledger identity cells place one icon beside a stacked experiment/model label. Input-token and cost headers align right with their values. Verified records use a shield and text rather than a filled chip.
+Choose **Compact rows** to scan more records. Use **Inspect** beside a run ID to open its details, including token and cache usage. Filters and export still operate on the full matching set across pages.
 
 Page entrances, bounded row stagger, press feedback, drawer/detail reveals, and confirmation pulses use transform/opacity. Optional native theme crossfade does not block pointer input. Reduced-motion rules disable the additions, including active transforms. See `TSK-023` for verification and proof.
+
+## Reading the charts
+
+**Explore models** groups live trials by model and workflow. Darker matrix cells have larger values for the selected metric, including cost. A missing reading differs from a measured zero. Phones display two workflow columns at a time. Evolution dates show the earliest recorded trial for each workflow in the snapshot. A cell or version can open its point on the frontier.
+
+**Head-to-head** uses a single workflow. For each metric, both models must have recorded values on a task for that task to enter the comparison. Means weight runs equally. Check the shared task and run counts because partial pricing can reduce the sample. Cost per pass divides total priced spend by verified passes among those priced runs. Each radar spoke scales to the larger value, so longer spokes can also mean higher spend or slower runs.
+
+The Pareto plot shades outcomes that a frontier version matches or beats on both axes. Switch between cost per run and cost per verified pass, or use tool calls for unpriced cohorts. Adding a second model gives each plot its own frontier on shared axes. Bubble sizes increase with run count. Horizontal zoom keeps both scales synchronized. Focus or hover over a point for the crosshair, then press Enter or click to pin it. Task composition can vary. Use Deep analytics for paired evidence.
+
+Deep analytics computes false discovery rate adjustments across the selected scope before filtering results. Dots show percentage changes against baseline and whiskers show exploratory bootstrap intervals. Each page uses a symmetric scale around zero that includes all visible endpoints. The table shares its page and sort order with the chart. Select an interval to inspect the underlying means. Snapshot pricing covers all runs regardless of scope.
+
+Histograms and correlations follow the pricing scope. Each histogram reports its recorded sample and median. The Pearson grid uses only complete pairs and omits coefficients with fewer than three pairs or a constant variable. Select a cell for the sample size. Differences in task mix or model can influence these associations.
 
 ## Verification and publication
 
