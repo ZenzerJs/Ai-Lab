@@ -394,14 +394,13 @@ def test_runner_live_wires_cache_diagnostics_offline(tmp_path: Path, monkeypatch
         json.dumps({"event": "result", "num_turns": 2, "duration_seconds": 4.0, "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000}}),
     ]).encode("utf-8")
 
-    orig_run = subprocess.run
 
     def fake_run(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=ndjson_stdout, stderr=b"")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_run)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-T",
@@ -515,7 +514,7 @@ def test_invoke_cli_phase_decodes_ndjson_once_and_preserves_fallbacks(tmp_path: 
                 stderr=b"",
             )
 
-        monkeypatch.setattr(runner.subprocess, "run", fake_run)
+        monkeypatch.setattr(runner, "_run_cli_process", fake_run)
         return runner._invoke_cli_phase(
             cmd_bin=cmd_bin,
             prompt="test",

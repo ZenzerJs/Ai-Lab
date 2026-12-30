@@ -20,6 +20,7 @@ import difflib
 import errno
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -2463,6 +2464,92 @@ def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int],
     return initial_context, turn2_inputs
 
 
+class _LocalCliLaunchFailure(OSError):
+    """Only a whitelisted error raised by the Popen constructor."""
+
+
+class _CliDeadlineBeforeLaunch(subprocess.TimeoutExpired):
+    """The shared deadline elapsed before a child was constructed."""
+
+
+def _finite_seconds(value: float, name: str, *, allow_zero: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    try:
+        seconds = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
+    if not math.isfinite(seconds) or seconds < 0 or (seconds == 0 and not allow_zero):
+        raise ValueError(f"{name} must be a finite {'nonnegative' if allow_zero else 'positive'} number")
+    return seconds
+
+
+def _validate_retry_settings(max_infra_retries: int, backoff_seconds: float) -> None:
+    if (isinstance(max_infra_retries, bool) or not isinstance(max_infra_retries, int)
+            or max_infra_retries < 0):
+        raise ValueError("max_infra_retries must be a nonnegative integer")
+    _finite_seconds(backoff_seconds, "infra_retry_backoff_seconds", allow_zero=True)
+
+
+def _validate_deadline(deadline: float) -> None:
+    try:
+        valid_deadline = (not isinstance(deadline, bool) and isinstance(deadline, (int, float))
+                          and math.isfinite(deadline))
+    except OverflowError:
+        valid_deadline = False
+    if not valid_deadline:
+        raise ValueError("deadline must be finite")
+
+
+def _phase_deadline(start: float, timeout_seconds: float, deadline: Optional[float] = None) -> float:
+    local = start + _finite_seconds(timeout_seconds, "timeout_seconds")
+    _validate_deadline(local)
+    if deadline is None:
+        return local
+    _validate_deadline(deadline)
+    return min(deadline, local)
+
+
+def _run_cli_process(
+    cmd: Sequence[str], *, cwd: str, deadline: float, input_data: Optional[bytes] = None,
+) -> subprocess.CompletedProcess:
+    """Run a CLI under an absolute deadline; do not infer no-launch from pipe errors."""
+    _validate_deadline(deadline)
+    # All argument/input preparation precedes this final pre-launch check.
+    stdin = subprocess.PIPE if input_data is not None else subprocess.DEVNULL
+    if deadline - time.monotonic() <= 0:
+        raise _CliDeadlineBeforeLaunch(cmd, 0)
+    try:
+        process = subprocess.Popen(
+            cmd, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC):
+            raise _LocalCliLaunchFailure(exc.errno, "local CLI launch failed") from exc
+        raise
+
+    # Match subprocess.run's cleanup behavior, but never treat an exception
+    # from communicate, kill, wait or context cleanup as a launch failure.
+    with process:
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, 0)
+            stdout, stderr = process.communicate(input_data, timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            if sys.platform == "win32":
+                exc.stdout, exc.stderr = process.communicate()
+            else:
+                process.wait()
+            raise
+        except BaseException:
+            process.kill()
+            raise
+        returncode = process.poll()
+    return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stderr)
+
+
 def _invoke_cli_phase(
     cmd_bin: str,
     prompt: str,
@@ -2478,36 +2565,25 @@ def _invoke_cli_phase(
 ) -> Dict[str, Any]:
     """Invoke a single CLI session, persist raw NDJSON, and extract parsed telemetry."""
     phase_start = time.monotonic()
-    deadline = min(deadline, phase_start + float(timeout_seconds)) if deadline is not None else (
-        phase_start + float(timeout_seconds)
-    )
+    deadline = _phase_deadline(phase_start, timeout_seconds, deadline)
     cmd = _build_cli_command(cmd_bin, prompt, workspace_path, model, timeout_seconds)
     phase_exclusions: List[str] = []
     raw_stderr = b""
     provider_dispatched = True
     try:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            provider_dispatched = False
-            raise subprocess.TimeoutExpired(cmd, timeout_seconds)
-        run_kwargs: Dict[str, Any] = {
-            "cwd": str(workspace_path),
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.PIPE,
-            "timeout": remaining,
-            "check": False,
-        }
-        if _is_gemini_cli(cmd_bin):
-            run_kwargs["input"] = prompt.encode("utf-8")
-        else:
-            run_kwargs["stdin"] = subprocess.DEVNULL
-        proc = subprocess.run(cmd, **run_kwargs)
+        input_data = prompt.encode("utf-8") if _is_gemini_cli(cmd_bin) else None
+        if deadline - time.monotonic() <= 0:
+            raise _CliDeadlineBeforeLaunch(cmd, timeout_seconds)
+        proc = _run_cli_process(
+            cmd, cwd=str(workspace_path), deadline=deadline, input_data=input_data,
+        )
         raw_stdout = proc.stdout or b""
         raw_stderr = proc.stderr or b""
         execution_status = "completed" if proc.returncode == 0 else "failed"
         if execution_status == "failed":
             phase_exclusions.append("execution_failed")
     except subprocess.TimeoutExpired as exc:
+        provider_dispatched = not isinstance(exc, _CliDeadlineBeforeLaunch)
         raw_stdout = exc.stdout or b""
         raw_stderr = exc.stderr or b""
         if isinstance(raw_stdout, str):
@@ -2516,11 +2592,7 @@ def _invoke_cli_phase(
             raw_stderr = raw_stderr.encode("utf-8", errors="replace")
         execution_status = "timed_out"
         phase_exclusions.extend(["timeout", "partial_telemetry"])
-    except OSError as exc:
-        # Only positive OS launch errors establish that the CLI never ran.
-        # Unknown OS errors (e.g. pipe I/O) may occur after launch.
-        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC):
-            raise
+    except _LocalCliLaunchFailure as exc:
         provider_dispatched = False
         execution_status = "failed"
         phase_exclusions.extend(["execution_failed", "local_exec_failure"])
@@ -2615,12 +2687,18 @@ def _invoke_cli_phase(
         )
         resolved_org = devin_org_id or os.environ.get("DEVIN_ORG_ID")
         resolved_key = devin_api_key or os.environ.get("DEVIN_API_KEY")
-        if provider_dispatched and resolved_devin_id and resolved_org and resolved_key:
+        # Reconciliation is not proof that provider work stopped. Avoid a
+        # metadata request after timeout and bound its socket timeout by the
+        # remaining local CLI budget (not a total network deadline).
+        remaining = deadline - time.monotonic()
+        if (provider_dispatched and execution_status != "timed_out" and remaining > 0
+                and resolved_devin_id and resolved_org and resolved_key):
             try:
                 resolved_acus = fetch_devin_session_acus(
                     devin_id=resolved_devin_id,
                     org_id=resolved_org,
                     api_key=resolved_key,
+                    timeout=min(15.0, remaining),
                 )
             except (urllib.error.URLError, ValueError, json.JSONDecodeError, OSError) as exc:
                 warnings.warn(
@@ -2670,8 +2748,8 @@ def _invoke_cli_phase_with_infra_retry(
     deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Retry only positive local exec failures under one elapsed-time budget."""
-    local_deadline = time.monotonic() + float(timeout_seconds)
-    deadline = min(deadline, local_deadline) if deadline is not None else local_deadline
+    _validate_retry_settings(max_infra_retries, infra_retry_backoff_seconds)
+    deadline = _phase_deadline(time.monotonic(), timeout_seconds, deadline)
     bundle = _invoke_cli_phase(
         cmd_bin=cmd_bin,
         prompt=prompt,
@@ -2688,7 +2766,7 @@ def _invoke_cli_phase_with_infra_retry(
     attempts: List[Dict[str, Any]] = []
     retries_used = 0
     while (
-        retries_used < max(0, int(max_infra_retries))
+        retries_used < max_infra_retries
         and bundle.get("execution_status") == "failed"
         and bundle.get("infra_error")
         and bundle.get("provider_dispatched") is False
@@ -2696,7 +2774,7 @@ def _invoke_cli_phase_with_infra_retry(
         if workspace is not None:
             workspace.rollback_to_backup()
         remaining = deadline - time.monotonic()
-        if remaining <= max(0.0, infra_retry_backoff_seconds):
+        if remaining <= infra_retry_backoff_seconds:
             break
         if infra_retry_backoff_seconds > 0:
             time.sleep(infra_retry_backoff_seconds)
@@ -2870,8 +2948,9 @@ def _run_staged_two_phase(
     ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
     exclusion_reasons: List[str] = []
 
+    _validate_retry_settings(max_infra_retries, infra_retry_backoff_seconds)
     p1_wall_start = time.monotonic()
-    invocation_deadline = p1_wall_start + timeout_seconds
+    invocation_deadline = _phase_deadline(p1_wall_start, timeout_seconds)
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
     phase1_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
     p1 = _invoke_cli_phase_with_infra_retry(
@@ -2944,6 +3023,8 @@ def _run_staged_two_phase(
 
     manifest_payload = {
         "event": "staged_summary",
+        "phase1_provider_dispatched": p1.get("provider_dispatched"),
+        "phase2_provider_dispatched": p2.get("provider_dispatched") if p2 is not None else False,
         "phase1_ref": p1["evidence_ref"],
         "phase1_hash": p1["evidence_hash"],
         "phase2_ref": p2["evidence_ref"] if p2 is not None else None,
@@ -2959,7 +3040,7 @@ def _run_staged_two_phase(
     evidence_ref = _resolve_evidence_ref(manifest_file)
 
     context_reset_event: Optional[Dict[str, Any]] = None
-    if p2 is not None:
+    if p2 is not None and p2.get("provider_dispatched") is True:
         context_reset_event = {
             "phase": "context_reset",
             "tool_name": "context_reset",
@@ -3014,6 +3095,8 @@ def run_benchmark_live(
     Captures pre-run backup, raw NDJSON evidence + SHA-256, tool/loop metrics,
     grades via ProtectedEvaluator, rolls back on failure, and persists run + run_events.
     """
+    _finite_seconds(timeout_seconds, "timeout_seconds")
+    _validate_retry_settings(max_infra_retries, infra_retry_backoff_seconds)
     _validate_identifier(task_id, "task_id")
     task_dir = WORKSPACE_ROOT / "benchmarks" / task_id
     snapshot_dir = task_dir / "workspace"
@@ -3118,6 +3201,7 @@ def run_benchmark_live(
             }
             stderr_excerpt = exec_bundle["stderr_excerpt"]
         else:
+            invocation_deadline = _phase_deadline(time.monotonic(), timeout_seconds)
             if mode is None:
                 prompt = _build_live_prompt(instructions_text, arm, workspace=snapshot_dir)
             else:
@@ -3137,6 +3221,7 @@ def run_benchmark_live(
                 devin_org_id=devin_org_id,
                 devin_api_key=devin_api_key,
                 acus_consumed=acus_consumed,
+                deadline=invocation_deadline,
             )
             stderr_excerpt = exec_bundle["stderr_text"][:400]
 

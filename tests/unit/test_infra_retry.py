@@ -92,11 +92,11 @@ def test_infra_error_retries_once_and_preserves_attempt_metadata(tmp_path, monke
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
         if len(calls) == 1:
-            raise FileNotFoundError(errno.ENOENT, "CLI missing before launch")
+            raise runner._LocalCliLaunchFailure(errno.ENOENT, "CLI missing before launch")
         return subprocess.CompletedProcess(cmd, 0, stdout=_ok_result_ndjson(), stderr=b"")
 
     with (
-        mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
+        mock.patch.object(runner, "_run_cli_process", side_effect=fake_run),
         mock.patch.object(runner.ProtectedEvaluator, "evaluate_workspace") as mock_eval,
     ):
         ev_inst = runner.ProtectedEvaluator(WORKSPACE_ROOT / "benchmarks" / "BENCH-005" / "evaluator")
@@ -151,7 +151,7 @@ def test_verification_failure_never_retries(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, stdout=_ok_result_ndjson(), stderr=b"")
 
     with (
-        mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
+        mock.patch.object(runner, "_run_cli_process", side_effect=fake_run),
         mock.patch.object(runner.ProtectedEvaluator, "evaluate_workspace") as mock_eval,
     ):
         ev_inst = runner.ProtectedEvaluator(WORKSPACE_ROOT / "benchmarks" / "BENCH-005" / "evaluator")
@@ -196,7 +196,7 @@ def test_provider_zero_usage_failure_never_retries(tmp_path, monkeypatch):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 1, stdout=_infra_fail_ndjson(), stderr=b"")
 
-    with mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
+    with mock.patch.object(runner, "_run_cli_process", side_effect=fake_run):
         res = runner.run_benchmark_live(
             task_id="BENCH-005",
             arm="icm_v3",

@@ -237,7 +237,6 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
 
     raw_ndjson = BASELINE_EXP006_NDJSON.read_bytes()
     captured_calls = []
-    orig_subprocess_run = subprocess.run
 
     def fake_subprocess_run(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
@@ -251,9 +250,9 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
                 stdout=raw_ndjson,
                 stderr=b"",
             )
-        return orig_subprocess_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_subprocess_run)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-002",
@@ -415,7 +414,6 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
     ).encode("utf-8")
 
     captured = []
-    orig_run = subprocess.run
 
     def fake_subprocess_run(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
@@ -426,9 +424,9 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
             (cwd / "rogue_p2.py").write_text("# stray phase 2 file\n", encoding="utf-8")
             (cwd / "api_server.py").write_text("broken = True\n", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, returncode=1, stdout=p2_ndjson, stderr=b"phase2 error")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_subprocess_run)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-002",
