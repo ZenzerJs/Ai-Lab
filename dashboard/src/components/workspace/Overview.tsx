@@ -39,7 +39,8 @@ import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
 type OverviewTab = "cost" | "models";
 
 const METRIC_HELPERS: Record<string, string> = {
-  cost_reduction: "Recorded estimates for selected matched pairs, not all attempts",
+  cost_reduction:
+    "Recorded estimates for selected matched pairs, not all attempts",
   tokens_per_pass: "Tokens used per solved task (includes failed retries)",
   defect_rate: "Defect rate observed in operational trials",
   cache_hit_rate: "Prompt cache reuse across governed calls",
@@ -460,12 +461,14 @@ export const Overview = memo(function Overview({
   const hasMatchedCostScope =
     measured &&
     headlineScope != null &&
+    matchedCost.reconstructable &&
     matchedCost.series === headlineScope.paired_priced_task_count &&
     matchedCost.pairs > 0 &&
     finite(data.cumulative?.total_baseline_cost_usd) &&
     finite(data.cumulative?.total_icm_cost_usd) &&
-    Math.abs(matchedCost.baselineUsd - data.cumulative.total_baseline_cost_usd) <
-      0.000001 &&
+    Math.abs(
+      matchedCost.baselineUsd - data.cumulative.total_baseline_cost_usd
+    ) < 0.000001 &&
     Math.abs(matchedCost.governedUsd - data.cumulative.total_icm_cost_usd) <
       0.000001;
   const shownPricedTasks = showAllPriced
@@ -578,8 +581,12 @@ export const Overview = memo(function Overview({
                 {Object.entries(matchedCost.armCounts)
                   .map(([arm, count]) => `${formatArm(arm)}: ${count} pairs`)
                   .join(" · ")}
-                . Pooled estimated cost is conditional on the selected pairs,
-                not total attempt spend or an isolated workflow effect.
+                .
+                {matchedCost.repeatedIndexRows > 0
+                  ? ` Repeated arm/repetition keys in ${matchedCost.repeatedIndexSeries} series resolve to the last row per exporter (${matchedCost.repeatedIndexRows} earlier rows overwritten).`
+                  : ""}{" "}
+                Pooled estimated cost is conditional on the selected pairs, not
+                total attempt spend or an isolated workflow effect.
                 {finite(headlineScope?.macro_average_savings_pct)
                   ? ` Equal-series macro_average: ${formatSignedCostChange(headlineScope.macro_average_savings_pct)}.`
                   : ""}
