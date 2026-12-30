@@ -70,9 +70,15 @@ Each row includes live runs for task and model combinations where both the workf
 
 Differences are in percentage points. For a comparison that also matches repetition and evaluator, use [Deep analytics](https://zenzerjs.github.io/Ai-Lab/#analytics). For a separate assessment of design, accessibility and structure, see the [quality rubric study](docs/concepts/quality-benchmark-findings.md).
 
-### Cost on matched priced runs
+### Estimated cost on matched passing pairs
 
-The pooled estimate was **`$32.06` for ICM versus `$46.49` for baseline**, a **31.0% reduction**. This calculation gives higher-spend pairs more influence. Averaging percentage savings equally across the 80 matched series gives **3.9%**. The difference matters when estimating savings for a new workload.
+Among **149 matched baseline/governed pairs** where both patches passed and both had USD estimates, the pooled estimate was **`$32.06` governed versus `$46.49` baseline**, or **31.0% lower**. These 298 rows span 80 task/model series (37 distinct tasks) and combine 77 `icm`, 71 `icm_v3` and one `icm_lite` pair. Giving each series equal weight instead gives **3.9% lower**.
+
+This is conditional on joint passing, recorded pricing and the selected governed arm. Failed, unmatched, unpriced and other governed attempts are excluded. It is not all-attempt spend, an isolated workflow effect, an invoice or expected savings for a new workload. The 757 priced records describe the whole snapshot, not the matched-pair sample.
+
+The separate cumulative timeline selects a governed arm per repetition rather than per series: its 150 matched pairs record about $14.52 in estimated savings, versus $14.42 for the headline's 149 pairs.
+
+The 373 recorded Neon attempts include 23 timeouts with unknown costs; missing prices do not mean zero spend. Their planned cache condition was cold, but the observed cache condition is unknown. Consistency of these figures with the public export does not establish independent source-ledger provenance.
 
 ### Live runs by model
 
@@ -153,7 +159,7 @@ Follow [`experiments/ICM-v3-TEST-CAMPAIGN.md`](experiments/ICM-v3-TEST-CAMPAIGN.
 ```text
 Ai-Lab/
 ├── contracts/                  # Versioned ICM contracts & SHA-256 registry (v1, lite, v2, v3, staged)
-├── benchmarks/                 # 34 isolated multi-file coding suites (BENCH-001..BENCH-034)
+├── benchmarks/                 # 40 isolated coding suites (BENCH-001..BENCH-040)
 ├── experiments/                # Legacy EXP tasks, NDJSON evidence logs, & test campaign playbook
 ├── scripts/                    # Experiment runner, campaign planner, AST repo map, SQLite ledger & hydrator
 ├── dashboard/                  # React 18 + TypeScript research UI (Overview, Experiments, Analytics, Simulator, Sandboxes, Ledger)
