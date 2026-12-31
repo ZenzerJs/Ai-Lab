@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -14,6 +15,8 @@ import {
   splitReviewedCostPayload,
   requireReviewedSnapshotBytes,
 } from "./lib/costReview";
+import { BenchmarkVersionScope } from "./components/workspace/BenchmarkVersionScope";
+import { projectBenchmarkVersions } from "./lib/benchmarkVersionProjection";
 import { HistoricalCostNotice } from "./components/workspace/HistoricalCostNotice";
 import { ProvisionalCampaignContext } from "./components/workspace/ProvisionalCampaignContext";
 import {
@@ -67,6 +70,20 @@ export function App() {
   ]);
   const request = useRef<AbortController | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
+  const [excludeLegacy, setExcludeLegacy] = useState(false);
+  const projected = useMemo(
+    () =>
+      data
+        ? projectBenchmarkVersions(
+            data,
+            observations,
+            excludeLegacy,
+            Boolean(fullData?.cost_review)
+          )
+        : null,
+    [data, observations, excludeLegacy, fullData]
+  );
+  const analysisData = projected?.data ?? null;
 
   const fetchData = useCallback(async () => {
     request.current?.abort();
@@ -181,6 +198,13 @@ export function App() {
           observations={observations}
         />
       )}
+      {projected && (
+        <BenchmarkVersionScope
+          exclude={excludeLegacy}
+          onChange={setExcludeLegacy}
+          summary={projected.summary}
+        />
+      )}
       {demo && (
         <div
           className="notice notice-amber"
@@ -228,15 +252,33 @@ export function App() {
                 <Workbench active={active === page} />
               ) : data ? (
                 <>
-                  {page === "overview" && <Overview data={data} />}
-                  {page === "tasks" && <Experiments data={data} />}
+                  {page === "overview" && (
+                    <Overview data={analysisData || data} />
+                  )}
+                  {page === "tasks" && (
+                    <Experiments data={analysisData || data} />
+                  )}
                   {page === "analytics" && (
-                    <ProvisionalCampaignContext.Provider value={observations}>
-                      <Analytics data={data} />
+                    <ProvisionalCampaignContext.Provider
+                      value={projected?.observations ?? observations}
+                    >
+                      <Analytics data={analysisData || data} />
                     </ProvisionalCampaignContext.Provider>
                   )}
-                  {page === "simulator" && <Simulator data={data} />}
-                  {page === "audit" && <Evidence data={data} />}
+                  {page === "simulator" && (
+                    <Simulator
+                      data={analysisData || data}
+                      versionFiltered={Boolean(
+                        projected?.summary.scopedProjection
+                      )}
+                    />
+                  )}
+                  {page === "audit" && (
+                    <Evidence
+                      data={fullData || data}
+                      pinnedLegacy={Boolean(fullData?.cost_review)}
+                    />
+                  )}
                 </>
               ) : (
                 !error && <LoadingView />

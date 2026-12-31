@@ -29,10 +29,13 @@ function scaledCost(item: ModelCascadeItem, scale: ScaleMode) {
 
 const Simulator = memo(function Simulator({
   data,
+  versionFiltered = false,
 }: {
   data: DashboardPayload;
+  versionFiltered?: boolean;
 }) {
-  const [selected, setSelected] = useState("recorded");
+  const [modelChoice, setSelected] = useState("recorded");
+  const selected = versionFiltered ? "recorded" : modelChoice;
   const [scale, setScale] = useState<ScaleMode>("1x");
   const selectedCascade = data.cascade?.find((item) => item.model === selected);
   const recorded = data.cumulative;
@@ -92,6 +95,8 @@ const Simulator = memo(function Simulator({
             Estimates reuse recorded tokens and saved prices. Changing the model
             does not rerun tasks or adjust tokenization, cache thresholds or
             thinking-token billing.
+            {versionFiltered &&
+              " Rate-card projections are withheld in selected-version mode; recorded matched estimates are recalculated."}
           </p>
         </div>
       </div>
@@ -106,14 +111,15 @@ const Simulator = memo(function Simulator({
               onChange={(event) => setSelected(event.target.value)}
             >
               <option value="recorded">As recorded · original model</option>
-              {data.pricing.map((rate) => (
-                <option value={rate.model} key={rate.model}>
-                  {rate.model}
-                  {rate.pricing_mode === "provider-equivalent"
-                    ? " · provider-equivalent"
-                    : ""}
-                </option>
-              ))}
+              {!versionFiltered &&
+                data.pricing.map((rate) => (
+                  <option value={rate.model} key={rate.model}>
+                    {rate.model}
+                    {rate.pricing_mode === "provider-equivalent"
+                      ? " · provider-equivalent"
+                      : ""}
+                  </option>
+                ))}
             </select>
           </div>
         </label>

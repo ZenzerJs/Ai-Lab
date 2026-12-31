@@ -1,3 +1,8 @@
+import {
+  summaryBenchmarkVersion,
+  versionedSeriesKey,
+} from "../../lib/benchmarkVersions";
+import { BenchmarkVersionBadge } from "./BenchmarkVersionScope";
 import { memo, useContext, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, FlaskConical, Search } from "lucide-react";
 import { DashboardPayload, RunRecord, TaskSummaryItem } from "../../types";
@@ -81,7 +86,10 @@ function EffectPlot({ rows }: { rows: SuiteEffectRow[] }) {
           <div className="effect-row" key={cardKey + "::" + arm}>
             <div>
               <strong>
-                {task.task_id} · {formatArm(arm)}
+                {task.task_id} · {formatArm(arm)}{" "}
+                <BenchmarkVersionBadge
+                  version={summaryBenchmarkVersion(task)}
+                />
               </strong>
               <small>
                 {rowModel} · {metricLabel} · n={stats.n}
@@ -276,7 +284,7 @@ const Analytics = memo(function Analytics({
         "";
       for (const name of taskArms) {
         if (name === "baseline") continue;
-        const cardKey = task.series_id || `${task.task_id}::${rowModel}`;
+        const cardKey = versionedSeriesKey(task, rowModel);
         let pairMatch: PairMatchResult;
         let label: "Cost" | "Tokens";
         if (scope === "priced") {
@@ -600,7 +608,10 @@ const Analytics = memo(function Analytics({
                 }) => (
                   <tr key={`${cardKey}::${arm}`}>
                     <th scope="row">
-                      {task.task_id}
+                      {task.task_id}{" "}
+                      <BenchmarkVersionBadge
+                        version={summaryBenchmarkVersion(task)}
+                      />
                       <span className="cell-subtitle">
                         {experimentNames[task.task_id] || "Experiment"} ·{" "}
                         {formatArm(arm)}

@@ -134,6 +134,9 @@ export interface RunRecord {
   avg_fresh_input_per_call?: number | null;
   cache_bust_count?: number | null;
   tools_per_llm_call?: number | null;
+  task_version?: string | null;
+  /** View-only inference provenance; the raw snapshot is not modified. */
+  task_version_origin?: "recorded" | "legacy-snapshot" | "unknown";
   contract_version?: string | null;
   contract_hash?: string | null;
 }

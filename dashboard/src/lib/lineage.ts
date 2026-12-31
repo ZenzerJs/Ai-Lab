@@ -1,3 +1,4 @@
+import { taskRevisionKey, taskRevisionResolved } from "./benchmarkVersions";
 import {
   DashboardPayload,
   IterationContractMeta,
@@ -189,12 +190,14 @@ function perTaskComparisonMeans(runs: RunRecord[]): Map<string, number> {
     if (
       r.is_comparison_eligible === false ||
       !isPricedLineageRun(r) ||
+      !taskRevisionResolved(r) ||
       !r.task_id
     )
       continue;
-    const list = byTask.get(r.task_id) || [];
+    const id = taskRevisionKey(r);
+    const list = byTask.get(id) || [];
     list.push(r.cost_usd as number);
-    byTask.set(r.task_id, list);
+    byTask.set(id, list);
   }
   const result = new Map<string, number>();
   for (const [tid, vals] of byTask.entries()) {

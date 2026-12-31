@@ -1,3 +1,4 @@
+import { taskRevisionKey, taskRevisionResolved } from "./benchmarkVersions";
 import { ArmName, RunRecord, TaskSummaryItem } from "../types";
 import { bootstrapPercentCI, finite } from "./workspace";
 
@@ -411,7 +412,7 @@ export function suitePairsDetailed(
       scope
     );
 
-  const normTask = (r: RunRecord) => r.task_id || task.task_id || "";
+  const normTask = (r: RunRecord) => taskRevisionKey(r, task.task_id);
   const normModel = (r: RunRecord) => r.model || task.model || "";
   const normHash = (r: RunRecord) => r.evaluator_hash ?? "";
   const exactKey = (r: RunRecord) =>
@@ -428,6 +429,7 @@ export function suitePairsDetailed(
   const baseByTaskIdx = new Map<string, RunRecord[]>();
 
   for (const r of baseRuns) {
+    if (!taskRevisionResolved(r, task.task_id)) continue;
     baseByExact.set(exactKey(r), r);
     const tmKey = taskModelIdxKey(r);
     const tmList = baseByTaskModelIdx.get(tmKey) || [];
@@ -445,6 +447,10 @@ export function suitePairsDetailed(
   let unmatchedCount = 0;
 
   for (const r of govRuns) {
+    if (!taskRevisionResolved(r, task.task_id)) {
+      unmatchedCount++;
+      continue;
+    }
     const exactMatch = baseByExact.get(exactKey(r));
     if (exactMatch) {
       const b = metric(exactMatch);
@@ -777,8 +783,13 @@ export function computeIdealZoneMetrics(
 ): Record<IdealZoneArm, IdealZoneSummary> {
   const bySeries = new Map<string, RunRecord[]>();
   for (const run of runs || []) {
-    if (run.source_kind === "imported" || Boolean(run.is_simulation)) continue;
-    const key = `${run.task_id}::${run.model}`;
+    if (
+      run.source_kind === "imported" ||
+      Boolean(run.is_simulation) ||
+      !taskRevisionResolved(run)
+    )
+      continue;
+    const key = `${taskRevisionKey(run)}::${run.model}`;
     const list = bySeries.get(key) || [];
     list.push(run);
     bySeries.set(key, list);
