@@ -25,6 +25,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_sha != '')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       should_deploy: ${{ github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true' }}
     steps:
@@ -52,7 +53,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: '3.11'
           cache: 'pip'
 
       - name: Install Python deps
@@ -67,8 +68,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
-          cache: npm
+          node-version: '22'
+          cache: 'npm'
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Install dashboard deps
@@ -93,6 +94,7 @@ jobs:
     needs: build
     if: needs.build.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       pages: write
       id-token: write

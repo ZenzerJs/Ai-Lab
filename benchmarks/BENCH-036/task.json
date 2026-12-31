@@ -1,0 +1,21 @@
+{
+  "task_id": "BENCH-036",
+  "name": "Multi-Layer L1/L2 Cache & Tag Invalidator",
+  "category": "caching_correctness",
+  "target_files": [
+    "lru.py",
+    "ttl.py",
+    "invalidator.py",
+    "singleflight.py",
+    "namespace.py"
+  ],
+  "description": "Repair 5 cross-module defects in a 15-file L1/L2 cache with LRU eviction, TTL expiration, tag invalidation, and single-flight loading.",
+  "expected_broken_reason": "cache_consistency_violation",
+  "planted_defect": [
+    "lru.get does not promote accessed keys",
+    "ttl.is_expired misses exact expiry boundary",
+    "invalidator.invalidate leaves stale L2 entries",
+    "singleflight.run leaks lock on exception",
+    "namespace.clear leaves dangling tag index entries"
+  ]
+}

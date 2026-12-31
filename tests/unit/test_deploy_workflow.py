@@ -132,3 +132,12 @@ def test_deploy_workflow_matches_ci_toolchain():
             assert {step["with"][key] for step in ci_steps} == {
                 deploy_step["with"][key],
             }
+
+
+def test_workflow_job_timeouts_leave_deployment_in_the_separate_workflow():
+    ci_jobs = _load_yaml(CI_WORKFLOW_PATH)["jobs"]
+    pages_jobs = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]
+    assert set(ci_jobs) == {"verify-stack"}
+    assert ci_jobs["verify-stack"]["timeout-minutes"] == 15
+    assert pages_jobs["build"]["timeout-minutes"] == 10
+    assert pages_jobs["deploy"]["timeout-minutes"] == 5

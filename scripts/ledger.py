@@ -53,6 +53,16 @@ _CACHE_DIAGNOSTIC_COLUMNS: Tuple[Tuple[str, str], ...] = (
 # (e.g. gemini-4-argon-low -> gemini-4-argon).
 EFFORT_SUFFIXES = frozenset({"low", "medium", "high", "xhigh"})
 
+# These reasons make the requested model's quoted price unusable, even if
+# the linked historical row or caller supplied a numerical estimate.
+UNPRICEABLE_USAGE_REASONS = frozenset({
+    "mixed_resolved_models", "resolved_model_mismatch",
+    "resolved_model_unverified", "telemetry_conflict",
+})
+COST_EXCLUSION_REASONS = UNPRICEABLE_USAGE_REASONS | {
+    "partial_telemetry", "missing_usage_telemetry", "cost_incomplete", "cost_unavailable", "cost_unknown",
+}
+
 
 def base_model_id(model: str) -> str:
     """Strip one trailing effort suffix for pricing fallback lookups."""
@@ -298,6 +308,61 @@ def _is_numeric_nonbool(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def parse_ndjson_events(
+    stream: Any,
+) -> Tuple[List[Dict[str, Any]], Optional[TelemetryValidationError]]:
+    """
+    Decode raw NDJSON lines once into a list of valid event dicts.
+
+    Pre-parsed dict items pass through unchanged without invoking ``json.loads``.
+    Returns ``(events, first_error)`` where ``first_error`` is the first
+    ``TelemetryValidationError`` (with 1-based line number) encountered on any
+    malformed JSON or non-object item, or ``None`` if all items are valid.
+    """
+    raw_items = _iter_ndjson_lines(stream)
+    events: List[Dict[str, Any]] = []
+    first_error: Optional[TelemetryValidationError] = None
+
+    for idx, raw_item in enumerate(raw_items, start=1):
+        if isinstance(raw_item, dict):
+            events.append(raw_item)
+            continue
+
+        if not isinstance(raw_item, str):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(raw_item).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        line = raw_item.strip()
+        if not line:
+            continue
+
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}",
+                    line_number=idx,
+                )
+            continue
+
+        if not isinstance(event, dict):
+            if first_error is None:
+                first_error = TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+            continue
+
+        events.append(event)
+
+    return events, first_error
+
+
 def _deduplicate_step_updates(raw_lines: List[Any]) -> List[Dict[str, Any]]:
     """
     Parse raw NDJSON items/lines and deduplicate `step_update` records by numeric
@@ -345,15 +410,92 @@ def extract_ndjson_tool_metrics(
     error_threshold: int = 3,
 ) -> Dict[str, Any]:
     """
-    Parse agy stream-json NDJSON lines for tool calls, tool errors, and loop detection.
-    Deduplicates `step_update` records by `step_index`, keeping the final state per step,
-    and computes metrics over steps with `step_type == "tool"`.
+    Parse agy and Gemini CLI stream-json NDJSON lines for tool calls, tool errors,
+    and loop detection. Deduplicates `step_update` records by `step_index`, keeping
+    the final state per step, and computes metrics over steps with `step_type == "tool"`.
+    When no `step_update` tool records are present, parses Gemini CLI `tool_use` and
+    `tool_result` events.
     """
     raw_lines = _iter_ndjson_lines(stream)
     ordered_steps = _deduplicate_step_updates(raw_lines)
     tool_steps = [
         step for step in ordered_steps if step.get("step_type") == "tool"
     ]
+
+    if not tool_steps:
+        gemini_events: List[Dict[str, Any]] = []
+        gemini_by_id: Dict[str, Dict[str, Any]] = {}
+        unmatched_errors = 0
+        for item in raw_lines:
+            if isinstance(item, dict):
+                ev = item
+            else:
+                line = str(item).strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+
+            ev_type = ev.get("type")
+            if ev_type == "tool_use":
+                params = ev.get("parameters") if isinstance(ev.get("parameters"), dict) else {}
+                tool_name = ev.get("tool_name")
+                tool_name_str = str(tool_name) if tool_name else None
+                entry = {
+                    "seq": len(gemini_events) + 1,
+                    "phase": "tool",
+                    "tool_name": tool_name_str,
+                    "target_path": _extract_target_path({"tool_info": {"parameters": params}}),
+                    "status": "UNKNOWN",
+                }
+                gemini_events.append(entry)
+                tool_id = ev.get("tool_id")
+                if tool_id is not None:
+                    gemini_by_id[str(tool_id)] = entry
+            elif ev_type == "tool_result":
+                is_err = (str(ev.get("status") or "").lower() == "error") or bool(ev.get("error"))
+                result_status = "ERROR" if is_err else str(ev.get("status") or "SUCCESS").upper()
+                tool_id = ev.get("tool_id")
+                if tool_id is not None and str(tool_id) in gemini_by_id:
+                    gemini_by_id[str(tool_id)]["status"] = result_status
+                elif is_err:
+                    unmatched_errors += 1
+
+        if gemini_events or unmatched_errors:
+            tool_calls_count = len(gemini_events)
+            tool_errors_count = (
+                sum(1 for e in gemini_events if e["status"] == "ERROR") + unmatched_errors
+            )
+            max_streak = 0
+            cur_streak = 0
+            prev_tool: Optional[str] = None
+            for e in gemini_events:
+                tn = e["tool_name"]
+                if tn and tn == prev_tool:
+                    cur_streak += 1
+                elif tn:
+                    cur_streak = 1
+                    prev_tool = tn
+                else:
+                    cur_streak = 0
+                    prev_tool = None
+                if cur_streak > max_streak:
+                    max_streak = cur_streak
+
+            loop_detected = bool(
+                max_streak >= streak_threshold or tool_errors_count >= error_threshold
+            )
+            return {
+                "tool_calls_count": tool_calls_count,
+                "tool_errors_count": tool_errors_count,
+                "max_consecutive_tool_streak": max_streak,
+                "loop_detected": loop_detected,
+                "events": gemini_events,
+            }
 
     tool_calls_count = len(tool_steps)
     tool_errors_count = 0
@@ -465,7 +607,7 @@ def extract_ndjson_cache_diagnostics(
         cache_bust_count = busts
 
     if tool_calls_count is None:
-        tool_calls_count = extract_ndjson_tool_metrics(raw_lines)["tool_calls_count"]
+        tool_calls_count = sum(1 for step in ordered_steps if step.get("step_type") == "tool")
 
     if (
         llm_calls_count is not None
@@ -488,6 +630,8 @@ def extract_ndjson_cache_diagnostics(
 def validate_and_parse_telemetry(
     stream: Any,
     adapter_name: Optional[str] = None,
+    *,
+    events_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Parse and validate NDJSON telemetry event stream.
@@ -523,24 +667,35 @@ def validate_and_parse_telemetry(
     cumulative_usage: Optional[Dict[str, Any]] = None
     turn_usages: List[Dict[str, Any]] = []
     has_run_complete = False
+    parsed_events: List[Dict[str, Any]] = []
 
     for idx, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
+        if isinstance(raw_line, dict):
+            event = raw_line
+        elif isinstance(raw_line, str):
+            line = raw_line.strip()
+            if not line:
+                continue
 
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise TelemetryValidationError(
-                f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
-            ) from exc
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TelemetryValidationError(
+                    f"Line {idx}: Malformed NDJSON syntax: {exc}", line_number=idx
+                ) from exc
 
-        if not isinstance(event, dict):
+            if not isinstance(event, dict):
+                raise TelemetryValidationError(
+                    f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                    line_number=idx,
+                )
+        else:
             raise TelemetryValidationError(
-                f"Line {idx}: Event must be a JSON object, got {type(event).__name__}",
+                f"Line {idx}: Event must be a JSON object, got {type(raw_line).__name__}",
                 line_number=idx,
             )
+
+        parsed_events.append(event)
 
         if "task_id" in event and event["task_id"]:
             task_id = str(event["task_id"])
@@ -664,6 +819,22 @@ def validate_and_parse_telemetry(
             if dur is not None:
                 duration_seconds = dur
 
+        ev_type = str(event.get("type") or event.get("event") or "").lower()
+
+        raw_acus = event.get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("usage"), dict):
+            raw_acus = event["usage"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("devin_session"), dict):
+            raw_acus = event["devin_session"].get("acus_consumed")
+        if raw_acus is None and isinstance(event.get("result"), dict):
+            res_dict = event["result"]
+            raw_acus = res_dict.get("acus_consumed")
+            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
+                raw_acus = res_dict["usage"].get("acus_consumed")
+
+        is_turn_event = ev_type == "turn" or "turn" in event
+        is_result_event = ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event
+
         # Deduplication (TEL-04)
         ev_id = event.get("event_id") or event.get("id")
         if ev_id is not None:
@@ -678,24 +849,14 @@ def validate_and_parse_telemetry(
                         event_data=event,
                     )
             seen_event_ids[ev_id_str] = event
-        else:
+        elif is_turn_event or is_result_event or raw_acus is not None:
             event_hash = json.dumps(event, sort_keys=True)
             if event_hash in seen_event_lines:
                 continue  # Exact line duplication replayed
             seen_event_lines.add(event_hash)
+        else:
+            continue
 
-        ev_type = str(event.get("type") or event.get("event") or "").lower()
-
-        raw_acus = event.get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("usage"), dict):
-            raw_acus = event["usage"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("devin_session"), dict):
-            raw_acus = event["devin_session"].get("acus_consumed")
-        if raw_acus is None and isinstance(event.get("result"), dict):
-            res_dict = event["result"]
-            raw_acus = res_dict.get("acus_consumed")
-            if raw_acus is None and isinstance(res_dict.get("usage"), dict):
-                raw_acus = res_dict["usage"].get("acus_consumed")
         if raw_acus is not None:
             try:
                 acus_consumed = validate_acus_consumed(raw_acus)
@@ -707,7 +868,7 @@ def validate_and_parse_telemetry(
                 ) from exc
 
         # Turn event
-        if ev_type == "turn" or "turn" in event:
+        if is_turn_event:
             t = _check_int(event.get("turn", 0), "turn")
             if t and t > num_turns:
                 num_turns = t
@@ -740,7 +901,7 @@ def validate_and_parse_telemetry(
                     turn_usages.append(turn_u)
 
         # Run complete / summary / agy result event
-        if ev_type in ("run_complete", "session_end", "summary", "result") or "result" in event:
+        if is_result_event:
             res_obj = event.get("result") if isinstance(event.get("result"), dict) else event
             if "num_turns" in res_obj and res_obj["num_turns"] is not None:
                 nt = _check_int(res_obj["num_turns"], "num_turns")
@@ -852,7 +1013,9 @@ def validate_and_parse_telemetry(
             "cache_read_tokens": False,
         }
 
-    tool_metrics = extract_ndjson_tool_metrics(lines)
+    tool_metrics = extract_ndjson_tool_metrics(parsed_events)
+    if events_out is not None:
+        events_out.extend(parsed_events)
 
     return {
         "task_id": task_id,
@@ -1206,6 +1369,14 @@ def evaluate_run_eligibility(
             elif isinstance(stored_reasons, list):
                 stored_reasons_parsed.extend(stored_reasons)
 
+    # Previously saved flags are evidence too: a nominal status or dollar
+    # amount cannot reverse an explicit unusable-telemetry classification.
+    for reason in stored_reasons_parsed:
+        if isinstance(reason, str) and reason in COST_EXCLUSION_REASONS:
+            is_cost_complete = False
+            if reason not in cost_reasons:
+                cost_reasons.append(reason)
+
     # Measurement exclusion reasons: provenance, cost, and execution issues (NOT correctness failures)
     measurement_exclusion_reasons: List[str] = []
     for r_item in provenance_reasons + cost_reasons + execution_reasons + stored_reasons_parsed:
@@ -1353,6 +1524,32 @@ def init_db(conn: sqlite3.Connection) -> None:
                 CREATE INDEX IF NOT EXISTS idx_runs_task_arm ON runs(task_id, arm);
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_import_id ON runs(import_id) WHERE import_id IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, seq);
+
+                CREATE TABLE IF NOT EXISTS campaign_locks (
+                    campaign_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_slots (
+                    campaign_id TEXT NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    plan_hash TEXT NOT NULL,
+                    planned_order INTEGER NOT NULL,
+                    task_id TEXT NOT NULL,
+                    arm TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    repetition_index INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_id TEXT,
+                    run_id INTEGER,
+                    estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
+                    error_message TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (campaign_id, slot_id)
+                );
             """)
     else:
         # Check if table already has provenance columns; if so, ensure Phase 2+ runner columns exist
@@ -1414,6 +1611,49 @@ def init_db(conn: sqlite3.Connection) -> None:
                     conn.execute("ALTER TABLE pricing ADD COLUMN thinking_usd_per_mtok REAL")
                 if "thinking_billed_as" not in p_cols:
                     conn.execute("ALTER TABLE pricing ADD COLUMN thinking_billed_as TEXT")
+
+        with conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS campaign_locks (
+                    campaign_id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    started_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_slots (
+                    campaign_id TEXT NOT NULL,
+                    slot_id TEXT NOT NULL,
+                    plan_hash TEXT NOT NULL,
+                    planned_order INTEGER NOT NULL,
+                    task_id TEXT NOT NULL,
+                    arm TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    repetition_index INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_id TEXT,
+                    run_id INTEGER,
+                    estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
+                    error_message TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (campaign_id, slot_id)
+                );
+            """)
+
+    # Existing ledgers lack cost-completeness and dispatch reservation evidence.
+    # Keep those fields NULL for legacy rows rather than inventing settled costs.
+    slot_cols = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+    if not {"cost_complete", "reserved_cost_usd"}.issubset(slot_cols):
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Re-read after acquiring the write lock; another worker may have
+            # upgraded the schema while we waited.
+            slot_cols = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+            if "cost_complete" not in slot_cols:
+                conn.execute("ALTER TABLE campaign_slots ADD COLUMN cost_complete INTEGER")
+            if "reserved_cost_usd" not in slot_cols:
+                conn.execute("ALTER TABLE campaign_slots ADD COLUMN reserved_cost_usd REAL")
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:
@@ -2382,6 +2622,32 @@ def clear_task_runs(task_id: str, conn: Optional[sqlite3.Connection] = None, db_
     return count
 
 
+def usage_accounting_state(usage: Mapping[str, Any], rates: Optional[Mapping[str, Any]]) -> str:
+    """Classify exact receipt counters under one applicable rate-card schema.
+
+    A missing counter or unknown schema is incomplete, not zero. A subset
+    counter cannot exceed its containing counter, and separate counters must
+    contribute to the observed total. This check is additive only after each
+    individual receipt has passed.
+    """
+    keys = ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+    values = [usage.get(key) for key in keys]
+    if any(value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0) for value in values):
+        return "conflict"
+    inp, out, cache, think, total = values
+    if rates is None or any(value is None for value in (inp, out, cache, total)):
+        return "incomplete"
+    cache_mode = rates.get("cache_accounting")
+    thinking_subset = rates.get("thinking_billed_as") == "included_in_output"
+    if cache_mode not in ("subset", "separate") or (think is None and not thinking_subset):
+        return "incomplete"
+    expected = inp + out + (cache if cache_mode == "separate" else 0) + (0 if thinking_subset else think)
+    if (total != expected or (cache_mode == "subset" and cache > inp)
+            or (thinking_subset and think is not None and think > out)):
+        return "conflict"
+    return "complete"
+
+
 def record_run(
     task_id: str,
     arm: str,
@@ -2423,6 +2689,8 @@ def record_run(
     contract_hash: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    validate_live_total: bool = False,
+    phase_usages: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> int:
     """Record a run into the SQLite ledger with full provenance and accounting metadata."""
     should_close = False
@@ -2432,8 +2700,35 @@ def record_run(
 
     record_task(task_id, conn=conn)
 
-    # Reconstruct total_tokens strictly under an explicit adapter schema (Finding 4)
-    if total_tokens is None and input_tokens is not None:
+    # Do not reconstruct a missing total from telemetry already known incomplete.
+    is_part = cost_status == "incomplete" or "partial_telemetry" in (exclusion_reasons or [])
+    price_uncertain = any(reason in (exclusion_reasons or []) for reason in UNPRICEABLE_USAGE_REASONS)
+    if validate_live_total and not is_part and not price_uncertain:
+        # Recheck each staged receipt with the same rate card used at the
+        # persistence boundary, even if the earlier runner check passed.
+        # Contradictory phases may otherwise cancel in aggregate arithmetic.
+        try:
+            rates = get_pricing(model, conn=conn, db_path=db_path)
+        except ValueError:
+            rates = None
+        aggregate_usage = {
+            "input_tokens": input_tokens, "output_tokens": output_tokens,
+            "cache_read_tokens": cache_read_tokens, "thinking_tokens": thinking_tokens,
+            "total_tokens": total_tokens,
+        }
+        states = [usage_accounting_state(receipt, rates) for receipt in [aggregate_usage, *(phase_usages or [])]]
+        if "conflict" in states or "incomplete" in states:
+            is_part = True
+            if exclusion_reasons is None:
+                exclusion_reasons = []
+            if "conflict" in states:
+                total_tokens = None
+                price_uncertain = True
+                if "telemetry_conflict" not in exclusion_reasons:
+                    exclusion_reasons.append("telemetry_conflict")
+            if "partial_telemetry" not in exclusion_reasons:
+                exclusion_reasons.append("partial_telemetry")
+    if total_tokens is None and input_tokens is not None and not is_part and not price_uncertain:
         rates = None
         try:
             rates = get_pricing(model, conn=conn, db_path=db_path)
@@ -2479,8 +2774,12 @@ def record_run(
 
     # Calculate cost if not provided (Devin ACUs are metadata only; never converted to USD)
     validated_acus = validate_acus_consumed(acus_consumed)
-    is_part = (cost_status == "incomplete") or (exclusion_reasons is not None and "partial_telemetry" in exclusion_reasons)
-    if cost_usd is None and input_tokens is not None:
+    if price_uncertain:
+        # The requested rate cannot price unknown/mixed actual usage, and
+        # contradictory counters cannot support even a reliable partial estimate.
+        cost_usd = None
+        cost_status = "incomplete"
+    elif cost_usd is None and input_tokens is not None:
         cost_calc = calculate_cost_detailed(
             input_tokens=input_tokens,
             cache_read_tokens=cache_read_tokens,
@@ -2493,14 +2792,16 @@ def record_run(
             is_partial=is_part,
         )
         cost_usd = cost_calc["cost_usd"]
-        if not cost_status:
-            cost_status = cost_calc["cost_status"]
+        if not cost_status or is_part:
+            cost_status = "incomplete" if is_part else cost_calc["cost_status"]
         if cost_calc["reasons"]:
             if exclusion_reasons is None:
                 exclusion_reasons = []
             for r in cost_calc["reasons"]:
                 if r not in exclusion_reasons:
                     exclusion_reasons.append(r)
+    elif is_part:
+        cost_status = "incomplete"
     elif cost_status is None:
         cost_status = "unavailable" if input_tokens is None else "usage_estimate"
 
@@ -2652,6 +2953,65 @@ def record_run_event(
         conn.close()
 
     return event_id
+
+
+def record_run_events(
+    events: Iterable[Mapping[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+    db_path: Optional[Path] = None,
+) -> int:
+    """Persist multiple provenance / state-transition events for a run in a single SQLite transaction."""
+    event_list = list(events)
+    if not event_list:
+        return 0
+
+    should_close = False
+    if conn is None:
+        conn = get_connection(db_path)
+        should_close = True
+
+    try:
+        default_ts = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (
+                int(ev["run_id"]),
+                int(ev["seq"]),
+                str(ev["phase"]) if ev["phase"] is not None else None,
+                ev.get("tool_name"),
+                ev.get("target_path"),
+                str(ev["status"]) if ev["status"] is not None else None,
+                ev.get("diff_hash"),
+                ev.get("rollback_ref"),
+                ev.get("timestamp") or default_ts,
+            )
+            for ev in event_list
+        ]
+        # "with conn" commits a caller's pending work, and doesn't begin a
+        # transaction in SQLite autocommit mode. Own only the batch here.
+        nested = conn.in_transaction
+        conn.execute("SAVEPOINT batch_run_events" if nested else "BEGIN")
+        try:
+            conn.executemany(
+                """
+                INSERT INTO run_events (
+                    run_id, seq, phase, tool_name, target_path,
+                    status, diff_hash, rollback_ref, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.execute("RELEASE batch_run_events" if nested else "COMMIT")
+        except BaseException:
+            if nested:
+                conn.execute("ROLLBACK TO batch_run_events")
+                conn.execute("RELEASE batch_run_events")
+            else:
+                conn.execute("ROLLBACK")
+            raise
+        return len(rows)
+    finally:
+        if should_close:
+            conn.close()
 
 
 def get_run_events(
@@ -2890,24 +3250,18 @@ def import_orphan_evidence_runs(
             if not lines:
                 continue
 
-            parsed = validate_and_parse_telemetry(lines)
-            tool_m = parsed.get("tool_metrics") or extract_ndjson_tool_metrics(lines)
+            events: List[Dict[str, Any]] = []
+            parsed = validate_and_parse_telemetry(lines, events_out=events)
+            tool_m = parsed["tool_metrics"]
             cache_diag = extract_ndjson_cache_diagnostics(
-                lines,
+                events,
                 tool_calls_count=tool_m["tool_calls_count"],
             )
             u = parsed["usage"]
 
             model = "gemini-3.8-flash-low"
             resp_text = ""
-            for raw_line in lines:
-                s = raw_line.strip()
-                if not s:
-                    continue
-                try:
-                    ev_obj = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
+            for ev_obj in events:
                 if ev_obj.get("event") == "init" and isinstance(ev_obj.get("init"), dict):
                     if ev_obj["init"].get("model"):
                         model = str(ev_obj["init"]["model"])
