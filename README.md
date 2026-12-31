@@ -57,15 +57,21 @@ The Pareto frontier shows which versions achieve a given pass rate at the lowest
 
 ## 📊 What the Data Shows So Far
 
-The [December 31 snapshot](dashboard/public/data.json) contains **1,602 runs across 47 tasks and 11 models**. Of those, 1,592 are live trials and 10 are archived imports. USD estimates cover 978 runs (61.0%). The remaining 624 still contribute to quality and usage analyses where measurements are available.
+The [December 31 review snapshot](dashboard/public/data.json) preserves **1,602 recorded attempts across 47 tasks and 11 models** (1,592 live, 10 archived). Historical comparisons use the earlier 1,381-record December 25 scope, including 757 numerical USD estimates; those older estimates have not been independently reconciled under the current receipt rules. An additional 221 observations are kept separately in the export and in the dashboard’s cost-review panel. They are excluded from historical cost-performance aggregates.
 
-The latest 221 live runs added 189 verified passes and $115.60 in estimated spend. Gemini 4 Neon High accounted for 143 runs and $110.45. See the [review of BENCH-024, 026 and 031](docs/concepts/neon-high-review.md) for grading ambiguities that affect the interpretation of 20 failed attempts.
+The added 221 recorded live attempts contain 189 recorded evaluator passes and 32 failures. Their archived numerical estimates total $115.60, **not independently verified spend**. Gemini 4 Neon High accounted for 143 records. All referenced evidence files and staged phase hashes resolve, but only 176/221 have exact manifest evidence linkage; 45 require original-ledger reconciliation. No added terminal receipt verifies the billed model, and aggregate counters conflict with the configured accounting schemas. The original [raw export](https://github.com/ZenzerJs/Ai-Lab/blob/d54e4df143e9be6cb5055f7040a38c7344a83c1e/dashboard/public/data.json) is preserved; observed outcomes are not billing receipts. See the [review of BENCH-024, 026 and 031](docs/concepts/neon-high-review.md) for grading ambiguities affecting 20 recorded failures.
 
 ### Campaign coverage
 
-The exporter records campaign IDs for 820 live runs across 31 campaigns. The comparison excludes the other 772 live runs. Selecting shared tasks aligns task IDs only. Models, workflows and repetitions can still differ.
+The exporter records campaign IDs for 820 live runs across 31 campaigns. The comparison excludes the other 772 live runs. Selecting shared tasks aligns task IDs only. Models, workflows and repetitions can still differ. The campaign-comparison view separately labels provisional attempts and excludes their amounts from cost totals.
 
-### Verified pass rates
+### What counts as a Neon trial?
+
+The `gemini-4-neon` row includes 40 pilot runs across 10 tasks and 333 nonpilot runs across 21 tasks (23 distinct tasks combined). In the nonpilot group, baseline passed 59/84 attempts, ICM-Lite 65/83, ICM v3 63/83 and ICM Staged 65/83. Fourteen attempts timed out without a cost estimate; their spend is unknown, not zero. Neon High and Neon Devin are separate model rows.
+
+The dashboard’s [auto-v3 comparison](dashboard/src/lib/suites.ts) asks which of those workflows the router would have selected on each task. It reuses recorded runs; no fifth arm ran for this comparison. These counts can be checked in the [exported snapshot](dashboard/public/data.json). Checking the export does not independently verify the original SQLite ledger.
+
+### Recorded pass outcomes (all records; source reconciliation pending)
 
 Each row includes live runs for task and model combinations where both the workflow and baseline ran. The baseline changes from row to row because each workflow covered a different mix of tasks and models.
 
@@ -79,30 +85,30 @@ Differences are in percentage points. For a comparison that also matches repetit
 
 ### Estimated cost on matched passing pairs
 
-Across **192 matched pairs** where both attempts passed and had USD estimates, the governed workflows cost an estimated **`$45.70` versus `$67.49` for baseline (32.3% lower)**. Giving each task/model series equal weight yields **8.9% lower** estimated cost. That gap reflects how much the pooled figure depends on which series account for the most spend.
+In the **December 25 historical comparison** only, 149 selected matched passing pairs recorded **`$32.06` governed versus `$46.49` baseline (31.0% lower)**. Giving each series equal weight yields 3.9% lower. These are historical numerical estimates, not verified bills or an independently reconciled source-ledger result; the 221 provisional attempts are excluded.
 
-The pairs span 108 task/model series and 37 distinct tasks. They include 77 `icm`, 114 `icm_v3` and one `icm_lite` pair. The exporter takes the last record for repeated arm/repetition keys in six series, replacing nine earlier rows. Failed, unmatched, unpriced and unselected attempts fall outside this comparison. These estimates describe the selected pairs and cannot predict savings on a new workload.
+The historical pairs span 80 task/model series and 37 distinct tasks. They include 77 `icm`, 71 `icm_v3` and one `icm_lite` pair. The exporter takes the last record for repeated arm/repetition keys in six series, replacing nine earlier rows. Failed, unmatched, unpriced and unselected attempts fall outside this comparison. These estimates describe the selected pairs and cannot predict savings on a new workload.
 
-The cumulative timeline selects a governed arm for each repetition. Its 197 pairs show $22.20 in estimated savings. The headline selects an arm for each series and shows $21.79 across 192 pairs.
+The earlier cumulative timeline selects a governed arm per repetition: its 150 pairs recorded $14.52 in estimated savings, versus $14.42 for the historical headline’s 149 pairs. Neither aggregate includes the added provisional records.
 
 ### Live runs by model
 
-| Model | Live runs | Verified passes | Runs with USD estimates |
+| Model | Recorded live runs | Recorded evaluator passes | Historical numerical USD estimates |
 | --- | ---: | ---: | ---: |
 | `gemini-4-neon` | 373 | 280 | 350 |
 | `swe-2-max-lightning` | 350 | 242 | 0 |
 | `gemini-4-neon-devin` | 190 | 128 | 0 |
-| `gemini-4-hydrogen-low` | 233 | 200 | 233 |
-| `gemini-4-neon-high` | 143 | 113 | 143 |
+| `gemini-4-hydrogen-low` | 233 | 200 | 186 |
+| `gemini-4-neon-high` | 143 | 113 | 0 |
 | `gemini-4-argon-low` | 73 | 66 | 73 |
 | `gemini-3.8-flash-low` | 70 | 56 | 70 |
 | `claude-fable-5-2-devin` | 60 | 42 | 0 |
-| `claude-sonnet-5-5-low` | 49 | 47 | 49 |
+| `claude-sonnet-5-5-low` | 49 | 47 | 18 |
 | `gpt-6.2-sol` | 33 | 24 | 33 |
 | `gpt-6-luna` | 18 | 9 | 17 |
-| **Total** | **1,592** | **1,207** | **968** |
+| **Total** | **1,592** | **1,207** | **747** |
 
-The 10 archived imports also have USD estimates. Runs without a price are excluded from cost totals.
+The ten archived imports also have historical numerical estimates. Provisional records retain their separate archived estimates but are excluded from cost totals, not treated as free.
 
 ---
 
@@ -118,10 +124,10 @@ flowchart LR
     E --> D["SQLite Ledger → Dashboard JSON"]
 ```
 
-1. **Plan:** `scripts/campaign.py plan-batch` generates a SHA-256 signed manifest with randomized arm order.
-2. **Isolate:** `scripts/runner.py` creates a fresh disposable worktree per run so agents cannot see hidden evaluator tests or host `.git` history.
+1. **Plan:** `scripts/campaign.py plan-batch` randomizes the order of the arms and records a SHA-256 integrity hash of the plan.
+2. **Isolate:** [`scripts/runner.py`](scripts/runner.py) copies the task snapshot into a disposable workspace with its own Git history by default. Hidden evaluator files stay outside that workspace. This separation is not an OS-level sandbox.
 3. **Verify:** An independent evaluator grades the saved patch and logs tokens, cache reads, tool calls, and pass/fail status to SQLite (`data/usage.db`).
-4. **Publish:** `dashboard/build_data.py` exports the sanitized snapshot to `dashboard/public/data.json`.
+4. **Publish:** `dashboard/build_data.py` exports the sanitized snapshot to `dashboard/public/data.json`. The active historical review prevents overwriting its published correction; use a separate `AI_LAB_OUTPUT_PATH` for original-ledger reconciliation, and review a new data-publish PR before replacing this projection. The derived correction is not a SQLite-hydration format: `hydrate_db.py` refuses it before creating or overwriting a database. The hash-pinned raw snapshot remains available for isolated diagnostics, which are not independent source-ledger attestation.
 
 ---
 
@@ -129,18 +135,20 @@ flowchart LR
 
 ### 1. View the dashboard locally (no API keys needed)
 
+CI uses Node.js 22. From a fresh clone, install the dashboard dependencies and start Vite:
+
 ```bash
 git clone https://github.com/ZenzerJs/Ai-Lab.git
-cd Ai-Lab/dashboard
-npm ci
-npm run dev
+cd Ai-Lab
+npm --prefix dashboard ci
+npm --prefix dashboard run dev
 ```
 
 Open [http://localhost:5173](http://localhost:5173). It loads the checked-in `dashboard/public/data.json` snapshot.
 
 ### 2. Run the offline verification suite
 
-Run these checks from the repository root with Python 3.11 or newer.
+From the repository root, use Python 3.11 and Node.js 22 to match CI. If you skipped the dashboard quickstart, run `npm --prefix dashboard ci` first.
 
 ```bash
 python -m pip install -r requirements.txt
@@ -153,7 +161,7 @@ On Windows, use `npm.cmd` in the last command. The router test can exercise link
 
 ### 3. Run new `icm_v3` / `icm_staged` test batches
 
-Follow [`experiments/ICM-v3-TEST-CAMPAIGN.md`](experiments/ICM-v3-TEST-CAMPAIGN.md) for copy-paste local CLI commands (to hydrate `data/usage.db` and run matched `icm_v3` / `icm_staged` batches on `gemini-4-argon-low`, `gemini-4-hydrogen-low`, and `gemini-3.8-flash-low`) as well as prompts for ChatGPT Codex and Devin/Neon.
+The [test campaign playbook](experiments/ICM-v3-TEST-CAMPAIGN.md) shows how to hydrate a local ledger and run matched CLI batches. **Live campaign launch and hydration from the current derived public snapshot are paused pending source-ledger reconciliation.** Unlike the dashboard and offline checks, live batches call model providers and may incur charges. The playbook’s coverage table describes an earlier 802-run snapshot; use the [current export](dashboard/public/data.json) to decide what to run next.
 
 > [!CAUTION]
 > Experiment runners clone, reset, and delete temporary worktrees during isolation. **Never run live trials against a working checkout with uncommitted edits.**

@@ -72,6 +72,11 @@ export function campaignStats(group: Campaign, tasks: string[] | null) {
   const priced = runs.filter(isPricedRun);
   const cost = priced.reduce((sum, r) => sum + (r.cost_usd ?? 0), 0);
   const passed = runs.filter((r) => r.verification_status === "passed").length;
+  const provisional = runs.filter((r) => r.provisional_cost);
+  const provisionalAmount = provisional.reduce(
+    (sum, r) => sum + (r.provisional_cost?.cost_usd ?? 0),
+    0
+  );
   return {
     count: runs.length,
     passed,
@@ -79,5 +84,8 @@ export function campaignStats(group: Campaign, tasks: string[] | null) {
     rate: runs.length ? (100 * passed) / runs.length : null,
     mean: priced.length ? cost / priced.length : null,
     total: priced.length ? cost : null,
+    ...(provisional.length
+      ? { provisionalCount: provisional.length, provisionalAmount }
+      : {}),
   };
 }

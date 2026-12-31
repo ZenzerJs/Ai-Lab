@@ -87,7 +87,11 @@ test("Tool calls per verified pass uses recorded calls on successful and failed 
   assert.equal(read({}, [{ ...passed, tool_calls_count: 0 }]), 0);
 });
 test("Matrix reconciles all live cohorts and distinct missing measurements", () => {
-  const data = hydrateDashboardPayload(require("../public/data.json"));
+  // The production matrix reads only the historical comparison projection.
+  const { splitReviewedCostPayload } = require("../src/lib/costReview.ts");
+  const data = splitReviewedCostPayload(
+    hydrateDashboardPayload(require("../public/data.json"))
+  ).comparison;
   const groups = buildRunDerivedSupplement(data.runs);
   const cohorts = resolveLineageModels(data, groups);
   assert.equal(cohorts.length, groups.size);

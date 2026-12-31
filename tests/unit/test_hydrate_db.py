@@ -21,6 +21,19 @@ import hydrate_db  # noqa: E402
 def test_hydrate_round_trip_matches_snapshot(tmp_path):
     snapshot_path = WORKSPACE_ROOT / "dashboard" / "public" / "data.json"
     original = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    # The active correction is intentionally not a DB-hydration format. The
+    # existing historical SQLite replay remains tested using its exact earlier
+    # comparison scope copied into a disposable diagnostic fixture.
+    review = original.pop("cost_review", None)
+    if review:
+        original["runs"] = [
+            r
+            for r in original["runs"]
+            if r["manifest_id"] not in review["provisional_campaign_counts"]
+        ]
+        assert len(original["runs"]) == review["historical_record_count"]
+        snapshot_path = tmp_path / "historical-diagnostic.json"
+        snapshot_path.write_text(json.dumps(original), encoding="utf-8")
     db_path = tmp_path / "usage.db"
 
     summary = hydrate_db.hydrate_db_from_snapshot(
@@ -48,7 +61,8 @@ def test_hydrate_round_trip_matches_snapshot(tmp_path):
 
 
 def test_hydrate_refuses_overwrite_without_force(tmp_path):
-    snapshot_path = WORKSPACE_ROOT / "dashboard" / "public" / "data.json"
+    snapshot_path = tmp_path / "ordinary-snapshot.json"
+    snapshot_path.write_text('{"runs":[]}', encoding="utf-8")
     db_path = tmp_path / "existing.db"
     db_path.write_text("placeholder", encoding="utf-8")
 

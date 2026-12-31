@@ -22,6 +22,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import ledger  # noqa: E402
+from prepare_historical_cost_review import carries_cost_review  # noqa: E402
 
 _MAX_IO_WORKERS = min(4, max(2, (os.cpu_count() or 2) // 2))
 _PARALLEL_THRESHOLD = 16
@@ -95,6 +96,14 @@ def hydrate_db_from_snapshot(
     if not snapshot_file.is_file():
         raise FileNotFoundError(f"Snapshot file not found: {snapshot_file}")
 
+    snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    if carries_cost_review(snapshot):
+        raise ValueError(
+            "This historical cost-review projection is not a source ledger. "
+            "Hydration would lose provisional metadata and may reconstruct unverified costs. "
+            "Use the pinned original snapshot only for an isolated diagnostic, not source attestation."
+        )
+
     if target_db.exists():
         if not overwrite:
             raise FileExistsError(
@@ -128,7 +137,6 @@ def hydrate_db_from_snapshot(
         else (ws_root / "config" / "PRICING.json")
     )
 
-    snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
     runs = snapshot.get("runs") or []
 
     conn = ledger.get_connection(target_db)

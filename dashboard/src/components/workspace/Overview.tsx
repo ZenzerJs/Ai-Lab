@@ -483,7 +483,9 @@ export const Overview = memo(function Overview({
           <span className={`badge ${measured ? "badge-green" : "badge-amber"}`}>
             {measured ? <ShieldCheck size={13} /> : <CircleHelp size={13} />}
             {measured
-              ? "Measured results"
+              ? data.cost_review
+                ? "Historical estimate view"
+                : "Measured results"
               : data.is_demo_report
                 ? "Demo snapshot"
                 : data.is_simulation

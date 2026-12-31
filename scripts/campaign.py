@@ -215,6 +215,7 @@ class CampaignSlot:
         notes_dict: Dict[str, Any] = {
             "slot_id": self.slot_id,
             "campaign_id": self.campaign_id,
+            "task_version": self.task_version,
             "planned_order": self.planned_order,
             "cache_condition": self.cache_condition,
             "intended_cache_condition": self.intended_cache_condition,
@@ -409,14 +410,18 @@ def plan_campaign(
     normalized_tasks: List[Dict[str, Any]] = []
     for t in tasks:
         if isinstance(t, str):
-            normalized_tasks.append({"task_id": t, "task_version": "1.0.0"})
+            normalized_tasks.append(
+                {"task_id": t, "task_version": runner.benchmark_version(t)}
+            )
         elif isinstance(t, dict):
             if "task_id" not in t:
                 raise ValueError("Task dict must contain 'task_id'.")
             normalized_tasks.append(
                 {
                     "task_id": t["task_id"],
-                    "task_version": t.get("task_version", "1.0.0"),
+                    "task_version": t["task_version"]
+                    if "task_version" in t
+                    else runner.benchmark_version(t["task_id"]),
                     "description": t.get("description", ""),
                 }
             )
@@ -1020,6 +1025,13 @@ def finalize_campaign_slot(
     return cur.rowcount == 1
 
 
+def _same_task_version(recorded: str, planned: str) -> bool:
+    """Legacy manifests used both spellings of the original task revision."""
+    return recorded == planned or (
+        recorded in ("1", "1.0.0") and planned in ("1", "1.0.0")
+    )
+
+
 def _finalize_linked_attempt(
     conn: sqlite3.Connection,
     slot: CampaignSlot,
@@ -1083,6 +1095,9 @@ def _finalize_linked_attempt(
                 if (
                     isinstance(candidate_notes, dict)
                     and candidate_notes.get("slot_id") == slot.slot_id
+                    and _same_task_version(
+                        candidate_notes.get("task_version", "1.0.0"), slot.task_version
+                    )
                     and candidate_notes.get("attempt_id") == attempt_id
                     and candidate_notes.get("campaign_id", slot.campaign_id)
                     == slot.campaign_id
@@ -1331,8 +1346,12 @@ def _restore_terminal_slot(
                 "planned_order": target.planned_order,
                 "cache_condition": target.cache_condition,
             }
-            if isinstance(candidate, dict) and all(
-                candidate.get(k) == v for k, v in expected.items()
+            if (
+                isinstance(candidate, dict)
+                and _same_task_version(
+                    candidate.get("task_version", "1.0.0"), target.task_version
+                )
+                and all(candidate.get(k) == v for k, v in expected.items())
             ):
                 run, notes = linked, candidate
 
@@ -1511,6 +1530,7 @@ def execute_campaign_batch(
             "slot_id": s.slot_id,
             "planned_order": s.planned_order,
             "task_id": s.task_id,
+            "task_version": s.task_version,
             "arm": s.arm,
             "model": s.model,
             "cache_condition": s.cache_condition,
@@ -1526,6 +1546,17 @@ def execute_campaign_batch(
             "total_slots": len(ordered_slots),
             "execution_plan": execution_plan,
         }
+
+    # Validate before opening a ledger, reserving spend or calling a provider.
+    for task_id, planned in sorted(
+        {(s.task_id, s.task_version) for s in ordered_slots}
+    ):
+        installed = runner.benchmark_version(task_id)
+        if not _same_task_version(planned, installed):
+            raise ValueError(
+                f"{task_id} task version mismatch: planned {planned}, installed {installed}. "
+                "Replan with the installed revision or use the original checkout."
+            )
 
     runner_fn = run_callable if run_callable is not None else runner.run_benchmark_live
     executed_manifest = copy.deepcopy(manifest)
@@ -2368,10 +2399,15 @@ def _compute_savings_and_pairs(
             savings_by_arm[gov_arm] = s_out
 
             # Paired differences analysis (REP-08)
-            pair_groups: Dict[Tuple[str, int, str], Dict[str, CampaignSlot]] = {}
+            pair_groups: Dict[Tuple[str, int, str, str], Dict[str, CampaignSlot]] = {}
             for s in slots:
                 if s.arm in ("baseline", gov_arm):
-                    pkey = (s.task_id, s.repetition_index, s.cache_condition)
+                    pkey = (
+                        s.task_id,
+                        s.repetition_index,
+                        s.cache_condition,
+                        s.task_version,
+                    )
                     if pkey not in pair_groups:
                         pair_groups[pkey] = {}
                     pair_groups[pkey][s.arm] = s
@@ -2409,6 +2445,7 @@ def _compute_savings_and_pairs(
                             "task_id": pkey[0],
                             "repetition_index": pkey[1],
                             "cache_condition": pkey[2],
+                            "task_version": pkey[3],
                             "baseline_cost_usd": b_s.cost_usd,
                             "governed_cost_usd": g_s.cost_usd,
                             "cost_difference_usd": diff,
@@ -2698,7 +2735,7 @@ def generate_campaign_report(
             slot_id=slot_id,
             campaign_id=str(r.get("manifest_id") or effective_cid or "legacy_campaign"),
             task_id=str(r.get("task_id", "")),
-            task_version="1.0.0",
+            task_version=parsed_notes.get("task_version", "1.0.0"),
             repetition_index=int(r.get("run_index", 1)),
             arm=str(r.get("arm", "baseline")).lower(),
             planned_order=order,
@@ -2756,6 +2793,9 @@ def generate_campaign_report(
 
                 is_mismatch = (
                     cand_task != target_slot.task_id
+                    or not _same_task_version(
+                        s_candidate.task_version, target_slot.task_version
+                    )
                     or cand_arm != target_slot.arm.lower()
                     or cand_rep != target_slot.repetition_index
                     or (

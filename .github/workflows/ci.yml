@@ -17,36 +17,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify-stack:
+  snapshot-guard:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Lint GitHub Workflows
-        run: >-
-          docker run --rm --network=none --read-only
-          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
-          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
-
       - name: Guard Published Snapshot Changes
-        if: github.event_name == 'pull_request'
+        shell: bash
         env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
-          if ! git rev-parse --verify "origin/${GITHUB_BASE_REF}" >/dev/null 2>&1; then
-            git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF}"
+          # Full checkout contains the exact PR base and synthetic merge commit.
+          # Missing history or a failed diff must never be mistaken for no changes.
+          if [[ ! "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing or invalid pull request base SHA."
+            exit 1
           fi
-          if git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD" | grep -qx 'dashboard/public/data.json'; then
-            echo "$PR_LABELS" | grep -q '"data-publish"' || {
+          git rev-parse --verify "${PR_BASE_SHA}^{commit}" >/dev/null
+          git merge-base --is-ancestor "$PR_BASE_SHA" HEAD
+          changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- dashboard/public/data.json)
+          if [ -n "$changed" ]; then
+            python3 -c 'import json, os, sys; labels = json.loads(os.environ["PR_LABELS"]); sys.exit(not (isinstance(labels, list) and "data-publish" in labels))' || {
               echo "::error::dashboard/public/data.json changed but the PR lacks the 'data-publish' label."
               echo "See REVIEW.md: snapshot updates require a verified data/usage.db and the data-publish label."
               exit 1
             }
           fi
+
+  python-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Lint GitHub Workflows
+        run: >-
+          docker run --rm --network=none --read-only
+          -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -71,25 +86,24 @@ jobs:
       - name: Run Offline Verifier Calibration Scaffold Tests
         run: python -B -m unittest discover -s experiments/verifier-calibration/scaffold -p 'test_manifest.py' -v
 
+  python-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
       - name: Run Python Integration Tests
         run: python -m pytest tests/integration/ -v --tb=short
-
-      - name: Set up Node.js
-        id: node
-        timeout-minutes: 2
-        continue-on-error: true
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: dashboard/package-lock.json
-
-      - name: Retry Node.js setup without the npm cache
-        if: steps.node.outcome == 'failure'
-        timeout-minutes: 3
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
 
       - name: Run OKF v0.2 Frontmatter Linter
         run: python scripts/lint_frontmatter.py
@@ -112,6 +126,32 @@ jobs:
           python scripts/run_experiment.py --task MOCK-001 --dry-run --db "$RUNNER_TEMP/ci_mock_usage.db"
           python scripts/ledger.py summary MOCK-001 --db "$RUNNER_TEMP/ci_mock_usage.db"
 
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        id: node
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Retry Node.js setup without the npm cache
+        if: steps.node.outcome == 'failure'
+        timeout-minutes: 3
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
       - name: Test Dashboard Arm Compatibility
         working-directory: dashboard
         env:
@@ -123,8 +163,61 @@ jobs:
           npm run typecheck
           npm test
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
       - name: Build Dashboard Data & Compile Vite App
         run: |
           python dashboard/build_data.py
           cd dashboard
           npm run build
+
+  verify-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [snapshot-guard, python-unit, python-integration, dashboard]
+    if: always()
+    steps:
+      - name: Fail Cancelled Workflow
+        if: cancelled()
+        shell: bash
+        run: exit 1
+
+      - name: Verify All CI Jobs Succeeded
+        if: always()
+        shell: bash
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+          SNAPSHOT_GUARD_RESULT: ${{ needs.snapshot-guard.result }}
+          PYTHON_UNIT_RESULT: ${{ needs.python-unit.result }}
+          PYTHON_INTEGRATION_RESULT: ${{ needs.python-integration.result }}
+          DASHBOARD_RESULT: ${{ needs.dashboard.result }}
+        run: |
+          failed=0
+          case "${CI_EVENT_NAME:-}" in
+            pull_request) expected_snapshot=success ;;
+            push) expected_snapshot=skipped ;;
+            *) expected_snapshot=invalid; failed=1 ;;
+          esac
+          if [ "${SNAPSHOT_GUARD_RESULT:-}" != "$expected_snapshot" ]; then
+            echo "::error::snapshot-guard did not have expected result ($expected_snapshot)."
+            failed=1
+          fi
+          for pair in \
+            "python-unit:${PYTHON_UNIT_RESULT:-}" \
+            "python-integration:${PYTHON_INTEGRATION_RESULT:-}" \
+            "dashboard:${DASHBOARD_RESULT:-}"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::$job did not succeed (result: $result)"
+              failed=1
+            fi
+          done
+          exit "$failed"
