@@ -35,15 +35,27 @@ const {
 } = require("../src/lib/analytics.ts");
 
 const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
-const snapshot = hydrateDashboardPayload(
+const rawSnapshot = hydrateDashboardPayload(
   JSON.parse(
     fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
   )
 );
+const { splitReviewedCostPayload } = require("../src/lib/costReview.ts");
+const {
+  projectBenchmarkVersions,
+} = require("../src/lib/benchmarkVersionProjection.ts");
+const reviewed = splitReviewedCostPayload(rawSnapshot);
+const snapshot = projectBenchmarkVersions(
+  reviewed.comparison,
+  reviewed.observations,
+  false,
+  true
+).data;
 
 const makeRun = (overrides) => ({
   id: 1,
   task_id: "BENCH-001",
+  task_version: "1.0.0",
   arm: "baseline",
   model: "claude-sonnet-5-5-low",
   run_index: 1,

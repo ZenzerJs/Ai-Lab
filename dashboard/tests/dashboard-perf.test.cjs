@@ -23,11 +23,22 @@ for (const extension of [".ts", ".tsx"]) {
 }
 
 const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
-const snapshot = hydrateDashboardPayload(
+const rawSnapshot = hydrateDashboardPayload(
   JSON.parse(
     fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
   )
 );
+const { splitReviewedCostPayload } = require("../src/lib/costReview.ts");
+const {
+  projectBenchmarkVersions,
+} = require("../src/lib/benchmarkVersionProjection.ts");
+const reviewed = splitReviewedCostPayload(rawSnapshot);
+const snapshot = projectBenchmarkVersions(
+  reviewed.comparison,
+  reviewed.observations,
+  false,
+  true
+).data;
 
 const {
   armNames,
@@ -437,27 +448,27 @@ test("deriveDataForModel produces identical output to O(T x R) reference impleme
 
 test("Evidence memoized summary counts and sorted dropdown options match baseline scans", () => {
   const html = renderToStaticMarkup(
-    React.createElement(Evidence, { data: snapshot })
+    React.createElement(Evidence, { data: rawSnapshot })
   );
-  const expectedVerified = snapshot.runs.filter(
+  const expectedVerified = rawSnapshot.runs.filter(
     (r) => r.evidence_status === "verified"
   ).length;
-  const expectedEligible = snapshot.runs.filter(
+  const expectedEligible = rawSnapshot.runs.filter(
     (r) => r.is_comparison_eligible
   ).length;
   assert.ok(
     html.includes(
-      `<span>Verified evidence</span><strong>${expectedVerified}</strong>`
+      `<span>Recorded verified evidence status</span><strong>${expectedVerified}</strong>`
     )
   );
   assert.ok(
     html.includes(
-      `<span>Comparison eligible</span><strong>${expectedEligible}</strong>`
+      `<span>Recorded comparison eligible</span><strong>${expectedEligible}</strong>`
     )
   );
 
   const expectedTasks = Array.from(
-    new Set(snapshot.runs.map((r) => r.task_id))
+    new Set(rawSnapshot.runs.map((r) => r.task_id))
   ).sort();
   const firstTask = expectedTasks[0];
   const lastTask = expectedTasks[expectedTasks.length - 1];
@@ -494,17 +505,28 @@ test("Workspace tab components and heavy subcomponents are wrapped in React.memo
   }
 
   // Verify App.tsx keeps visited tabs mounted with hidden={active !== page}
-  // and passes only the stable { data } prop to each memoized tab component.
+  // and passes stable memoized analysis props (only the revision switch and refresh
+  // change scope), while the evidence ledger always receives the complete snapshot.
   const appSource = fs.readFileSync(
     path.join(__dirname, "../src/App.tsx"),
     "utf8"
   );
   assert.match(appSource, /hidden=\{active !== page\}/);
-  assert.match(appSource, /<Overview data=\{data\} \/>/);
-  assert.match(appSource, /<Experiments data=\{data\} \/>/);
-  assert.match(appSource, /<Analytics data=\{data\} \/>/);
-  assert.match(appSource, /<Simulator data=\{data\} \/>/);
-  assert.match(appSource, /<Evidence data=\{data\} \/>/);
+  assert.match(appSource, /<Overview data=\{analysisData \|\| data\} \/>/);
+  assert.match(appSource, /<Experiments data=\{analysisData \|\| data\} \/>/);
+  assert.match(appSource, /<Analytics data=\{analysisData \|\| data\} \/>/);
+  assert.match(
+    appSource,
+    /<Simulator\s+data=\{analysisData \|\| data\}\s+versionFiltered=\{Boolean\(\s*projected\?\.summary\.scopedProjection\s*\)\}\s*\/>/
+  );
+  assert.match(
+    appSource,
+    /<Evidence\s+data=\{fullData \|\| data\}\s+pinnedLegacy=\{Boolean\(fullData\?\.cost_review\)\}\s*\/>/
+  );
+  assert.match(
+    appSource,
+    /useMemo\([\s\S]*?projectBenchmarkVersions\([\s\S]*?\[data, observations, excludeLegacy, fullData\]/
+  );
 
   // Simulate React.memo shallow prop comparison across active tab transitions
   // with the same data reference: hidden tabs must record zero re-renders.

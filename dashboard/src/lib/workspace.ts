@@ -1,3 +1,4 @@
+import { taskRevisionKey, taskRevisionResolved } from "./benchmarkVersions";
 import { RunRecord, TaskSummaryItem } from "../types";
 
 export type Destination =
@@ -233,9 +234,11 @@ export function suiteBootstrapPairs(
   const base = task.arms.baseline?.runs || [];
   const gov = task.arms[armName]?.runs || [];
   const eligible = (r: RunRecord) =>
-    r.is_comparison_eligible !== false && finite(r.cost_usd);
+    r.is_comparison_eligible !== false &&
+    finite(r.cost_usd) &&
+    taskRevisionResolved(r, task.task_id);
   const key = (r: RunRecord) =>
-    `${r.task_id || task.task_id}\0${r.model || task.model || ""}\0${r.run_index}\0${r.evaluator_hash ?? ""}`;
+    `${taskRevisionKey(r, task.task_id)}\0${r.model || task.model || ""}\0${r.run_index}\0${r.evaluator_hash ?? ""}`;
   const baseByKey = new Map(
     base.filter(eligible).map((r) => [key(r), r.cost_usd as number])
   );

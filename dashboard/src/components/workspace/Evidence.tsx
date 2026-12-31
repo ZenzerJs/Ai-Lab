@@ -9,6 +9,8 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { DashboardPayload } from "../../types";
+import { benchmarkVersion } from "../../lib/benchmarkVersions";
+import { BenchmarkVersionBadge } from "./BenchmarkVersionScope";
 import {
   downloadJson,
   finite,
@@ -27,7 +29,13 @@ import {
 import { ProviderIcon } from "./ProviderIcon";
 import { AccessibleLabel } from "./SrOnly";
 
-const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
+const Evidence = memo(function Evidence({
+  data,
+  pinnedLegacy = false,
+}: {
+  data: DashboardPayload;
+  pinnedLegacy?: boolean;
+}) {
   const runs = useMemo(() => data.runs || [], [data.runs]);
   const {
     verifiedCount,
@@ -134,7 +142,8 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
           <h1>Evidence ledger</h1>
           <p>
             Trace results to individual runs and export the records that match
-            your filters.
+            your filters. The revision switch never removes records from this
+            ledger.
           </p>
         </div>
         <span className="badge badge-purple">
@@ -151,7 +160,7 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
           <strong>{data.runs?.length || 0}</strong>
         </div>
         <div>
-          <span>Verified evidence</span>
+          <span>Recorded verified evidence status</span>
           <strong>{verifiedCount}</strong>
           {data.runs?.length > 0 && (
             <div className="record-ratio">
@@ -167,7 +176,7 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
           )}
         </div>
         <div>
-          <span>Comparison eligible</span>
+          <span>Recorded comparison eligible</span>
           <strong>{eligibleCount}</strong>
           {data.runs?.length > 0 && (
             <div className="record-ratio">
@@ -418,6 +427,9 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                           <ProviderIcon model={run.model} />
                           <span className="ledger-record-text">
                             <strong>{run.task_id}</strong>
+                            <BenchmarkVersionBadge
+                              version={benchmarkVersion(run, pinnedLegacy)}
+                            />
                             <span className="cell-subtitle">{run.model}</span>
                           </span>
                         </div>
@@ -470,19 +482,24 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
                       <td className="num-col">
                         {formatCurrency(run.cost_usd)}
                         <span className="cell-subtitle">
-                          {run.cost_status || "unknown"}
+                          {run.provisional_cost
+                            ? "Provisional archive · not comparison eligible"
+                            : run.cost_status || "unknown"}
                         </span>
                       </td>
                       <td>
                         <span
-                          className={`evidence-status ${run.evidence_status === "verified" ? "is-verified" : ""}`}
+                          className={`evidence-status ${run.evidence_status === "verified" && !run.provisional_cost ? "is-verified" : ""}`}
                         >
-                          {run.evidence_status === "verified" ? (
+                          {run.evidence_status === "verified" &&
+                          !run.provisional_cost ? (
                             <ShieldCheck size={14} />
                           ) : (
                             <ShieldAlert size={14} />
                           )}
-                          {run.evidence_status || "missing"}
+                          {run.provisional_cost
+                            ? `Recorded ${run.evidence_status || "missing"} · receipt unresolved`
+                            : run.evidence_status || "missing"}
                         </span>
                       </td>
                     </tr>
@@ -660,8 +677,9 @@ const Evidence = memo(function Evidence({ data }: { data: DashboardPayload }) {
       </section>
       <p className="panel-note">
         Snapshot build: <code>{data.build_identity || "Unavailable"}</code>.
-        Verified evidence and comparison eligibility are separate checks.
-        Missing costs display as a dash.
+        Recorded evidence status and comparison eligibility are separate checks.
+        Provisional observations retain their original statuses, not independent
+        source-receipt verification. Missing costs display as a dash.
       </p>
       <span className="sr-only" role="status">
         {exported

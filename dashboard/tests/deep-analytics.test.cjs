@@ -39,6 +39,8 @@ const snapshot = hydrateDashboardPayload(
     fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
   )
 );
+const { annotateBenchmarkRun } = require("../src/lib/benchmarkVersions.ts");
+snapshot.runs = snapshot.runs.map((r) => annotateBenchmarkRun(r, true));
 
 const run = (overrides) => ({
   id: 1,

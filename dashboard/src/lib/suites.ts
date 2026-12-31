@@ -1,3 +1,4 @@
+import { taskRevisionKey, taskRevisionResolved } from "./benchmarkVersions";
 import type { RunRecord } from "../types";
 import { isPricedRun } from "./analytics";
 import type { LineageModelCohort, buildRunDerivedSupplement } from "./lineage";
@@ -196,11 +197,12 @@ export function evaluateAutoV3Router(
       run.source_kind !== "live" ||
       Boolean(run.is_simulation) ||
       !run.task_id ||
+      !taskRevisionResolved(run) ||
       !run.model
     ) {
       continue;
     }
-    const key = `${run.task_id}::${run.model}`;
+    const key = `${taskRevisionKey(run)}::${run.model}`;
     const list = bySeries.get(key) || [];
     list.push(run);
     bySeries.set(key, list);
@@ -351,12 +353,20 @@ export function resolveHeadToHeadPresets(
       const aRuns = groups.get(preset.modelA)?.get(ver) ?? [];
       const bRuns = groups.get(preset.modelB)?.get(ver) ?? [];
       if (!aRuns.length || !bRuns.length) continue;
-      const aTasks = new Set(aRuns.map((r) => r.task_id));
+      const aTasks = new Set(
+        aRuns
+          .filter((r) => taskRevisionResolved(r))
+          .map((r) => taskRevisionKey(r))
+      );
       let shared = 0;
       const counted = new Set<string>();
       for (const r of bRuns) {
-        if (aTasks.has(r.task_id) && !counted.has(r.task_id)) {
-          counted.add(r.task_id);
+        if (
+          taskRevisionResolved(r) &&
+          aTasks.has(taskRevisionKey(r)) &&
+          !counted.has(taskRevisionKey(r))
+        ) {
+          counted.add(taskRevisionKey(r));
           shared += 1;
         }
       }
