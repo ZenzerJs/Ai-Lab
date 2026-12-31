@@ -84,7 +84,7 @@ def test_gemini_result_stats_map_to_separate_schema_without_double_counting(tmp_
     assert parsed["usage"]["input_tokens"] == 200_000
     assert parsed["usage"]["cache_read_tokens"] == 800_000
     assert parsed["usage"]["output_tokens"] == 100_000
-    assert parsed["usage"]["thinking_tokens"] is None
+    assert parsed["usage"]["thinking_tokens"] == 0
     assert parsed["usage"]["total_tokens"] == 1_100_000
     assert parsed["num_turns"] == 2
     assert parsed["duration_seconds"] == 4.25
@@ -130,12 +130,12 @@ def test_gemini_fallback_uncached_input_when_input_field_absent():
     assert parsed["usage"]["input_tokens"] == 1800
     assert parsed["usage"]["cache_read_tokens"] == 3200
     assert parsed["usage"]["output_tokens"] == 400
-    assert parsed["usage"]["thinking_tokens"] is None
+    assert parsed["usage"]["thinking_tokens"] == 0
     assert parsed["num_turns"] == 1
     assert parsed["duration_seconds"] == 1.5
 
 
-def test_gemini_residual_thinking_tokens_computed_only_when_positive():
+def test_gemini_residual_thinking_tokens_retains_explicit_zero():
     events_with_thoughts = [
         json.dumps({
             "type": "result",
@@ -168,7 +168,7 @@ def test_gemini_residual_thinking_tokens_computed_only_when_positive():
     parsed_none = ledger.validate_and_parse_telemetry(
         runner._normalize_gemini_events(events_no_thoughts), adapter_name="separate"
     )
-    assert parsed_none["usage"]["thinking_tokens"] is None
+    assert parsed_none["usage"]["thinking_tokens"] == 0
 
 
 def test_gemini_missing_stats_or_token_fields_do_not_invent_zeros():

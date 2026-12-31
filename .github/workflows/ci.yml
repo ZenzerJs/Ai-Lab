@@ -2,7 +2,7 @@ name: CI & Governance Checks
 
 on:
   push:
-    branches: [main, chore/agentic-scaffold]
+    branches: [main]
   pull_request:
     branches: [main]
     # labeled/unlabeled: re-run so the snapshot guard sees data-publish label changes
@@ -28,12 +28,22 @@ jobs:
           fetch-depth: 0
 
       - name: Guard Published Snapshot Changes
+        shell: bash
         env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
-          git fetch origin "${GITHUB_BASE_REF}"
-          if git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD" | grep -qx 'dashboard/public/data.json'; then
-            echo "$PR_LABELS" | grep -q '"data-publish"' || {
+          # Full checkout contains the exact PR base and synthetic merge commit.
+          # Missing history or a failed diff must never be mistaken for no changes.
+          if [[ ! "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing or invalid pull request base SHA."
+            exit 1
+          fi
+          git rev-parse --verify "${PR_BASE_SHA}^{commit}" >/dev/null
+          git merge-base --is-ancestor "$PR_BASE_SHA" HEAD
+          changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- dashboard/public/data.json)
+          if [ -n "$changed" ]; then
+            python3 -c 'import json, os, sys; labels = json.loads(os.environ["PR_LABELS"]); sys.exit(not (isinstance(labels, list) and "data-publish" in labels))' || {
               echo "::error::dashboard/public/data.json changed but the PR lacks the 'data-publish' label."
               echo "See REVIEW.md: snapshot updates require a verified data/usage.db and the data-publish label."
               exit 1
@@ -60,9 +70,7 @@ jobs:
           cache: 'pip'
 
       - name: Install Python Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: Run Python Linter (Ruff)
         run: ruff check scripts/ src/ tests/ dashboard/build_data.py
@@ -73,7 +81,7 @@ jobs:
           python -m pytest tests/browser/test_dashboard_production.py::TestSnapshotIntegrity tests/browser/test_dashboard_production.py::TestPagesWorkflowRegression -v --tb=short
 
       - name: Run Offline Verifier Calibration Scaffold Tests
-        run: python3 -B -m unittest discover -s experiments/verifier-calibration/scaffold -p 'test_manifest.py' -v
+        run: python -B -m unittest discover -s experiments/verifier-calibration/scaffold -p 'test_manifest.py' -v
 
   python-integration:
     runs-on: ubuntu-latest
@@ -89,9 +97,7 @@ jobs:
           cache: 'pip'
 
       - name: Install Python Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: Run Python Integration Tests
         run: python -m pytest tests/integration/ -v --tb=short
@@ -114,8 +120,8 @@ jobs:
 
       - name: Test Dry-Run A/B Benchmark & Ledger
         run: |
-          python scripts/run_experiment.py --task MOCK-001 --dry-run
-          python scripts/ledger.py summary MOCK-001
+          python scripts/run_experiment.py --task MOCK-001 --dry-run --db "$RUNNER_TEMP/ci_mock_usage.db"
+          python scripts/ledger.py summary MOCK-001 --db "$RUNNER_TEMP/ci_mock_usage.db"
 
   dashboard:
     runs-on: ubuntu-latest
@@ -151,6 +157,7 @@ jobs:
           npm ci --prefer-offline
           npm run lint
           npm run format:check
+          npm run typecheck
           npm test
 
       - name: Set up Python
@@ -160,9 +167,7 @@ jobs:
           cache: 'pip'
 
       - name: Install Python Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: Build Dashboard Data & Compile Vite App
         run: |
@@ -176,22 +181,35 @@ jobs:
     needs: [snapshot-guard, python-unit, python-integration, dashboard]
     if: always()
     steps:
+      - name: Fail Cancelled Workflow
+        if: cancelled()
+        shell: bash
+        run: exit 1
+
       - name: Verify All CI Jobs Succeeded
+        if: always()
+        shell: bash
         env:
+          CI_EVENT_NAME: ${{ github.event_name }}
           SNAPSHOT_GUARD_RESULT: ${{ needs.snapshot-guard.result }}
           PYTHON_UNIT_RESULT: ${{ needs.python-unit.result }}
           PYTHON_INTEGRATION_RESULT: ${{ needs.python-integration.result }}
           DASHBOARD_RESULT: ${{ needs.dashboard.result }}
         run: |
           failed=0
-          if [ "$SNAPSHOT_GUARD_RESULT" != "success" ] && [ "$SNAPSHOT_GUARD_RESULT" != "skipped" ]; then
-            echo "::error::snapshot-guard did not pass (result: $SNAPSHOT_GUARD_RESULT)"
+          case "${CI_EVENT_NAME:-}" in
+            pull_request) expected_snapshot=success ;;
+            push) expected_snapshot=skipped ;;
+            *) expected_snapshot=invalid; failed=1 ;;
+          esac
+          if [ "${SNAPSHOT_GUARD_RESULT:-}" != "$expected_snapshot" ]; then
+            echo "::error::snapshot-guard did not have expected result ($expected_snapshot)."
             failed=1
           fi
           for pair in \
-            "python-unit:$PYTHON_UNIT_RESULT" \
-            "python-integration:$PYTHON_INTEGRATION_RESULT" \
-            "dashboard:$DASHBOARD_RESULT"; do
+            "python-unit:${PYTHON_UNIT_RESULT:-}" \
+            "python-integration:${PYTHON_INTEGRATION_RESULT:-}" \
+            "dashboard:${DASHBOARD_RESULT:-}"; do
             job="${pair%%:*}"
             result="${pair#*:}"
             if [ "$result" != "success" ]; then

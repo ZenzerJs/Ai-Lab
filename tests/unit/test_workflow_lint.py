@@ -19,7 +19,7 @@ def _load_yaml(path: Path) -> dict:
 def test_ci_workflow_runs_pinned_actionlint_immediately_after_checkout():
     ci_workflow = _load_yaml(CI_WORKFLOW_PATH)
     job = ci_workflow["jobs"]["python-unit"]
-    assert "if" not in job, "actionlint job must run unconditionally on push and pull_request"
+    assert "if" not in job, "actionlint should run for push and pull request"
     steps = job["steps"]
 
     assert steps[0]["uses"].startswith("actions/checkout@")

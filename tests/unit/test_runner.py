@@ -1150,7 +1150,6 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
     ]
 
     captured_calls = []
-    orig_run = subprocess.run
 
     def fake_cli(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
@@ -1160,9 +1159,9 @@ def test_run_benchmark_staged_two_phase_metrics_and_context_reset(tmp_path: Path
                 return subprocess.CompletedProcess(cmd, returncode=0, stdout=_ndjson_bytes(p1_events), stderr=b"")
             (Path(kwargs["cwd"]) / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, returncode=0, stdout=_ndjson_bytes(p2_events), stderr=b"")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
 
     res = runner.run_benchmark_live(
         task_id="STAGE-001",
@@ -1301,7 +1300,6 @@ def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_be
 
     phase2_saw_rogue = []
     call_idx = 0
-    orig_run = subprocess.run
 
     def fake_cli(cmd, **kwargs):
         nonlocal call_idx
@@ -1315,9 +1313,9 @@ def test_run_benchmark_staged_phase1_mutation_triggers_violation_and_restores_be
             phase2_saw_rogue.append((cwd / "rogue_phase1.py").exists())
             (cwd / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, returncode=0, stdout=p2_stream, stderr=b"")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
 
     res = runner.run_benchmark_staged(
         task_id="STAGE-001",
@@ -1362,7 +1360,6 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
     p2_no_usage = _ndjson_bytes([{"event": "result", "result": {"status": "SUCCESS", "duration_seconds": 1.0, "num_turns": 1}}])
 
     prompts_a = []
-    orig_run = subprocess.run
 
     def fake_cli_a(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
@@ -1371,9 +1368,9 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
                 return subprocess.CompletedProcess(cmd, returncode=0, stdout=p1_ok, stderr=b"")
             (Path(kwargs["cwd"]) / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, returncode=0, stdout=p2_no_usage, stderr=b"")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli_a)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli_a)
     res_a = runner.run_benchmark_staged("STAGE-001", run_index=1, db_path=db_a, workspace_root=ws_root)
     assert "phase1_plan_truncated" in res_a["exclusion_reasons"]
     assert ("X" * runner.MAX_PHASE1_PLAN_CHARS) in prompts_a[1]
@@ -1391,9 +1388,9 @@ def test_run_benchmark_staged_plan_truncation_missing_usage_and_phase1_failure(t
         if cmd and cmd[0] == "agy":
             calls_b.append(cmd)
             return subprocess.CompletedProcess(cmd, returncode=1, stdout=p1_ok, stderr=b"boom")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli_b)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli_b)
     res_b = runner.run_benchmark_staged("STAGE-001", run_index=2, db_path=db_b, workspace_root=ws_root)
     assert len(calls_b) == 1
     assert res_b["execution_status"] == "failed"
