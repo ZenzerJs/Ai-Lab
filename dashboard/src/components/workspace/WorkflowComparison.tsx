@@ -12,6 +12,13 @@ import {
 } from "../../lib/analytics";
 import { formatArm, formatCurrency } from "../../lib/formatters";
 import type { RunRecord } from "../../types";
+import {
+  BENCHMARK_SUITES,
+  type BenchmarkSuiteId,
+  filterRunsBySuite,
+  matchesBenchmarkSuite,
+} from "../../lib/suites";
+import { SuiteToolbar } from "./SuiteToolbar";
 
 const metrics = {
   pass: "Verified pass rate",
@@ -225,7 +232,46 @@ export const WorkflowComparison = memo(function WorkflowComparison({
 }) {
   const [metric, setMetric] = useState<Metric>("pass");
   const [showAll, setShowAll] = useState(false);
-  const zones = useMemo(() => computeIdealZoneMetrics(runs), [runs]);
+  const [suite, setSuite] = useState<BenchmarkSuiteId>("all");
+  const { hasSuiteSlices, suiteCounts } = useMemo(() => {
+    const taskSets: Record<BenchmarkSuiteId, Set<string>> = {
+      all: new Set<string>(),
+      core_21: new Set<string>(),
+      hard_multi: new Set<string>(),
+      large_staged: new Set<string>(),
+    };
+    for (const run of runs || []) {
+      if (run.source_kind === "imported" || Boolean(run.is_simulation))
+        continue;
+      if (!run.task_id) continue;
+      for (const s of BENCHMARK_SUITES) {
+        if (matchesBenchmarkSuite(run.task_id, s.id)) {
+          taskSets[s.id].add(run.task_id);
+        }
+      }
+    }
+    const counts: Partial<Record<BenchmarkSuiteId, number>> = {
+      all: taskSets.all.size,
+      core_21: taskSets.core_21.size,
+      hard_multi: taskSets.hard_multi.size,
+      large_staged: taskSets.large_staged.size,
+    };
+    return {
+      hasSuiteSlices:
+        taskSets.core_21.size > 0 ||
+        taskSets.hard_multi.size > 0 ||
+        taskSets.large_staged.size > 0,
+      suiteCounts: counts,
+    };
+  }, [runs]);
+  const scopedRuns = useMemo(
+    () => filterRunsBySuite(runs, suite),
+    [runs, suite]
+  );
+  const zones = useMemo(
+    () => computeIdealZoneMetrics(scopedRuns),
+    [scopedRuns]
+  );
   const pairs = workflows.map(({ arm, Icon }) => ({
     zone: zones[arm],
     Icon,
@@ -288,7 +334,21 @@ export const WorkflowComparison = memo(function WorkflowComparison({
           </button>
         </div>
       </div>
-      <div className="ideal-zones-grid" aria-live="polite" aria-atomic="true">
+      {hasSuiteSlices && (
+        <SuiteToolbar
+          value={suite}
+          onChange={setSuite}
+          ariaLabel="Filter workflow comparisons by benchmark suite"
+          controlsId="ideal-zones-results"
+          counts={suiteCounts}
+        />
+      )}
+      <div
+        id="ideal-zones-results"
+        className="ideal-zones-grid"
+        aria-live="polite"
+        aria-atomic="true"
+      >
         {showAll ? (
           <WorkflowCharts zones={zones} />
         ) : (

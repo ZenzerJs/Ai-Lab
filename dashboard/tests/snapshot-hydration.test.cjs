@@ -139,7 +139,7 @@ test("hydrateDashboardPayload preserves legacy inline RunRecord objects and mixe
   assert.equal(hydrated.tasks[0].excluded_runs[0], legacyExcluded);
 });
 
-test("compactDashboardPayload compacts committed data.json within per-run budget and round-trips cleanly", () => {
+test("compactDashboardPayload interns repeated strings and compacts committed data.json under 3,000 KiB", () => {
   const rawText = fs.readFileSync(
     path.join(__dirname, "../public/data.json"),
     "utf8"
@@ -148,11 +148,14 @@ test("compactDashboardPayload compacts committed data.json within per-run budget
   const compacted = compactDashboardPayload(original);
   const compactedText = JSON.stringify(compacted);
   const sizeBytes = Buffer.byteLength(compactedText, "utf8");
-  const maxKiB = Math.max(3000, Math.ceil(original.runs.length * 2.5));
 
   assert.ok(
-    sizeBytes < maxKiB * 1024,
-    `Expected compacted data.json < ${maxKiB} KiB (${original.runs.length} runs), got ${(sizeBytes / 1024).toFixed(1)} KiB`
+    sizeBytes < 3000 * 1024,
+    `Expected compacted data.json < 3000 KiB (${original.runs.length} runs), got ${(sizeBytes / 1024).toFixed(1)} KiB`
+  );
+  assert.ok(
+    Array.isArray(compacted._strings) && compacted._strings.length > 0,
+    "compacted data.json should intern repeated run metadata into _strings"
   );
   assert.ok(
     !compactedText.includes("\n  "),
@@ -197,6 +200,9 @@ test("compactDashboardPayload compacts committed data.json within per-run budget
 
   const hydrated = hydrateDashboardPayload(JSON.parse(compactedText));
   const originalHydrated = hydrateDashboardPayload(original);
+  assert.equal(Object.hasOwn(hydrated, "_strings"), false);
+  assert.equal(Object.hasOwn(hydrated, "_reasons"), false);
+  assert.deepEqual(hydrated.runs, originalHydrated.runs);
   assert.deepEqual(hydrated.tasks, originalHydrated.tasks);
   const archivedTaskRun = hydrated.tasks
     .flatMap((task) => task.excluded_runs || [])
