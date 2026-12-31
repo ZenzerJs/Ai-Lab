@@ -11,7 +11,7 @@ sources:
 
 # Neon High grading review
 
-The December 31 snapshot records 20 completed, priced Gemini 4 Neon High attempts across these three tasks. Each failed the protected evaluator. All 20 transcripts show passing visible tests. Some shell commands failed before a successful retry. The final records show no timeouts or evaluator hash mismatches. Baseline, ICM-Lite, ICM v3 and ICM Staged all failed. The strongest evidence points to inconsistent requirements on BENCH-026.
+The December 31 snapshot records 20 completed Gemini 4 Neon High attempts across these three tasks with provisional historical numerical cost estimates, excluded from current cost comparisons pending original-ledger reconciliation. Each has a recorded protected-evaluator failure. All 20 transcripts show passing visible tests. Some shell commands failed before a successful retry. The final records show no timeouts or evaluator hash mismatches. Baseline, ICM-Lite, ICM v3 and ICM Staged all failed. The strongest evidence points to inconsistent requirements on BENCH-026.
 
 | Task | Neon High passes | All models, graded attempts | Main finding |
 | --- | ---: | ---: | --- |

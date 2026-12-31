@@ -54,6 +54,33 @@ export type ArmName =
   | "icm_staged"
   | (string & {});
 
+export interface ProvisionalCost {
+  cost_usd: number;
+  cost_status: string;
+  reporting_category: string;
+  is_eligible: boolean;
+  is_comparison_eligible: boolean;
+  exclusion_reasons: string[];
+}
+
+export interface HistoricalCostReview {
+  policy: string;
+  source_commit: string;
+  source_sha256: string;
+  source_generated_at: string;
+  historical_comparison_commit: string;
+  historical_comparison_sha256: string;
+  historical_record_count: number;
+  record_count: number;
+  provisional_campaign_counts: Record<string, number>;
+  provisional_record_count: number;
+  manifest_hash_linked_count: number;
+  manifest_unreconciled_count: number;
+  terminal_identity_verified_count: number;
+  rate_schema_complete_count: number;
+  note: string;
+}
+
 export interface RunRecord {
   id: number;
   task_id: string;
@@ -69,6 +96,8 @@ export interface RunRecord {
   num_turns: number;
   duration_seconds: number;
   cost_usd: number | null;
+  provisional_cost?: ProvisionalCost;
+  reporting_category?: string;
   cost_status?:
     | "usage_estimate"
     | "simulation"
@@ -449,6 +478,7 @@ export interface IterationLineagePayload {
 }
 
 export interface DashboardPayload {
+  cost_review?: HistoricalCostReview;
   operational?: OperationalBenchmark;
   quality_rubric?: QualityRubricBlock | null;
   iteration_lineage?: IterationLineagePayload;

@@ -124,7 +124,13 @@ test("autoV3ExpectedArm matches complexity_router.py tiers and evaluateAutoV3Rou
 
 test("resolveHeadToHeadPresets resolves cross-harness and cross-provider comparisons from live snapshot", () => {
   const groups = buildRunDerivedSupplement(snapshot.runs);
-  const cohorts = resolveLineageModels(snapshot, groups);
+  // Exercise preset resolution on the complete observational cohort, not the
+  // intentionally historical server lineage aggregate. Costs remain null on
+  // provisional observations; this does not enable them in the App analytics.
+  const cohorts = resolveLineageModels(
+    { ...snapshot, iteration_lineage: undefined },
+    groups
+  );
   const presets = resolveHeadToHeadPresets(cohorts, groups);
 
   const neonHarness = presets.find((p) => p.id === "neon-harness");
@@ -164,8 +170,20 @@ test("SuiteToolbar, WorkflowComparison, IterationLineage, and AdaptiveICM render
   assert.equal(wfHtml.match(/<option /g).length, 5);
 
   const lineageHtml = renderToStaticMarkup(
-    React.createElement(IterationLineage, { data: snapshot, explore: true })
+    React.createElement(IterationLineage, {
+      data: { ...snapshot, iteration_lineage: undefined },
+      explore: true,
+    })
   );
+  const { splitReviewedCostPayload } = require("../src/lib/costReview.ts");
+  const historicalHtml = renderToStaticMarkup(
+    React.createElement(IterationLineage, {
+      data: splitReviewedCostPayload(snapshot).comparison,
+      explore: true,
+    })
+  );
+  assert.doesNotMatch(historicalHtml, /Neon High vs Neon CLI/);
+  assert.doesNotMatch(historicalHtml, /Neon High vs Sonnet 5\.5/);
   assert.match(lineageHtml, /Neon High vs Neon CLI/);
   assert.match(lineageHtml, /Neon High vs Sonnet 5\.5/);
   assert.match(

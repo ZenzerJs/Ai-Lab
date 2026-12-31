@@ -25,6 +25,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import ledger  # noqa: E402
+from prepare_historical_cost_review import carries_cost_review  # noqa: E402
 import campaign  # noqa: E402
 from complexity_router import (  # noqa: E402
     ARM_TO_CONTRACT_ID,
@@ -1308,6 +1309,15 @@ def export_data(
     capture_policy: str = "approved",
 ) -> Path:
     """Export the payload to static data.json."""
+    # The reviewed historical projection is deliberately not a DB regeneration.
+    # Prevent accidental overwrite until the original source receipts are reconciled.
+    if output_file.resolve() == OUTPUT_PATH.resolve() and output_file.is_file():
+        current = json.loads(output_file.read_text(encoding="utf-8"))
+        if carries_cost_review(current):
+            raise ValueError(
+                "Active historical cost review: export to a separate output path for reconciliation; "
+                "do not overwrite the published review snapshot."
+            )
     output_file.parent.mkdir(parents=True, exist_ok=True)
     data = build_data_payload(db_path=db_path, capture_policy=capture_policy)
     raw_json = json.dumps(data, separators=(",", ":"))
@@ -1328,6 +1338,11 @@ def main():
     # In CI, data/usage.db may not exist (it's gitignored).
     # The committed data.json snapshot is used directly; skip export gracefully.
     if not db_path.exists():
+        if out_path.resolve() == OUTPUT_PATH.resolve() and out_path.is_file():
+            current = json.loads(out_path.read_text(encoding="utf-8"))
+            if carries_cost_review(current):
+                print(f"Active historical cost review: preserving reviewed snapshot: {out_path}")
+                return
         if out_path.exists() and not env_out:
             # Real output path exists and no override: preserve committed snapshot
             print(f"✓ No database found — using committed snapshot: {out_path}")

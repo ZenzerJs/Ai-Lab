@@ -20,11 +20,13 @@ for (const extension of [".ts"]) {
 
 const { matchedHeadlinePairScope } = require("../src/lib/headlineScope.ts");
 const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
-const snapshot = hydrateDashboardPayload(
+const { splitReviewedCostPayload } = require("../src/lib/costReview.ts");
+const rawSnapshot = hydrateDashboardPayload(
   JSON.parse(
     fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
   )
 );
+const snapshot = splitReviewedCostPayload(rawSnapshot).comparison;
 
 test("headline scope reconstructs selected pairs rather than all priced records", () => {
   const scope = matchedHeadlinePairScope(snapshot.tasks);
