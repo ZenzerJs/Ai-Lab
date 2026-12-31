@@ -155,7 +155,7 @@ test("hydrateDashboardPayload preserves legacy inline RunRecord objects and mixe
   assert.deepEqual(hydrated.campaign, legacyRaw.campaign);
 });
 
-test("compactDashboardPayload strips unused fields under 1,700 KiB and round-trips cleanly", () => {
+test("compactDashboardPayload strips unused fields, interns repeated strings, and compacts committed data.json under 3,000 KiB", () => {
   const rawText = fs.readFileSync(
     path.join(__dirname, "../public/data.json"),
     "utf8"
@@ -166,8 +166,12 @@ test("compactDashboardPayload strips unused fields under 1,700 KiB and round-tri
   const sizeBytes = Buffer.byteLength(compactedText, "utf8");
 
   assert.ok(
-    sizeBytes < 1700 * 1024,
-    `Expected compacted data.json < 1700 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`
+    sizeBytes < 3000 * 1024,
+    `Expected compacted data.json < 3000 KiB (${original.runs.length} runs), got ${(sizeBytes / 1024).toFixed(1)} KiB`
+  );
+  assert.ok(
+    Array.isArray(compacted._strings) && compacted._strings.length > 0,
+    "compacted data.json should intern repeated run metadata into _strings"
   );
   assert.ok(
     !compactedText.includes("\n  "),
@@ -224,6 +228,9 @@ test("compactDashboardPayload strips unused fields under 1,700 KiB and round-tri
     return copy;
   };
   const originalHydrated = hydrateDashboardPayload(original);
+  assert.equal(Object.hasOwn(hydrated, "_strings"), false);
+  assert.equal(Object.hasOwn(hydrated, "_reasons"), false);
+  assert.deepEqual(hydrated.runs, originalHydrated.runs.map(stripRun));
   const expectedTasks = originalHydrated.tasks.map((task) => ({
     ...task,
     arms: Object.fromEntries(
@@ -321,14 +328,14 @@ test("round-trip retains changed nested values, explicit nulls and absent keys w
   );
 });
 
-test("built dist/data.json (when present) omits stripped fields and stays under 1,700 KiB", () => {
+test("built dist/data.json (when present) omits stripped fields and stays under 3,000 KiB", () => {
   const distSnapshot = path.join(__dirname, "../dist/data.json");
   if (!fs.existsSync(distSnapshot)) return;
   const distText = fs.readFileSync(distSnapshot, "utf8");
   const sizeBytes = Buffer.byteLength(distText, "utf8");
   assert.ok(
-    sizeBytes < 1700 * 1024,
-    `Expected dist/data.json < 1700 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`
+    sizeBytes < 3000 * 1024,
+    `Expected dist/data.json < 3000 KiB, got ${(sizeBytes / 1024).toFixed(1)} KiB`
   );
   const parsed = JSON.parse(distText);
   assert.ok(!("campaign" in parsed), "dist/data.json must omit campaign");

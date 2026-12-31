@@ -9,8 +9,144 @@ import {
 type RunDelta = [id: number, overrides: Partial<RunRecord>, removed: string[]];
 export type RunRef = number | RunDelta | RunRecord;
 
+// High-repetition metadata fields interned into `_strings` during compaction.
+const INTERNED_RUN_FIELDS = [
+  "evaluator_hash",
+  "contract_hash",
+  "evidence_status",
+  "cost_status",
+  "reporting_category",
+  "execution_status",
+  "verification_status",
+  "manifest_id",
+  "source_kind",
+  "model",
+  "arm",
+  "task_id",
+  "notes",
+] as const;
+
 const owns = (record: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(record, key);
+
+function decodeInternedRun(
+  run: RunRecord,
+  strings: string[] | undefined,
+  reasons: string[][] | undefined
+): RunRecord {
+  if ((!strings || !strings.length) && (!reasons || !reasons.length)) {
+    return run;
+  }
+  if (!run || typeof run !== "object") {
+    return run;
+  }
+  let cloned: Record<string, unknown> | null = null;
+  const src = run as unknown as Record<string, unknown>;
+  if (strings && strings.length) {
+    for (const field of INTERNED_RUN_FIELDS) {
+      const val = src[field];
+      if (
+        typeof val === "number" &&
+        Number.isInteger(val) &&
+        val >= 0 &&
+        val < strings.length
+      ) {
+        if (!cloned) cloned = { ...src };
+        cloned[field] = strings[val];
+      }
+    }
+  }
+  if (reasons && reasons.length) {
+    const rVal = src.exclusion_reasons;
+    if (
+      typeof rVal === "number" &&
+      Number.isInteger(rVal) &&
+      rVal >= 0 &&
+      rVal < reasons.length
+    ) {
+      if (!cloned) cloned = { ...src };
+      cloned.exclusion_reasons = [...reasons[rVal]];
+    }
+  }
+  return cloned ? (cloned as unknown as RunRecord) : run;
+}
+
+function internRuns(runs: RunRecord[]): {
+  runs: RunRecord[];
+  strings?: string[];
+  reasons?: string[][];
+} {
+  if (runs.length < 16) return { runs };
+  const counts = new Map<string, number>();
+  const reasonCounts = new Map<string, { arr: string[]; count: number }>();
+  for (const run of runs) {
+    const rec = run as unknown as Record<string, unknown>;
+    for (const field of INTERNED_RUN_FIELDS) {
+      const val = rec[field];
+      if (typeof val === "string" && val.length >= 4) {
+        counts.set(val, (counts.get(val) || 0) + 1);
+      }
+    }
+    const rVal = rec.exclusion_reasons;
+    if (Array.isArray(rVal) && rVal.length > 0) {
+      const key = JSON.stringify(rVal);
+      const entry = reasonCounts.get(key);
+      if (entry) entry.count += 1;
+      else reasonCounts.set(key, { arr: [...rVal], count: 1 });
+    }
+  }
+  const strings: string[] = [];
+  const indexByStr = new Map<string, number>();
+  for (const [str, count] of counts.entries()) {
+    // Only intern strings whose repetition saves net JSON bytes.
+    if (count >= 3 && (count - 1) * (str.length + 2) > str.length + 6) {
+      indexByStr.set(str, strings.length);
+      strings.push(str);
+    }
+  }
+  const reasons: string[][] = [];
+  const indexByReason = new Map<string, number>();
+  for (const [key, entry] of reasonCounts.entries()) {
+    if (entry.count >= 2 && (entry.count - 1) * key.length > key.length + 6) {
+      indexByReason.set(key, reasons.length);
+      reasons.push(entry.arr);
+    }
+  }
+  if (!strings.length && !reasons.length) return { runs };
+  const encoded = runs.map((run) => {
+    const rec = run as unknown as Record<string, unknown>;
+    let cloned: Record<string, unknown> | null = null;
+    if (strings.length) {
+      for (const field of INTERNED_RUN_FIELDS) {
+        const val = rec[field];
+        if (typeof val === "string") {
+          const idx = indexByStr.get(val);
+          if (idx !== undefined) {
+            if (!cloned) cloned = { ...rec };
+            cloned[field] = idx;
+          }
+        }
+      }
+    }
+    if (
+      reasons.length &&
+      Array.isArray(rec.exclusion_reasons) &&
+      rec.exclusion_reasons.length > 0
+    ) {
+      const idx = indexByReason.get(JSON.stringify(rec.exclusion_reasons));
+      if (idx !== undefined) {
+        if (!cloned) cloned = { ...rec };
+        cloned.exclusion_reasons = idx;
+      }
+    }
+    return cloned ? (cloned as unknown as RunRecord) : run;
+  });
+  return {
+    runs: encoded,
+    ...(strings.length ? { strings } : {}),
+    ...(reasons.length ? { reasons } : {}),
+  };
+}
 
 function equalJsonValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -47,6 +183,8 @@ export interface RawTaskSummaryItem extends Omit<
 
 export interface RawDashboardPayload extends Omit<DashboardPayload, "tasks"> {
   tasks: RawTaskSummaryItem[];
+  _strings?: string[];
+  _reasons?: string[][];
 }
 
 function hydrateRunList(
@@ -91,7 +229,17 @@ function hydrateRunList(
 export function hydrateDashboardPayload(
   raw: RawDashboardPayload | DashboardPayload
 ): DashboardPayload {
-  const runs = Array.isArray(raw.runs) ? raw.runs : [];
+  const stringTable = Array.isArray((raw as RawDashboardPayload)._strings)
+    ? (raw as RawDashboardPayload)._strings
+    : undefined;
+  const reasonTable = Array.isArray((raw as RawDashboardPayload)._reasons)
+    ? (raw as RawDashboardPayload)._reasons
+    : undefined;
+  const rawRuns = Array.isArray(raw.runs) ? raw.runs : [];
+  const runs =
+    stringTable || reasonTable
+      ? rawRuns.map((run) => decodeInternedRun(run, stringTable, reasonTable))
+      : rawRuns;
   const runsById = new Map<number, RunRecord>();
   for (const run of runs) {
     if (run && typeof run.id === "number") {
@@ -122,8 +270,15 @@ export function hydrateDashboardPayload(
     return hydratedTask;
   });
 
+  const {
+    _strings: _omitStrings,
+    _reasons: _omitReasons,
+    ...restRaw
+  } = raw as RawDashboardPayload;
+  void _omitStrings;
+  void _omitReasons;
   return {
-    ...raw,
+    ...restRaw,
     runs,
     tasks: hydratedTasks,
   };
@@ -247,9 +402,12 @@ export function compactDashboardPayload(
   void _omittedCampaign;
   void _omittedTimeline;
 
+  const interned = internRuns(runs);
   const result: RawDashboardPayload = {
     ...restRaw,
-    runs,
+    ...(interned.strings ? { _strings: interned.strings } : {}),
+    ...(interned.reasons ? { _reasons: interned.reasons } : {}),
+    runs: interned.runs,
     tasks: compactTasks,
   };
 

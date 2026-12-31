@@ -1,5 +1,15 @@
 # Knowledge Bundle Update Log
 
+## 2026-12-29
+* **TSK-033** added the model matrix, shared-task comparisons and ICM history to the [Frontend Workspace](/concepts/frontend-workspace.md). Pareto plots now support two models and zoom. Deep analytics includes distributions and correlations, and the evidence ledger has compact rows.
+* **TSK-032** made [workspace isolation tests](/concepts/architecture-overview.md) portable across Windows and Linux, simplified dashboard navigation and refreshed the README from the published snapshot.
+* **TSK-031** added responsive Pareto and paired interval plots to the [Frontend Workspace](/concepts/frontend-workspace.md), with clearer experiment, spending, sandbox and evidence views.
+
+## 2026-12-28
+* **TSK-030** aligned the [Overview charts](/concepts/frontend-workspace.md) by workflow and metric, added the five-layer ICM illustration and isolated the Windows adapter test environment for Linux CI.
+* **TSK-029** added the All metrics view to the [Frontend Workspace](/concepts/frontend-workspace.md). It shows signed changes with separate scales for pass rate and relative differences, and respects reduced motion.
+* **TSK-028** updated the [Frontend Workspace](/concepts/frontend-workspace.md) with selectable matched workflow comparisons, a compact phone layout and deferred model calculations. CLI model detection now reuses parsed provider events. The recorded snapshot and measurement methods are unchanged.
+
 ## 2026-11-07
 * **TSK-027: Full Benchmark Quality Sweep (`EXP-001`..`EXP-011`)**: Audited existing `EXP-001`..`EXP-008` builds/NDJSON logs and executed live head-to-head Baseline vs. ICM evaluations on multi-file repository outlines `EXP-009`..`EXP-011`. Demonstrated a statistically significant **+8.9% mean quality improvement (95% CI: +2.0% to +17.6%)**, **+1.0 pt Design/A11y gain (95% CI: +0.29 to +1.71)**, and **91% reduction in tool execution errors** (11 baseline errors vs. 1 ICM error). Published [Quality Benchmark Findings](/concepts/quality-benchmark-findings.md).
 * **TSK-026: Large-Scale Multi-File Benchmark Suite (`EXP-009`..`EXP-011`) & Blind Judge Protocol**: Added three 1,200–1,800 LOC multi-file benchmark specifications (`EXP-009` 7-file job queue, `EXP-010` 8-file knowledge graph & BM25 search, `EXP-011` 6-file policy API gateway) with deterministic starter repository outlines in `scripts/scaffold_outlines.py`. Extended `scripts/campaign.py` with `prepare_blind_ab_packet()` (diff sanitization and seeded `Arm_Alpha`/`Arm_Beta` blinding) and `compute_quality_ci()` (95% bootstrap CIs per rubric dimension).

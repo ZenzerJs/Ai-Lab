@@ -232,7 +232,7 @@ def test_runner_live_bench_icm_v2_injects_ast_map_and_logs_scope(tmp_path, monke
         (cwd / "config_loader.py").write_text("# modified\n", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 0

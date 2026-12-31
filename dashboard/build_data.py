@@ -97,6 +97,9 @@ def sanitize_export_payload(obj: Any) -> Any:
     def _sanitize_str(text: str) -> Optional[str]:
         cached = cache.get(text, _CACHE_MISSING)
         if cached is not _CACHE_MISSING:
+            # Retain the caller's unchanged string so the parent can also be reused.
+            if type(text) is str and type(cached) is str and cached == text:
+                return text
             return cached
         cleaned = sanitize_export_text(text)
         cache[text] = cleaned

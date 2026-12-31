@@ -11,6 +11,8 @@
   --muted-on-dark: #9aa8c2;
   --subtle: #eff1f6;
   --line: #e5e8f0;
+  --control-border: #7a8499;
+  --control-border-hover: #525d73;
   --night: #182137;
   --iris: #6955d8;
   --iris-dark: #5541bc;
@@ -139,13 +141,25 @@ button:disabled {
   outline-offset: 2px;
 }
 input,
-select {
+select,
+textarea {
   min-height: 44px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 9px;
   color: var(--ink);
   background: var(--paper);
   caret-color: var(--iris);
+  transition: border-color 180ms ease;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--control-border-hover);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--iris);
 }
 select {
   padding: 9px 34px 9px 12px;
@@ -214,9 +228,13 @@ code {
   color: #adb8cf;
   display: flex;
   flex-direction: column;
-  padding: 34px 20px 16px;
+  padding: clamp(20px, 3.5vh, 36px) 18px 20px;
+  gap: clamp(24px, 4.5vh, 44px);
   z-index: 40;
   overflow-y: auto;
+}
+.lab-sidebar > * {
+  flex-shrink: 0;
 }
 .brand-row {
   display: flex;
@@ -233,10 +251,11 @@ code {
   font-size: 25px;
   font-weight: 600;
   letter-spacing: -0.8px;
-  padding: 0 8px;
+  padding: 0 10px;
+  line-height: 1.2;
 }
 .brand-icon {
-  width: 39px;
+  width: 27px;
   height: 43px;
   display: grid;
   place-items: center;
@@ -249,26 +268,31 @@ code {
   font-weight: 400;
   letter-spacing: 0.15px;
   color: #b5bed4;
-  margin-top: -2px;
-}
-.nav-eyebrow {
-  margin: 51px 14px 12px;
-  font-size: 12px;
-  letter-spacing: 2px;
-  color: #a7b2cb;
-  font-weight: 600;
+  margin-top: 5px;
 }
 .lab-sidebar nav {
   display: grid;
-  gap: 7px;
+  gap: clamp(22px, 3.5vh, 34px);
+}
+.nav-group {
+  display: grid;
+  gap: 5px;
+}
+.nav-group-label {
+  margin: 0 14px 5px;
+  color: var(--muted-on-dark);
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 1.5px;
 }
 .nav-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 15px;
-  min-height: 47px;
-  font-size: 13px;
+  padding: 12px 14px;
+  min-height: 46px;
+  font-size: 14px;
   font-weight: 500;
   border-radius: 9px;
 }
@@ -281,56 +305,20 @@ code {
   background: #6654c5;
   box-shadow: 0 4px 12px #0d132621;
 }
-.nav-active-dot {
-  width: 5px;
-  height: 5px;
-  background: #dcd5ff;
-  border-radius: 50%;
-  margin-left: auto;
-}
 .sidebar-bottom {
+  display: grid;
+  gap: 4px;
   margin-top: auto;
-  padding-top: 64px;
-}
-.open-lab-note {
-  border: 1px solid #354059;
-  background: #1e2940;
-  border-radius: 12px;
-  padding: 18px 16px;
-  margin: 0 4px 22px;
-  font-size: 12px;
-}
-.sidebar-note-icon {
-  display: block;
-  color: #bbabf4;
-  margin-bottom: 11px;
-}
-.open-lab-note strong {
-  display: block;
-  color: #e6e8f3;
-  font-size: 12px;
-  font-weight: 600;
-}
-.open-lab-note p {
-  color: #b7c0d5;
-  margin: 5px 0 14px;
-  line-height: 1.8;
-}
-.open-lab-note a {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: #d1c6ff;
-  font-weight: 600;
-  min-height: 44px;
+  border-top: 1px solid #344057;
+  padding-top: 16px;
 }
 .sidebar-link {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 10px 14px;
   min-height: 44px;
-  font-size: 12px;
+  font-size: 13px;
   border-radius: 6px;
 }
 .sidebar-link svg:last-child {
@@ -340,15 +328,11 @@ code {
   color: #fff;
   background: #252e47;
 }
-.sidebar-foot {
-  margin: 19px 12px 2px;
-  padding-top: 18px;
-  border-top: 1px solid #344057;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  letter-spacing: 0.1px;
+.sidebar-link svg:first-child {
+  width: 19px;
+}
+.lab-sidebar a:focus-visible {
+  outline-color: #c6baf7;
 }
 .status-dot {
   display: inline-block;
@@ -1140,6 +1124,7 @@ code {
   margin: 14px 0 20px;
 }
 .table-scroll {
+  position: relative;
   overflow-x: auto;
   max-width: 100%;
   overscroll-behavior-x: contain;
@@ -1754,9 +1739,6 @@ code {
   .breadcrumb {
     gap: 10px;
   }
-  .sidebar-bottom {
-    padding-top: 30px;
-  }
   .thesis-panel {
     grid-template-columns: 1.1fr 1fr;
   }
@@ -1767,6 +1749,11 @@ code {
 @media (max-width: 767px) {
   body {
     font-size: 16px;
+  }
+  .button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
   }
   .lab-main {
     padding: 28px 20px 36px;
@@ -2217,5 +2204,22 @@ code {
       background-color 120ms ease,
       border-color 120ms ease,
       color 120ms ease;
+  }
+  input,
+  select,
+  textarea {
+    transition: border-color 120ms ease;
+  }
+}
+@media (forced-colors: active) {
+  input,
+  select,
+  textarea {
+    border-color: ButtonText;
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline-color: Highlight;
   }
 }

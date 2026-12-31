@@ -165,7 +165,7 @@ def test_benchmark_cli_selects_prompt_and_ledger_arm(tmp_path, monkeypatch, task
         calls.append(cmd[cmd.index("-p") + 1])
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 0
@@ -290,19 +290,43 @@ def test_scope_telemetry_tolerates_malformed_target_files(tmp_path):
     assert runner.scope_telemetry(workspace, snapshot, {"target_files": [None]})["scope_mismatch"] is True
 
 
-def test_tree_files_keeps_internal_symlinks_rejects_escapes(tmp_path):
+def test_tree_files_keeps_internal_symlinks_rejects_escapes(tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()
     (root / "real.py").write_text("a = 1\n", encoding="utf-8")
     outside = tmp_path / "outside.py"
     outside.write_text("secret = 1\n", encoding="utf-8")
-    (root / "inner_link.py").symlink_to(root / "real.py")
-    (root / "link.py").symlink_to(outside)
     nested = tmp_path / "nested"
     nested.mkdir()
     (nested / "deep.py").write_text("d = 1\n", encoding="utf-8")
-    (root / "dir_link").symlink_to(nested, target_is_directory=True)
+    alias = root / "inner_link.py"
+    escape = root / "link.py"
+    directory = root / "dir_link"
+    try:
+        alias.symlink_to(root / "real.py")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        # Windows can deny link creation without Developer Mode. Keep walking
+        # real entries and supply just the link metadata used by the walker.
+        alias.touch()
+        escape.touch()
+        directory.mkdir()
+        (directory / "deep.py").touch()
+        targets = {alias: root / "real.py", escape: outside, directory: nested}
+        resolve = Path.resolve
+        is_symlink = Path.is_symlink
 
+        def resolve_link(path, *args, **kwargs):
+            return resolve(targets.get(path, path), *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", resolve_link)
+        monkeypatch.setattr(Path, "is_symlink", lambda path: path in targets or is_symlink(path))
+    else:
+        escape.symlink_to(outside)
+        directory.symlink_to(nested, target_is_directory=True)
+
+    assert set(runner._workspace_tree_files(root)) == {root / "real.py", alias, escape}
     files = runner._tree_files(root)
     assert set(files) == {"real.py", "inner_link.py"}
 
@@ -324,7 +348,7 @@ def test_run_benchmark_live_warns_on_malformed_task_json(tmp_path, monkeypatch):
     def fake_cli(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     try:
         metadata_path.write_text("not json {", encoding="utf-8")
         with pytest.warns(UserWarning, match="task.json"):
@@ -359,7 +383,7 @@ def test_live_bench_logs_scope_telemetry_and_run_event(tmp_path, monkeypatch, ca
         (cwd / "date_range.py").write_text("# touched\n", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 0

@@ -394,14 +394,13 @@ def test_runner_live_wires_cache_diagnostics_offline(tmp_path: Path, monkeypatch
         json.dumps({"event": "result", "num_turns": 2, "duration_seconds": 4.0, "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000}}),
     ]).encode("utf-8")
 
-    orig_run = subprocess.run
 
     def fake_run(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=ndjson_stdout, stderr=b"")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_run)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-T",
@@ -491,7 +490,11 @@ def test_invoke_cli_phase_decodes_ndjson_once_and_preserves_fallbacks(tmp_path: 
         {"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 12000, "output_tokens": 50, "cache_read_tokens": 0}}},
         {"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file"}},
         {"event": "step_update", "step_update": {"step_index": 3, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 1000, "output_tokens": 60, "cache_read_tokens": 12000}}},
-        {"event": "result", "result": {"num_turns": 2, "duration_seconds": 4.0, "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000}}},
+        {"event": "result", "result": {
+            "model": "gemini-4-argon-low", "num_turns": 2, "duration_seconds": 4.0,
+            "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000,
+                      "thinking_tokens": 0, "total_tokens": 25110},
+        }},
     ]
     raw_lines = [json.dumps(ev) for ev in events]
 
@@ -515,7 +518,7 @@ def test_invoke_cli_phase_decodes_ndjson_once_and_preserves_fallbacks(tmp_path: 
                 stderr=b"",
             )
 
-        monkeypatch.setattr(runner.subprocess, "run", fake_run)
+        monkeypatch.setattr(runner, "_run_cli_process", fake_run)
         return runner._invoke_cli_phase(
             cmd_bin=cmd_bin,
             prompt="test",
@@ -536,6 +539,19 @@ def test_invoke_cli_phase_decodes_ndjson_once_and_preserves_fallbacks(tmp_path: 
     assert bundle["turn2_fresh_inputs"] == [1000]
     assert bundle["cost_status"] is None
 
+    # The former init-only identity and partial terminal cannot support pricing,
+    # but the decoder still preserves observations without re-decoding the stream.
+    incomplete_terminal = {"event": "result", "result": {
+        "num_turns": 2, "duration_seconds": 4.0,
+        "usage": {"input_tokens": 13000, "output_tokens": 110, "cache_read_tokens": 12000},
+    }}
+    loads_count = 0
+    incomplete = _run_phase("agy", "\n".join([*raw_lines[:-1], json.dumps(incomplete_terminal)]))
+    assert loads_count == len(raw_lines)
+    assert incomplete["usage"]["input_tokens"] == 13000
+    assert incomplete["cost_status"] == "incomplete"
+    assert {"partial_telemetry", "resolved_model_unverified"} <= set(incomplete["exclusion_reasons"])
+
     # 2. Malformed JSON line triggers partial_telemetry fallback without extra json.loads passes
     malformed_lines = [raw_lines[0], "{NOT VALID JSON", *raw_lines[1:]]
     loads_count = 0
@@ -545,13 +561,19 @@ def test_invoke_cli_phase_decodes_ndjson_once_and_preserves_fallbacks(tmp_path: 
     assert fallback_bundle["cost_status"] == "incomplete"
     assert fallback_bundle["usage"]["input_tokens"] == 13000
 
-    # 3. Semantic validation error (negative tokens) still raises even alongside malformed line
+    # 3. Preserve malformed evidence and fail closed on a negative counter
+    # instead of selecting any other record or pricing the invalid stream.
     semantic_bad_lines = [
         "{NOT VALID JSON",
         json.dumps({"event": "turn", "turn": 1, "usage": {"input_tokens": -5, "output_tokens": 10}}),
     ]
-    with pytest.raises(ledger.TelemetryValidationError, match="cannot be negative"):
-        _run_phase("agy", "\n".join(semantic_bad_lines))
+    loads_count = 0
+    invalid = _run_phase("agy", "\n".join(semantic_bad_lines))
+    assert loads_count == len(semantic_bad_lines)
+    assert invalid["stdout_lines"] == semantic_bad_lines
+    assert invalid["cost_status"] == "incomplete"
+    assert {"telemetry_conflict", "partial_telemetry"} <= set(invalid["exclusion_reasons"])
+    assert invalid["usage"]["total_tokens"] is None
 
     # 4. Codex CLI stream: decoded once per line, normalized with subset adapter
     codex_lines = [

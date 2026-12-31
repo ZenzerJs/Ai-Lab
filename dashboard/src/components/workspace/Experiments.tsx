@@ -251,11 +251,11 @@ const Experiments = memo(function Experiments({
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">LOOK CLOSER</div>
+          <div className="eyebrow">EXPERIMENTS</div>
           <h1>Every experiment tells a story.</h1>
           <p>
-            Browse individual task runs or inspect the retrospective quality
-            rubric.
+            Compare harnesses by task and model, then inspect the runs behind
+            each result.
           </p>
         </div>
         <div className="experiments-head-right">
@@ -474,7 +474,8 @@ const Experiments = memo(function Experiments({
                           : isTokenOnly
                             ? "Token-verified"
                             : "Non-measured"}{" "}
-                        · {task.total_runs} runs
+                        · {task.total_runs}{" "}
+                        {task.total_runs === 1 ? "run" : "runs"}
                       </span>
                     </div>
                     <div className="experiment-metrics">
@@ -497,7 +498,11 @@ const Experiments = memo(function Experiments({
                           ))}
                           <div>
                             <span>
-                              {lower ? "Token reduction" : "Token overhead"}
+                              {!finite(activeDelta) || activeDelta === 0
+                                ? "Token change"
+                                : lower
+                                  ? "Token reduction"
+                                  : "Token overhead"}
                             </span>
                             <strong
                               className={
@@ -550,7 +555,11 @@ const Experiments = memo(function Experiments({
                           })}
                           <div>
                             <span>
-                              {lower ? "Cost reduction" : "Cost overhead"}
+                              {!finite(reduction) || reduction === 0
+                                ? "Cost change"
+                                : lower
+                                  ? "Cost reduction"
+                                  : "Cost overhead"}
                             </span>
                             <strong
                               className={
