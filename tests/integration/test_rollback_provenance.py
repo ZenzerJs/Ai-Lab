@@ -228,7 +228,7 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
     """
     Verify run_benchmark_live invokes agy CLI with expected flags, writes LF NDJSON evidence,
     parses tokens + tool_metrics, rolls back failing workspace, marks unpriced model as
-    cost_status='unavailable', records run_events, and cleans up workspace.
+    cost_status='incomplete' for init-only observed model identity, records run_events, and cleans up workspace.
     """
     db_file = tmp_path / "live_bench.db"
     evidence_dir = tmp_path / "evidence"
@@ -237,23 +237,35 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
 
     raw_ndjson = BASELINE_EXP006_NDJSON.read_bytes()
     captured_calls = []
-    orig_subprocess_run = subprocess.run
 
-    def fake_subprocess_run(cmd, **kwargs):
+    original_popen = subprocess.Popen
+
+    class FakeAgyProcess:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, input=None, timeout=None):
+            assert input is None
+            assert 0 < timeout <= 180
+            return raw_ndjson, b""
+
+        def poll(self):
+            return 0
+
+    def fake_popen(cmd, *args, **kwargs):
         if cmd and cmd[0] == "agy":
             captured_calls.append({"cmd": cmd, "kwargs": kwargs})
             # Simulate agent creating a stray file inside workspace cwd before failing benchmark
             cwd_path = Path(kwargs["cwd"])
             (cwd_path / "rogue.py").write_text("# stray artifact\n", encoding="utf-8")
-            return subprocess.CompletedProcess(
-                args=cmd,
-                returncode=0,
-                stdout=raw_ndjson,
-                stderr=b"",
-            )
-        return orig_subprocess_run(cmd, **kwargs)
+            return FakeAgyProcess()
+        # Preserve real local workspace and evaluator subprocesses.
+        return original_popen(cmd, *args, **kwargs)
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-002",
@@ -283,7 +295,10 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
     assert res["rolled_back"] is True
     assert res["restored_hash"] == res["pre_hash"]
     assert res["post_hash"] != res["pre_hash"]
-    assert res["cost_status"] == "unavailable"
+    # The immutable archived receipt names an actual model only at init.
+    # An unpriced request cannot turn incomplete model identity into billing evidence.
+    assert res["cost_status"] == "incomplete"
+    assert "resolved_model_unverified" in res["exclusion_reasons"]
     assert res["cost_usd"] is None
     assert res["tool_metrics"]["tool_calls_count"] == 61
     assert res["tool_metrics"]["tool_errors_count"] == 3
@@ -305,7 +320,8 @@ def test_run_benchmark_live_with_mocked_agy_cli_and_unpriced_model(tmp_path: Pat
     assert row["tool_errors_count"] == 3
     assert row["max_consecutive_tool_streak"] == 7
     assert row["loop_detected"] == 1
-    assert row["cost_status"] == "unavailable"
+    assert row["cost_status"] == "incomplete" and row["cost_usd"] is None
+    assert "resolved_model_unverified" in json.loads(row["exclusion_reasons"])
 
     events = ledger.get_run_events(res["run_id"], conn=conn)
     assert events[0]["phase"] == "start"
@@ -415,7 +431,6 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
     ).encode("utf-8")
 
     captured = []
-    orig_run = subprocess.run
 
     def fake_subprocess_run(cmd, **kwargs):
         if cmd and cmd[0] == "agy":
@@ -426,9 +441,9 @@ def test_run_benchmark_staged_failed_phase2_rolls_back_and_persists_context_rese
             (cwd / "rogue_p2.py").write_text("# stray phase 2 file\n", encoding="utf-8")
             (cwd / "api_server.py").write_text("broken = True\n", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, returncode=1, stdout=p2_ndjson, stderr=b"phase2 error")
-        return orig_run(cmd, **kwargs)
+        raise AssertionError(f"unexpected CLI command: {cmd!r}")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_subprocess_run)
 
     res = runner.run_benchmark_live(
         task_id="BENCH-002",

@@ -53,6 +53,16 @@ _CACHE_DIAGNOSTIC_COLUMNS: Tuple[Tuple[str, str], ...] = (
 # (e.g. gemini-4-argon-low -> gemini-4-argon).
 EFFORT_SUFFIXES = frozenset({"low", "medium", "high", "xhigh"})
 
+# These reasons make the requested model's quoted price unusable, even if
+# the linked historical row or caller supplied a numerical estimate.
+UNPRICEABLE_USAGE_REASONS = frozenset({
+    "mixed_resolved_models", "resolved_model_mismatch",
+    "resolved_model_unverified", "telemetry_conflict",
+})
+COST_EXCLUSION_REASONS = UNPRICEABLE_USAGE_REASONS | {
+    "partial_telemetry", "missing_usage_telemetry", "cost_incomplete", "cost_unavailable", "cost_unknown",
+}
+
 
 def base_model_id(model: str) -> str:
     """Strip one trailing effort suffix for pricing fallback lookups."""
@@ -1359,6 +1369,14 @@ def evaluate_run_eligibility(
             elif isinstance(stored_reasons, list):
                 stored_reasons_parsed.extend(stored_reasons)
 
+    # Previously saved flags are evidence too: a nominal status or dollar
+    # amount cannot reverse an explicit unusable-telemetry classification.
+    for reason in stored_reasons_parsed:
+        if isinstance(reason, str) and reason in COST_EXCLUSION_REASONS:
+            is_cost_complete = False
+            if reason not in cost_reasons:
+                cost_reasons.append(reason)
+
     # Measurement exclusion reasons: provenance, cost, and execution issues (NOT correctness failures)
     measurement_exclusion_reasons: List[str] = []
     for r_item in provenance_reasons + cost_reasons + execution_reasons + stored_reasons_parsed:
@@ -1526,6 +1544,8 @@ def init_db(conn: sqlite3.Connection) -> None:
                     attempt_id TEXT,
                     run_id INTEGER,
                     estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
                     error_message TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (campaign_id, slot_id)
@@ -1613,11 +1633,27 @@ def init_db(conn: sqlite3.Connection) -> None:
                     attempt_id TEXT,
                     run_id INTEGER,
                     estimated_cost_usd REAL,
+                    cost_complete INTEGER,
+                    reserved_cost_usd REAL,
                     error_message TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (campaign_id, slot_id)
                 );
             """)
+
+    # Existing ledgers lack cost-completeness and dispatch reservation evidence.
+    # Keep those fields NULL for legacy rows rather than inventing settled costs.
+    slot_cols = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+    if not {"cost_complete", "reserved_cost_usd"}.issubset(slot_cols):
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Re-read after acquiring the write lock; another worker may have
+            # upgraded the schema while we waited.
+            slot_cols = {row[1] for row in conn.execute("PRAGMA table_info(campaign_slots)")}
+            if "cost_complete" not in slot_cols:
+                conn.execute("ALTER TABLE campaign_slots ADD COLUMN cost_complete INTEGER")
+            if "reserved_cost_usd" not in slot_cols:
+                conn.execute("ALTER TABLE campaign_slots ADD COLUMN reserved_cost_usd REAL")
 
 
 def migrate_db(conn: sqlite3.Connection) -> bool:
@@ -2586,6 +2622,32 @@ def clear_task_runs(task_id: str, conn: Optional[sqlite3.Connection] = None, db_
     return count
 
 
+def usage_accounting_state(usage: Mapping[str, Any], rates: Optional[Mapping[str, Any]]) -> str:
+    """Classify exact receipt counters under one applicable rate-card schema.
+
+    A missing counter or unknown schema is incomplete, not zero. A subset
+    counter cannot exceed its containing counter, and separate counters must
+    contribute to the observed total. This check is additive only after each
+    individual receipt has passed.
+    """
+    keys = ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+    values = [usage.get(key) for key in keys]
+    if any(value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0) for value in values):
+        return "conflict"
+    inp, out, cache, think, total = values
+    if rates is None or any(value is None for value in (inp, out, cache, total)):
+        return "incomplete"
+    cache_mode = rates.get("cache_accounting")
+    thinking_subset = rates.get("thinking_billed_as") == "included_in_output"
+    if cache_mode not in ("subset", "separate") or (think is None and not thinking_subset):
+        return "incomplete"
+    expected = inp + out + (cache if cache_mode == "separate" else 0) + (0 if thinking_subset else think)
+    if (total != expected or (cache_mode == "subset" and cache > inp)
+            or (thinking_subset and think is not None and think > out)):
+        return "conflict"
+    return "complete"
+
+
 def record_run(
     task_id: str,
     arm: str,
@@ -2627,6 +2689,8 @@ def record_run(
     contract_hash: Optional[str] = None,
     conn: Optional[sqlite3.Connection] = None,
     db_path: Optional[Path] = None,
+    validate_live_total: bool = False,
+    phase_usages: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> int:
     """Record a run into the SQLite ledger with full provenance and accounting metadata."""
     should_close = False
@@ -2636,8 +2700,35 @@ def record_run(
 
     record_task(task_id, conn=conn)
 
-    # Reconstruct total_tokens strictly under an explicit adapter schema (Finding 4)
-    if total_tokens is None and input_tokens is not None:
+    # Do not reconstruct a missing total from telemetry already known incomplete.
+    is_part = cost_status == "incomplete" or "partial_telemetry" in (exclusion_reasons or [])
+    price_uncertain = any(reason in (exclusion_reasons or []) for reason in UNPRICEABLE_USAGE_REASONS)
+    if validate_live_total and not is_part and not price_uncertain:
+        # Recheck each staged receipt with the same rate card used at the
+        # persistence boundary, even if the earlier runner check passed.
+        # Contradictory phases may otherwise cancel in aggregate arithmetic.
+        try:
+            rates = get_pricing(model, conn=conn, db_path=db_path)
+        except ValueError:
+            rates = None
+        aggregate_usage = {
+            "input_tokens": input_tokens, "output_tokens": output_tokens,
+            "cache_read_tokens": cache_read_tokens, "thinking_tokens": thinking_tokens,
+            "total_tokens": total_tokens,
+        }
+        states = [usage_accounting_state(receipt, rates) for receipt in [aggregate_usage, *(phase_usages or [])]]
+        if "conflict" in states or "incomplete" in states:
+            is_part = True
+            if exclusion_reasons is None:
+                exclusion_reasons = []
+            if "conflict" in states:
+                total_tokens = None
+                price_uncertain = True
+                if "telemetry_conflict" not in exclusion_reasons:
+                    exclusion_reasons.append("telemetry_conflict")
+            if "partial_telemetry" not in exclusion_reasons:
+                exclusion_reasons.append("partial_telemetry")
+    if total_tokens is None and input_tokens is not None and not is_part and not price_uncertain:
         rates = None
         try:
             rates = get_pricing(model, conn=conn, db_path=db_path)
@@ -2683,8 +2774,12 @@ def record_run(
 
     # Calculate cost if not provided (Devin ACUs are metadata only; never converted to USD)
     validated_acus = validate_acus_consumed(acus_consumed)
-    is_part = (cost_status == "incomplete") or (exclusion_reasons is not None and "partial_telemetry" in exclusion_reasons)
-    if cost_usd is None and input_tokens is not None:
+    if price_uncertain:
+        # The requested rate cannot price unknown/mixed actual usage, and
+        # contradictory counters cannot support even a reliable partial estimate.
+        cost_usd = None
+        cost_status = "incomplete"
+    elif cost_usd is None and input_tokens is not None:
         cost_calc = calculate_cost_detailed(
             input_tokens=input_tokens,
             cache_read_tokens=cache_read_tokens,
@@ -2697,14 +2792,16 @@ def record_run(
             is_partial=is_part,
         )
         cost_usd = cost_calc["cost_usd"]
-        if not cost_status:
-            cost_status = cost_calc["cost_status"]
+        if not cost_status or is_part:
+            cost_status = "incomplete" if is_part else cost_calc["cost_status"]
         if cost_calc["reasons"]:
             if exclusion_reasons is None:
                 exclusion_reasons = []
             for r in cost_calc["reasons"]:
                 if r not in exclusion_reasons:
                     exclusion_reasons.append(r)
+    elif is_part:
+        cost_status = "incomplete"
     elif cost_status is None:
         cost_status = "unavailable" if input_tokens is None else "usage_estimate"
 
