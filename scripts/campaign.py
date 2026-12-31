@@ -23,6 +23,7 @@ import copy
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from fractions import Fraction
 import hashlib
 import inspect
 import json
@@ -655,19 +656,32 @@ def acquire_campaign_lock(
     conn: sqlite3.Connection,
     campaign_id: str,
     pid: Optional[int] = None,
+    plan_hash: Optional[str] = None,
 ) -> int:
-    """Acquire an exclusive SQLite lock for ``campaign_id`` and quarantine crashed in-flight slots."""
+    """Acquire an exclusive SQLite lock; validate the plan before quarantining slots."""
     current_pid = int(pid if pid is not None else os.getpid())
     now_iso = datetime.now(timezone.utc).isoformat()
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if (
+            plan_hash is not None
+            and conn.execute(
+                "SELECT 1 FROM campaign_slots WHERE campaign_id=? AND plan_hash<>? LIMIT 1",
+                (campaign_id, plan_hash),
+            ).fetchone()
+            is not None
+        ):
+            conn.rollback()
+            raise ValueError(
+                f"Plan hash mismatch for existing campaign_id '{campaign_id}'"
+            )
         row = conn.execute(
             "SELECT pid, started_at FROM campaign_locks WHERE campaign_id = ?",
             (campaign_id,),
         ).fetchone()
         if row is not None:
             existing_pid = int(row["pid"])
-            if existing_pid != current_pid and runner._pid_alive(existing_pid):
+            if existing_pid == current_pid or runner._pid_alive(existing_pid):
                 conn.rollback()
                 raise CampaignLockError(
                     f"Campaign '{campaign_id}' is already locked by live PID {existing_pid}"
@@ -676,6 +690,7 @@ def acquire_campaign_lock(
             """
             UPDATE campaign_slots
             SET status = 'ambiguous',
+                cost_complete = 0,
                 error_message = COALESCE(error_message, 'coordinator_crashed_in_flight'),
                 updated_at = ?
             WHERE campaign_id = ? AND status IN ('claimed', 'running')
@@ -714,11 +729,88 @@ def release_campaign_lock(
         pass
 
 
+_IN_FLIGHT_SLOT_STATUSES = {"claimed", "running"}
+_TERMINAL_SLOT_STATUSES = {
+    "completed",
+    "failed",
+    "timed_out",
+    "interrupted",
+    "ambiguous",
+}
+
+
+def _finite_nonnegative_usd(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        amount = float(value)
+    except OverflowError:
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
+def _validate_spend_limits(budget_usd: Optional[float], slot_cap_usd: float) -> None:
+    if budget_usd is not None and _finite_nonnegative_usd(budget_usd) is None:
+        raise ValueError("budget_usd must be finite and nonnegative")
+    cap = _finite_nonnegative_usd(slot_cap_usd)
+    if cap is None or cap <= 0:
+        raise ValueError("slot_cap_usd must be finite and positive")
+
+
+def _has_complete_cost(
+    result: Dict[str, Any], status: str, gemini_cli: bool = False
+) -> bool:
+    """Require explicit cost evidence, not only a numeric amount."""
+    if status not in _TERMINAL_SLOT_STATUSES - {"ambiguous"}:
+        return False
+    if (
+        _finite_nonnegative_usd(result.get("cost_usd")) is None
+        or result.get("cost_status") != "usage_estimate"
+    ):
+        return False
+    reasons = result.get("exclusion_reasons") or []
+    if not isinstance(reasons, (tuple, list)) or any(
+        not isinstance(reason, str) or reason in ledger.COST_EXCLUSION_REASONS
+        for reason in reasons
+    ):
+        return False
+    requested, resolved = result.get("requested_model"), result.get("resolved_model")
+    if requested and resolved and requested != resolved:
+        return False
+    if gemini_cli or "usage" in result:
+        usage = result.get("usage")
+        keys = (
+            ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens")
+            if gemini_cli
+            else (
+                "input_tokens",
+                "output_tokens",
+            )
+        )
+        if not isinstance(usage, dict) or any(
+            not isinstance(usage.get(key), int)
+            or isinstance(usage[key], bool)
+            or usage[key] < 0
+            for key in keys
+        ):
+            return False
+    retries = result.get("infra_retry_attempts") or []
+    # A retry after an ambiguous provider failure may have incurred additional
+    # spend. A final priced attempt alone cannot settle the whole slot.
+    return isinstance(retries, list) and all(
+        isinstance(attempt, dict) and attempt.get("retry_basis") == "local_exec_failure"
+        for attempt in retries
+    )
+
+
 def sync_campaign_slots(
     conn: sqlite3.Connection,
     manifest: CampaignManifest,
+    slot_cap_usd: Optional[float] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Validate immutable ``plan_hash`` and seed missing manifest slots as ``pending``."""
+    if slot_cap_usd is not None:
+        _validate_spend_limits(None, slot_cap_usd)
     now_iso = datetime.now(timezone.utc).isoformat()
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -733,6 +825,16 @@ def sync_campaign_slots(
                     f"Plan hash mismatch for existing campaign_id '{manifest.campaign_id}'; "
                     "refusing to mutate locked campaign plan."
                 )
+
+        # For legacy attempts, the original dispatch cap is unknown. Use the
+        # current configured reservation as a conservative fallback and persist
+        # it. Never lower any unresolved previously recorded reservation.
+        if slot_cap_usd is not None:
+            conn.execute(
+                "UPDATE campaign_slots SET reserved_cost_usd = MAX(COALESCE(reserved_cost_usd, 0), ?) "
+                "WHERE campaign_id = ? AND status <> 'pending' AND cost_complete IS NOT 1",
+                (float(slot_cap_usd), manifest.campaign_id),
+            )
 
         existing_ids = {row["slot_id"] for row in existing_rows}
         for slot in manifest.slots:
@@ -770,6 +872,38 @@ def sync_campaign_slots(
     return {row["slot_id"]: dict(row) for row in rows}
 
 
+def _campaign_spend_state(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    slot_cap_usd: float,
+) -> Tuple[Fraction, bool]:
+    """Sum decimal USD inputs exactly, without an epsilon allowing over-dispatch."""
+    charges = []
+    unknown_terminal = False
+    for row in conn.execute(
+        "SELECT status, estimated_cost_usd, cost_complete, reserved_cost_usd "
+        "FROM campaign_slots WHERE campaign_id = ? AND status <> 'pending'",
+        (campaign_id,),
+    ):
+        amount = _finite_nonnegative_usd(row["estimated_cost_usd"])
+        if (
+            row["status"] in _TERMINAL_SLOT_STATUSES - {"ambiguous"}
+            and row["cost_complete"] == 1
+            and amount is not None
+        ):
+            charges.append(Fraction(str(amount)))
+        else:
+            reservation = _finite_nonnegative_usd(row["reserved_cost_usd"])
+            charges.append(
+                Fraction(
+                    str(max(float(slot_cap_usd), reservation or 0.0, amount or 0.0))
+                )
+            )
+            if row["status"] not in _IN_FLIGHT_SLOT_STATUSES:
+                unknown_terminal = True
+    return sum(charges, Fraction(0)), unknown_terminal
+
+
 def claim_campaign_slot(
     conn: sqlite3.Connection,
     campaign_id: str,
@@ -777,8 +911,10 @@ def claim_campaign_slot(
     attempt_id: str,
     budget_usd: Optional[float] = None,
     slot_cap_usd: float = 0.50,
+    suspend_on_missing_telemetry: bool = False,
 ) -> Tuple[bool, str]:
     """Transactionally claim a ``pending`` slot if within the spend circuit breaker."""
+    _validate_spend_limits(budget_usd, slot_cap_usd)
     now_iso = datetime.now(timezone.utc).isoformat()
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -794,52 +930,39 @@ def claim_campaign_slot(
             conn.rollback()
             return False, f"skip_{status}"
 
-        if budget_usd is not None:
-            settled_row = conn.execute(
-                """
-                SELECT COALESCE(SUM(estimated_cost_usd), 0.0) AS settled
-                FROM campaign_slots
-                WHERE campaign_id = ?
-                  AND status IN ('completed', 'failed', 'timed_out', 'ambiguous')
-                """,
+        # A known bookkeeping contradiction is not merely missing telemetry.
+        # Increasing/disabling a budget or restarting must not bypass review.
+        if (
+            conn.execute(
+                "SELECT 1 FROM campaign_slots WHERE campaign_id=? AND error_message IN "
+                "('result_cost_conflict','result_link_conflict','duplicate_finalization_conflict') LIMIT 1",
                 (campaign_id,),
             ).fetchone()
-            settled = float(settled_row["settled"] or 0.0)
-            ambiguous_unpriced_row = conn.execute(
-                """
-                SELECT COUNT(*) AS cnt
-                FROM campaign_slots
-                WHERE campaign_id = ?
-                  AND status = 'ambiguous'
-                  AND estimated_cost_usd IS NULL
-                """,
-                (campaign_id,),
-            ).fetchone()
-            ambiguous_unpriced = int(ambiguous_unpriced_row["cnt"] or 0)
-            in_flight_row = conn.execute(
-                """
-                SELECT COUNT(*) AS cnt
-                FROM campaign_slots
-                WHERE campaign_id = ?
-                  AND status IN ('claimed', 'running')
-                """,
-                (campaign_id,),
-            ).fetchone()
-            in_flight = int(in_flight_row["cnt"] or 0)
-            projected_spend = settled + (ambiguous_unpriced + in_flight + 1) * float(
-                slot_cap_usd
+            is not None
+        ):
+            conn.rollback()
+            return False, "bookkeeping_conflict"
+
+        if budget_usd is not None or suspend_on_missing_telemetry:
+            committed, unknown_terminal = _campaign_spend_state(
+                conn, campaign_id, slot_cap_usd
             )
-            if projected_spend > float(budget_usd) + 1e-9:
+            if suspend_on_missing_telemetry and unknown_terminal:
+                conn.rollback()
+                return False, "missing_telemetry"
+            if budget_usd is not None and committed + Fraction(
+                str(float(slot_cap_usd))
+            ) > Fraction(str(float(budget_usd))):
                 conn.rollback()
                 return False, "budget_ceiling_reached"
 
         cur = conn.execute(
             """
             UPDATE campaign_slots
-            SET status = 'claimed', attempt_id = ?, updated_at = ?
+            SET status = 'claimed', attempt_id = ?, reserved_cost_usd = ?, cost_complete = 0, updated_at = ?
             WHERE campaign_id = ? AND slot_id = ? AND status = 'pending'
             """,
-            (attempt_id, now_iso, campaign_id, slot_id),
+            (attempt_id, float(slot_cap_usd), now_iso, campaign_id, slot_id),
         )
         if cur.rowcount != 1:
             conn.rollback()
@@ -861,20 +984,26 @@ def finalize_campaign_slot(
     run_id: Optional[int] = None,
     cost_usd: Optional[float] = None,
     error_message: Optional[str] = None,
+    cost_complete: bool = False,
 ) -> bool:
-    """Fence slot finalization by ``attempt_id`` so stale workers cannot overwrite newer state."""
+    """Fence finalization so stale workers cannot overwrite or re-settle terminal state."""
+    if status not in _TERMINAL_SLOT_STATUSES:
+        raise ValueError("cannot finalize a slot to a non-terminal status")
+    cost_usd = _finite_nonnegative_usd(cost_usd)
+    complete = int(cost_complete and cost_usd is not None and status != "ambiguous")
     now_iso = datetime.now(timezone.utc).isoformat()
     with conn:
         cur = conn.execute(
             """
             UPDATE campaign_slots
-            SET status = ?, run_id = ?, estimated_cost_usd = ?, error_message = ?, updated_at = ?
-            WHERE campaign_id = ? AND slot_id = ? AND attempt_id = ?
+            SET status = ?, run_id = ?, estimated_cost_usd = ?, cost_complete = ?, error_message = ?, updated_at = ?
+            WHERE campaign_id = ? AND slot_id = ? AND attempt_id = ? AND status IN ('claimed', 'running')
             """,
             (
                 status,
                 run_id,
                 cost_usd,
+                complete,
                 error_message,
                 now_iso,
                 campaign_id,
@@ -882,7 +1011,424 @@ def finalize_campaign_slot(
                 attempt_id,
             ),
         )
+        if cur.rowcount != 1:
+            conn.execute(
+                "UPDATE campaign_slots SET cost_complete=0, error_message=? "
+                "WHERE campaign_id=? AND slot_id=? AND attempt_id=? AND status NOT IN ('pending','claimed','running')",
+                ("duplicate_finalization_conflict", campaign_id, slot_id, attempt_id),
+            )
     return cur.rowcount == 1
+
+
+def _finalize_linked_attempt(
+    conn: sqlite3.Connection,
+    slot: CampaignSlot,
+    attempt_id: str,
+    status: str,
+    run_id: Any,
+    cost_usd: Optional[float],
+    cost_complete: bool,
+    result: Dict[str, Any],
+    observed_cache: str,
+    require_run: bool,
+) -> Tuple[bool, bool, Optional[float]]:
+    """Atomically finalize only the claimed attempt and its positively owned run.
+
+    Missing/mismatched ownership or a duplicate terminal result cannot re-link
+    another run. Leave the durable reservation uncertain and stop scheduling.
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        owner = conn.execute(
+            "SELECT status, attempt_id FROM campaign_slots WHERE campaign_id=? AND slot_id=?",
+            (slot.campaign_id, slot.slot_id),
+        ).fetchone()
+        if owner is None or owner["attempt_id"] != attempt_id:
+            conn.rollback()
+            return False, False, None
+        if owner["status"] not in _IN_FLIGHT_SLOT_STATUSES:
+            conn.execute(
+                "UPDATE campaign_slots SET cost_complete=0, error_message=? "
+                "WHERE campaign_id=? AND slot_id=? AND attempt_id=?",
+                (
+                    "duplicate_finalization_conflict",
+                    slot.campaign_id,
+                    slot.slot_id,
+                    attempt_id,
+                ),
+            )
+            conn.commit()
+            return False, False, None
+
+        notes = None
+        if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0:
+            row = conn.execute(
+                "SELECT * FROM runs WHERE id=? AND manifest_id=? AND task_id=? AND arm=? AND model=? "
+                "AND run_index=? AND execution_status=?",
+                (
+                    run_id,
+                    slot.campaign_id,
+                    slot.task_id,
+                    slot.arm,
+                    slot.model,
+                    slot.repetition_index,
+                    status,
+                ),
+            ).fetchone()
+            if row is not None:
+                try:
+                    candidate_notes = json.loads(row["notes"] or "{}")
+                except (TypeError, ValueError):
+                    candidate_notes = None
+                if (
+                    isinstance(candidate_notes, dict)
+                    and candidate_notes.get("slot_id") == slot.slot_id
+                    and candidate_notes.get("attempt_id") == attempt_id
+                    and candidate_notes.get("campaign_id", slot.campaign_id)
+                    == slot.campaign_id
+                    and row["source_kind"] == "live"
+                    and not row["is_simulation"]
+                    and all(
+                        result.get(k) is None or row[k] == result[k]
+                        for k in (
+                            "evidence_ref",
+                            "evidence_hash",
+                            "verification_status",
+                        )
+                    )
+                    and conn.execute(
+                        "SELECT 1 FROM campaign_slots WHERE run_id=? AND NOT (campaign_id=? AND slot_id=?)",
+                        (run_id, slot.campaign_id, slot.slot_id),
+                    ).fetchone()
+                    is None
+                ):
+                    notes = candidate_notes
+                    ledger_price = _finite_nonnegative_usd(row["cost_usd"])
+                    prices = [
+                        amount
+                        for amount in (cost_usd, ledger_price)
+                        if amount is not None
+                    ]
+                    known_price = max(prices) if prices else None
+                    # An owned run and its returned outcome must agree on
+                    # reported spend. Keep the larger observed estimate even
+                    # when the conflict prevents settling either value.
+                    price_conflict = (
+                        cost_usd is not None
+                        and ledger_price is not None
+                        and cost_usd != ledger_price
+                    )
+                    status_conflict = (
+                        result.get("cost_status") is not None
+                        and result["cost_status"] != row["cost_status"]
+                    )
+                    if price_conflict or status_conflict:
+                        conn.execute(
+                            "UPDATE campaign_slots SET status='ambiguous',run_id=?,estimated_cost_usd=?,"
+                            "cost_complete=0,error_message=?,updated_at=? WHERE campaign_id=? AND slot_id=? "
+                            "AND attempt_id=? AND status IN ('claimed','running')",
+                            (
+                                run_id,
+                                known_price,
+                                "result_cost_conflict",
+                                datetime.now(timezone.utc).isoformat(),
+                                slot.campaign_id,
+                                slot.slot_id,
+                                attempt_id,
+                            ),
+                        )
+                        conn.commit()
+                        return False, False, known_price
+                    cost_complete = bool(
+                        cost_complete
+                        and row["cost_status"] == "usage_estimate"
+                        and ledger_price == cost_usd
+                    )
+                    cost_usd = known_price
+
+        if (run_id is not None and notes is None) or (require_run and run_id is None):
+            conn.execute(
+                "UPDATE campaign_slots SET status='ambiguous', cost_complete=0, error_message=?, updated_at=? "
+                "WHERE campaign_id=? AND slot_id=? AND attempt_id=? AND status IN ('claimed','running')",
+                (
+                    "result_link_conflict",
+                    datetime.now(timezone.utc).isoformat(),
+                    slot.campaign_id,
+                    slot.slot_id,
+                    attempt_id,
+                ),
+            )
+            conn.commit()
+            return False, False, None
+
+        if notes is not None:
+            notes.update(
+                {
+                    "slot_id": slot.slot_id,
+                    "campaign_id": slot.campaign_id,
+                    "attempt_id": attempt_id,
+                    "planned_order": slot.planned_order,
+                    "cache_condition": slot.cache_condition,
+                    "intended_cache_condition": slot.intended_cache_condition,
+                    "observed_cache_condition": observed_cache,
+                }
+            )
+            conn.execute(
+                "UPDATE runs SET notes=? WHERE id=? AND manifest_id=?",
+                (json.dumps(notes), run_id, slot.campaign_id),
+            )
+        cur = conn.execute(
+            "UPDATE campaign_slots SET status=?,run_id=?,estimated_cost_usd=?,cost_complete=?,updated_at=? "
+            "WHERE campaign_id=? AND slot_id=? AND attempt_id=? AND status IN ('claimed','running')",
+            (
+                status,
+                run_id,
+                cost_usd,
+                int(cost_complete),
+                datetime.now(timezone.utc).isoformat(),
+                slot.campaign_id,
+                slot.slot_id,
+                attempt_id,
+            ),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return False, False, None
+        conn.commit()
+        return True, cost_complete, cost_usd
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+
+
+def _reset_slot_outcome(target: CampaignSlot) -> None:
+    """Clear mutable outcome fields; they are not part of the signed plan hash."""
+    target.status = "scheduled"
+    target.execution_status = None
+    target.cost_usd = target.cost_status = target.error_message = None
+    target.run_id = None
+    for attr in (
+        "verification_status",
+        "input_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "cache_read_tokens",
+        "total_tokens",
+        "duration_seconds",
+        "num_turns",
+        "evidence_ref",
+        "evidence_hash",
+        "notes",
+        "quality_scores",
+    ):
+        setattr(target, attr, None)
+    target.source_kind = "fixture"
+    target.evidence_status = "unverified"
+    target.is_simulation = 0
+    target.observed_cache_condition = "unknown"
+    target.exclusion_reasons = []
+
+
+def _recovered_usage_is_coherent(target: CampaignSlot) -> bool:
+    """Reject impossible recorded counters without re-pricing historical usage.
+
+    Historical rows need not have every optional counter. Where all counters
+    are known, at least one supported subset/separate accounting schema must
+    explain the total. Do not infer a historical rate card from a model name.
+    """
+    inp, out, cache, think, total = (
+        target.input_tokens,
+        target.output_tokens,
+        target.cache_read_tokens,
+        target.thinking_tokens,
+        target.total_tokens,
+    )
+    if any(type(value) is not int or value < 0 for value in (inp, out)):
+        return False
+    if any(
+        value is not None and (type(value) is not int or value < 0)
+        for value in (cache, think, total)
+    ):
+        return False
+    if total is None:
+        return True
+    # Known extras are disjoint or subsets of their containing counters.
+    # Unknown optional telemetry might contribute extra to the total.
+    possibilities = {0, cache} if cache is not None and cache <= inp else {cache or 0}
+    thinking = {0, think} if think is not None and think <= out else {think or 0}
+    possible_totals = {inp + out + c + t for c in possibilities for t in thinking}
+    if cache is None or think is None:
+        return total >= min(possible_totals)
+    return total in possible_totals
+
+
+def _restore_terminal_slot(
+    conn: sqlite3.Connection, target: CampaignSlot, row: Dict[str, Any]
+) -> None:
+    """Restore outcome provenance from a positively owned terminal ledger row only.
+
+    Mutable manifest values are not evidence of an executed live attempt. Never
+    reattribute a foreign run, upgrade legacy spend, or change the signed plan.
+    """
+    _reset_slot_outcome(target)
+    status = str(row["status"])
+    target.status = target.execution_status = status
+    target.cost_usd = _finite_nonnegative_usd(row.get("estimated_cost_usd"))
+    target.cost_status = "incomplete" if target.cost_usd is not None else "unavailable"
+    target.error_message = row.get("error_message")
+    target.source_kind = "unknown"
+
+    run_id = row.get("run_id")
+    attempt = row.get("attempt_id")
+    plan_values = {
+        "campaign_id": target.campaign_id,
+        "slot_id": target.slot_id,
+        "task_id": target.task_id,
+        "arm": target.arm,
+        "model": target.model,
+        "repetition_index": target.repetition_index,
+        "planned_order": target.planned_order,
+    }
+    run = None
+    notes = None
+    if (
+        status != "ambiguous"
+        and isinstance(run_id, int)
+        and not isinstance(run_id, bool)
+        and run_id > 0
+        and isinstance(attempt, str)
+        and attempt
+        and all(row.get(key) == value for key, value in plan_values.items())
+    ):
+        linked = conn.execute(
+            "SELECT * FROM runs WHERE id=? AND manifest_id=? AND task_id=? AND arm=? "
+            "AND model=? AND run_index=? AND execution_status=? AND source_kind='live' AND is_simulation=0 "
+            "AND NOT EXISTS (SELECT 1 FROM campaign_slots WHERE run_id=? "
+            "AND NOT (campaign_id=? AND slot_id=?))",
+            (
+                run_id,
+                target.campaign_id,
+                target.task_id,
+                target.arm,
+                target.model,
+                target.repetition_index,
+                status,
+                run_id,
+                target.campaign_id,
+                target.slot_id,
+            ),
+        ).fetchone()
+        if linked is not None:
+            try:
+                candidate = json.loads(linked["notes"] or "{}")
+            except (TypeError, ValueError):
+                candidate = None
+            expected = {
+                "slot_id": target.slot_id,
+                "attempt_id": attempt,
+                "campaign_id": target.campaign_id,
+                "planned_order": target.planned_order,
+                "cache_condition": target.cache_condition,
+            }
+            if isinstance(candidate, dict) and all(
+                candidate.get(k) == v for k, v in expected.items()
+            ):
+                run, notes = linked, candidate
+
+    if run is None or notes is None:
+        target.exclusion_reasons.append("campaign_linked_run_missing_or_mismatched")
+    else:
+        target.run_id = run_id
+        target.source_kind = "live"
+        target.evidence_status = str(run["evidence_status"] or "unverified")
+        for attr in (
+            "verification_status",
+            "input_tokens",
+            "output_tokens",
+            "thinking_tokens",
+            "cache_read_tokens",
+            "total_tokens",
+            "duration_seconds",
+            "num_turns",
+            "evidence_ref",
+            "evidence_hash",
+            "notes",
+        ):
+            setattr(target, attr, run[attr])
+        target.quality_scores = (
+            notes.get("quality_scores")
+            if isinstance(notes.get("quality_scores"), dict)
+            else None
+        )
+        observed = notes.get("observed_cache_condition")
+        target.observed_cache_condition = (
+            observed if isinstance(observed, str) and observed else "unknown"
+        )
+        try:
+            reasons = (
+                json.loads(run["exclusion_reasons"])
+                if run["exclusion_reasons"] is not None
+                else []
+            )
+        except (TypeError, ValueError):
+            reasons = None
+        if isinstance(reasons, list) and all(
+            isinstance(reason, str) for reason in reasons
+        ):
+            target.exclusion_reasons = list(reasons)
+        else:
+            target.exclusion_reasons.append("campaign_linked_run_metadata_invalid")
+            target.evidence_status = "unverified"
+        if target.evidence_status == "verified" and not (
+            isinstance(target.evidence_ref, str)
+            and target.evidence_ref
+            and isinstance(target.evidence_hash, str)
+            and len(target.evidence_hash) == 64
+            and all(c in "0123456789abcdefABCDEF" for c in target.evidence_hash)
+        ):
+            target.evidence_status = "unverified"
+            target.exclusion_reasons.append("campaign_linked_run_evidence_missing")
+        if target.evidence_status != "verified":
+            # Keep the durable ledger untouched, but do not export an
+            # unverified evidence pointer as if it could qualify as measured.
+            target.evidence_ref = target.evidence_hash = None
+            target.exclusion_reasons.append("campaign_linked_run_evidence_unverified")
+        if status != "completed" and target.verification_status == "passed":
+            target.verification_status = None
+            target.exclusion_reasons.append("campaign_linked_run_verification_conflict")
+        usage_valid = _recovered_usage_is_coherent(target)
+        if not usage_valid and row.get("cost_complete") == 1:
+            target.exclusion_reasons.append("campaign_linked_run_usage_invalid")
+        # This does not change the durable spend ledger. An inconsistent linked
+        # estimate must not become eligible cost telemetry in the manifest.
+        if (
+            row.get("cost_complete") == 1
+            and target.cost_usd is not None
+            and run["cost_status"] == "usage_estimate"
+            and _finite_nonnegative_usd(run["cost_usd"]) == target.cost_usd
+            and usage_valid
+            and "campaign_linked_run_metadata_invalid" not in target.exclusion_reasons
+            and _has_complete_cost(
+                {
+                    "cost_usd": target.cost_usd,
+                    "cost_status": run["cost_status"],
+                    "exclusion_reasons": target.exclusion_reasons,
+                    "usage": {
+                        "input_tokens": target.input_tokens,
+                        "output_tokens": target.output_tokens,
+                    },
+                },
+                status,
+            )
+        ):
+            target.cost_status = "usage_estimate"
+    if target.cost_status != "usage_estimate":
+        reason = (
+            "cost_incomplete" if target.cost_usd is not None else "cost_unavailable"
+        )
+        if reason not in target.exclusion_reasons:
+            target.exclusion_reasons.append(reason)
 
 
 def _accepts_kwarg(fn: Callable, name: str) -> bool:
@@ -932,6 +1478,10 @@ def execute_campaign_batch(
     - Opens a single persistent SQLite connection via ``ledger.get_connection``
       for bookkeeping on the coordinator thread and closes it in a ``finally``
       block.
+    - Spend guards limit coordinator scheduling using estimates and reservations;
+      they do not guarantee a provider-side billing cap. Already dispatched
+      work may finish after a missing-telemetry stop. Legacy terminal slots
+      without recorded completeness remain uncertain until reviewed.
 
     Returns a dict with the execution plan, per-slot outcomes, aggregate status
     counts, and (for live runs) the updated manifest copy.
@@ -940,6 +1490,14 @@ def execute_campaign_batch(
         max_workers = workers
     if max_workers < 1:
         raise ValueError("max_workers must be >= 1")
+    _validate_spend_limits(budget_usd, slot_cap_usd)
+    if (
+        not dry_run
+        and run_callable is not None
+        and db_path is None
+        and (budget_usd is not None or suspend_on_missing_telemetry)
+    ):
+        raise ValueError("db_path is required for spend guards with an injected runner")
 
     if not manifest.manifest_hash or not manifest.verify_integrity():
         raise ValueError(
@@ -1029,15 +1587,69 @@ def execute_campaign_batch(
         }
         target_slot = slots_by_id[slot.slot_id]
 
+        def _bookkeeping_conflict() -> Dict[str, Any]:
+            outcome.update(
+                {
+                    "execution_status": "ambiguous",
+                    "verification_status": None,
+                    "run_id": None,
+                    "cost_usd": None,
+                    "cost_status": "unavailable",
+                    "cost_complete": False,
+                    "error_message": "campaign_bookkeeping_conflict",
+                    "result": None,
+                    "bookkeeping_conflict": True,
+                }
+            )
+            target_slot.status = target_slot.execution_status = "ambiguous"
+            target_slot.verification_status = None
+            target_slot.run_id = target_slot.cost_usd = None
+            target_slot.cost_status = "unavailable"
+            target_slot.source_kind = "unknown"
+            target_slot.error_message = "campaign_bookkeeping_conflict"
+            return outcome
+
         if kind == "ok" and res is not None:
             exec_status = str(res.get("execution_status") or "completed")
+            if exec_status not in _TERMINAL_SLOT_STATUSES:
+                exec_status = "ambiguous"
+            price = _finite_nonnegative_usd(res.get("cost_usd"))
+            complete = _has_complete_cost(
+                res, exec_status, gemini_cli=runner._is_gemini_cli(cli_cmd)
+            )
+            if link_conn is not None and attempt_id is not None:
+                try:
+                    finalized, complete, price = _finalize_linked_attempt(
+                        link_conn,
+                        slot,
+                        attempt_id,
+                        exec_status,
+                        res.get("run_id"),
+                        price,
+                        complete,
+                        res,
+                        str(res.get("observed_cache_condition") or "unknown"),
+                        require_run=run_callable is None,
+                    )
+                except sqlite3.Error:
+                    finalized = False
+                if not finalized:
+                    return _bookkeeping_conflict()
+            cost_status = (
+                "usage_estimate"
+                if complete
+                else "incomplete"
+                if price is not None or res.get("cost_status") == "incomplete"
+                else "unavailable"
+            )
             outcome.update(
                 {
                     "execution_status": exec_status,
                     "verification_status": res.get("verification_status"),
                     "run_id": res.get("run_id"),
-                    "cost_usd": res.get("cost_usd"),
-                    "cost_status": res.get("cost_status"),
+                    "cost_usd": price,
+                    "cost_status": cost_status,
+                    "cost_complete": complete,
                     "evidence_ref": res.get("evidence_ref"),
                     "evidence_hash": res.get("evidence_hash"),
                     "error_message": None,
@@ -1048,8 +1660,8 @@ def execute_campaign_batch(
             target_slot.execution_status = exec_status
             target_slot.verification_status = res.get("verification_status")
             target_slot.run_id = res.get("run_id")
-            target_slot.cost_usd = res.get("cost_usd")
-            target_slot.cost_status = res.get("cost_status")
+            target_slot.cost_usd = price
+            target_slot.cost_status = cost_status
             target_slot.source_kind = "live"
             if res.get("observed_cache_condition"):
                 target_slot.observed_cache_condition = str(
@@ -1065,57 +1677,6 @@ def execute_campaign_batch(
                 target_slot.cache_read_tokens = usage.get("cache_read_tokens")
                 target_slot.total_tokens = usage.get("total_tokens")
 
-            if link_conn is not None and attempt_id is not None:
-                finalize_campaign_slot(
-                    link_conn,
-                    manifest.campaign_id,
-                    slot.slot_id,
-                    attempt_id,
-                    status=exec_status,
-                    run_id=res.get("run_id"),
-                    cost_usd=res.get("cost_usd"),
-                    error_message=None,
-                )
-
-            # Link the recorded ledger run to this slot so campaign reports reconcile it
-            # (REP-02/Finding 4): manifest_id + notes.slot_id/planned_order/cache strata.
-            run_id = res.get("run_id")
-            if link_conn is not None and run_id is not None:
-                try:
-                    row = link_conn.execute(
-                        "SELECT notes FROM runs WHERE id = ?", (run_id,)
-                    ).fetchone()
-                    parsed_notes: Dict[str, Any] = {}
-                    if row is not None and isinstance(row["notes"], str):
-                        try:
-                            loaded_notes = json.loads(row["notes"])
-                            if isinstance(loaded_notes, dict):
-                                parsed_notes = loaded_notes
-                        except json.JSONDecodeError:
-                            pass
-                    parsed_notes.update(
-                        {
-                            "slot_id": slot.slot_id,
-                            "campaign_id": manifest.campaign_id,
-                            "planned_order": slot.planned_order,
-                            "cache_condition": slot.cache_condition,
-                            "intended_cache_condition": slot.intended_cache_condition,
-                            # Honest observation: only what the runner actually measured.
-                            # Never substitute the planned condition (REP-09).
-                            "observed_cache_condition": target_slot.observed_cache_condition,
-                        }
-                    )
-                    link_conn.execute(
-                        "UPDATE runs SET manifest_id = ?, notes = ? WHERE id = ?",
-                        (manifest.campaign_id, json.dumps(parsed_notes), run_id),
-                    )
-                    link_conn.commit()
-                except sqlite3.Error:
-                    try:
-                        link_conn.rollback()
-                    except sqlite3.Error:
-                        pass
-                    # Bookkeeping failure must never drop an executed attempt.
         elif kind == "timed_out":
             outcome.update(
                 {
@@ -1124,6 +1685,7 @@ def execute_campaign_batch(
                     "run_id": None,
                     "cost_usd": None,
                     "cost_status": None,
+                    "cost_complete": False,
                     "error_message": err_msg,
                     "result": None,
                 }
@@ -1132,14 +1694,19 @@ def execute_campaign_batch(
             target_slot.execution_status = "timed_out"
             target_slot.error_message = err_msg
             if link_conn is not None and attempt_id is not None:
-                finalize_campaign_slot(
-                    link_conn,
-                    manifest.campaign_id,
-                    slot.slot_id,
-                    attempt_id,
-                    status="timed_out",
-                    error_message=err_msg,
-                )
+                try:
+                    finalized = finalize_campaign_slot(
+                        link_conn,
+                        manifest.campaign_id,
+                        slot.slot_id,
+                        attempt_id,
+                        status="timed_out",
+                        error_message=err_msg,
+                    )
+                except sqlite3.Error:
+                    finalized = False
+                if not finalized:
+                    return _bookkeeping_conflict()
         else:
             outcome.update(
                 {
@@ -1148,6 +1715,7 @@ def execute_campaign_batch(
                     "run_id": None,
                     "cost_usd": None,
                     "cost_status": None,
+                    "cost_complete": False,
                     "error_message": err_msg,
                     "result": None,
                 }
@@ -1156,14 +1724,19 @@ def execute_campaign_batch(
             target_slot.execution_status = "failed"
             target_slot.error_message = err_msg
             if link_conn is not None and attempt_id is not None:
-                finalize_campaign_slot(
-                    link_conn,
-                    manifest.campaign_id,
-                    slot.slot_id,
-                    attempt_id,
-                    status="failed",
-                    error_message=err_msg,
-                )
+                try:
+                    finalized = finalize_campaign_slot(
+                        link_conn,
+                        manifest.campaign_id,
+                        slot.slot_id,
+                        attempt_id,
+                        status="failed",
+                        error_message=err_msg,
+                    )
+                except sqlite3.Error:
+                    finalized = False
+                if not finalized:
+                    return _bookkeeping_conflict()
 
         return outcome
 
@@ -1187,8 +1760,55 @@ def execute_campaign_batch(
             link_conn = None
         if link_conn is not None:
             try:
-                lock_pid = acquire_campaign_lock(link_conn, manifest.campaign_id)
-                slot_rows = sync_campaign_slots(link_conn, manifest)
+                lock_pid = acquire_campaign_lock(
+                    link_conn, manifest.campaign_id, plan_hash=manifest.manifest_hash
+                )
+                slot_rows = sync_campaign_slots(link_conn, manifest, slot_cap_usd)
+                # Reconcile all outcomes before scheduling (which may stop
+                # before reaching a later completed slot). The original signed
+                # plan's mutable outcome fields are not authoritative.
+                has_pending = any(
+                    row["status"] == "pending" for row in slot_rows.values()
+                )
+                for slot in ordered_slots:
+                    recorded = slot_rows.get(slot.slot_id)
+                    target = slots_by_id[slot.slot_id]
+                    if (
+                        recorded is not None
+                        and recorded["status"] in _TERMINAL_SLOT_STATUSES
+                    ):
+                        _restore_terminal_slot(link_conn, target, recorded)
+                        # A prior terminal may claim it settled its reservation even
+                        # though its owned receipt cannot support that classification.
+                        # Stop before dispatch, regardless of budget or plan order;
+                        # don't rewrite old spend. Injected offline runners can return
+                        # a complete outcome with no linked run, unlike the live path.
+                        if (
+                            has_pending
+                            and recorded.get("cost_complete") == 1
+                            and target.cost_status != "usage_estimate"
+                            and (
+                                run_callable is None
+                                or recorded.get("run_id") is not None
+                            )
+                        ):
+                            halted_reason = "bookkeeping_conflict"
+                    else:
+                        _reset_slot_outcome(target)
+                        if recorded is not None and recorded["status"] != "pending":
+                            target.status = target.execution_status = str(
+                                recorded["status"]
+                            )
+                            target.source_kind = "unknown"
+                            target.cost_usd = _finite_nonnegative_usd(
+                                recorded.get("estimated_cost_usd")
+                            )
+                            target.cost_status = (
+                                "incomplete"
+                                if target.cost_usd is not None
+                                else "unavailable"
+                            )
+                            target.error_message = recorded.get("error_message")
             except Exception:
                 if lock_pid is not None:
                     release_campaign_lock(link_conn, manifest.campaign_id, lock_pid)
@@ -1209,24 +1829,18 @@ def execute_campaign_batch(
             attempt_id,
             budget_usd=budget_usd,
             slot_cap_usd=slot_cap_usd,
+            suspend_on_missing_telemetry=suspend_on_missing_telemetry,
         )
         if claimed:
             return True, attempt_id
-        if claim_reason == "budget_ceiling_reached":
-            halted_reason = "budget_ceiling_reached"
+        if claim_reason in (
+            "budget_ceiling_reached",
+            "missing_telemetry",
+            "bookkeeping_conflict",
+        ):
+            halted_reason = claim_reason
             return False, None
         skipped_count += 1
-        row_info = slot_rows.get(slot.slot_id)
-        if row_info is not None:
-            target_slot = slots_by_id[slot.slot_id]
-            target_slot.status = str(row_info["status"])
-            target_slot.execution_status = str(row_info["status"])
-            if row_info.get("run_id") is not None:
-                target_slot.run_id = row_info["run_id"]
-            if row_info.get("estimated_cost_usd") is not None:
-                target_slot.cost_usd = row_info["estimated_cost_usd"]
-            if row_info.get("error_message") is not None:
-                target_slot.error_message = row_info["error_message"]
         return False, None
 
     outcomes_by_id: Dict[str, Dict[str, Any]] = {}
@@ -1243,11 +1857,10 @@ def execute_campaign_batch(
                     slot, kind, res, err_msg, link_conn, attempt_id=attempt_id
                 )
                 outcomes_by_id[slot.slot_id] = outcome
-                if (
-                    suspend_on_missing_telemetry
-                    and outcome["execution_status"] == "completed"
-                    and outcome.get("cost_usd") is None
-                ):
+                if outcome.get("bookkeeping_conflict"):
+                    halted_reason = "bookkeeping_conflict"
+                    break
+                if suspend_on_missing_telemetry and not outcome["cost_complete"]:
                     halted_reason = "missing_telemetry"
                     break
         else:
@@ -1296,10 +1909,11 @@ def execute_campaign_batch(
                             slot, kind, res, err_msg, link_conn, attempt_id=att_id
                         )
                         outcomes_by_id[slot.slot_id] = outcome
+                        if outcome.get("bookkeeping_conflict"):
+                            halted_reason = "bookkeeping_conflict"
                         if (
                             suspend_on_missing_telemetry
-                            and outcome["execution_status"] == "completed"
-                            and outcome.get("cost_usd") is None
+                            and not outcome["cost_complete"]
                             and halted_reason is None
                         ):
                             halted_reason = "missing_telemetry"
@@ -1353,14 +1967,10 @@ def _slot_has_valid_cost(slot: CampaignSlot) -> bool:
         return False
     if slot.cost_usd is None:
         return False
-    disqualifying = {
-        "missing_usage_telemetry",
-        "partial_telemetry",
-        "cost_incomplete",
-        "cost_unavailable",
-        "cost_unknown",
-    }
-    if any(r in disqualifying for r in slot.exclusion_reasons):
+    if not isinstance(slot.exclusion_reasons, (tuple, list)) or any(
+        not isinstance(r, str) or r in ledger.COST_EXCLUSION_REASONS
+        for r in slot.exclusion_reasons
+    ):
         return False
     return True
 
@@ -2928,7 +3538,7 @@ def main() -> None:
         "--budget-usd",
         type=float,
         default=None,
-        help="Conservative campaign spend circuit breaker ceiling in USD",
+        help="Coordinator dispatch circuit breaker in USD (estimates/reservations, not a provider billing cap)",
     )
     exec_parser.add_argument(
         "--slot-cap-usd",
@@ -2939,7 +3549,7 @@ def main() -> None:
     exec_parser.add_argument(
         "--suspend-on-missing-telemetry",
         action="store_true",
-        help="Halt campaign if a completed slot reports no cost_usd",
+        help="Stop new dispatches after any attempt lacks complete cost telemetry, including across resumes",
     )
 
     # Command: report

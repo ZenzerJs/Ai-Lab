@@ -1189,7 +1189,17 @@ def test_execute_batch_links_ledger_runs_to_slots(tmp_path: Path):
     )
 
     def fake_run(
-        task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None
+        task_id,
+        arm,
+        run_index,
+        model,
+        db_path,
+        cli_cmd,
+        timeout_seconds,
+        mode=None,
+        manifest_id=None,
+        slot_id=None,
+        attempt_id=None,
     ):
         conn = ledger.get_connection(db_path)
         try:
@@ -1209,6 +1219,8 @@ def test_execute_batch_links_ledger_runs_to_slots(tmp_path: Path):
                 cost_status="usage_estimate",
                 cost_usd=0.01,
                 verification_status="passed",
+                manifest_id=manifest_id,
+                notes=json.dumps({"slot_id": slot_id, "attempt_id": attempt_id}),
                 conn=conn,
             )
         finally:
@@ -1439,6 +1451,11 @@ def test_execute_batch_links_default_db_when_db_path_none(tmp_path: Path, monkey
             duration_seconds=1.0,
             source_kind="live",
             evidence_status="verified",
+            verification_status="passed",
+            manifest_id=kwargs["manifest_id"],
+            notes=json.dumps(
+                {"slot_id": kwargs["slot_id"], "attempt_id": kwargs["attempt_id"]}
+            ),
             db_path=default_db,
         )
         return {
@@ -1581,6 +1598,8 @@ def test_execute_batch_single_sqlite_connection_and_error_resilience(
                 duration_seconds=1.0,
                 source_kind="live",
                 evidence_status="verified",
+                verification_status="passed",
+                manifest_id=manifest.campaign_id,
                 db_path=db_file,
                 conn=seed_conn,
             )
@@ -1598,10 +1617,36 @@ def test_execute_batch_single_sqlite_connection_and_error_resilience(
     monkeypatch.setattr(ledger, "get_connection", counting_get_connection)
 
     def fake_run(
-        task_id, arm, run_index, model, db_path, cli_cmd, timeout_seconds, mode=None
+        task_id,
+        arm,
+        run_index,
+        model,
+        db_path,
+        cli_cmd,
+        timeout_seconds,
+        mode=None,
+        manifest_id=None,
+        slot_id=None,
+        attempt_id=None,
     ):
+        run_id = run_ids[(task_id, arm, run_index)]
+        if attempt_id is not None:
+            # Represent the fake provider's positive ownership receipt, without
+            # adding another coordinator ledger.get_connection call.
+            worker_conn = sqlite3.connect(db_path)
+            try:
+                with worker_conn:
+                    worker_conn.execute(
+                        "UPDATE runs SET notes=? WHERE id=?",
+                        (
+                            json.dumps({"slot_id": slot_id, "attempt_id": attempt_id}),
+                            run_id,
+                        ),
+                    )
+            finally:
+                worker_conn.close()
         return {
-            "run_id": run_ids[(task_id, arm, run_index)],
+            "run_id": run_id,
             "execution_status": "completed",
             "verification_status": "passed",
         }

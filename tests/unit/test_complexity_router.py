@@ -228,7 +228,7 @@ def test_benchmark_cli_selects_prompt_and_ledger_arm(
         calls.append(cmd[cmd.index("-p") + 1])
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 0
@@ -461,7 +461,7 @@ def test_run_benchmark_live_warns_on_malformed_task_json(tmp_path, monkeypatch):
     def fake_cli(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     try:
         metadata_path.write_text("not json {", encoding="utf-8")
         with pytest.warns(UserWarning, match="task.json"):
@@ -510,7 +510,7 @@ def test_live_bench_logs_scope_telemetry_and_run_event(tmp_path, monkeypatch, ca
         (cwd / "date_range.py").write_text("# touched\n", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 0

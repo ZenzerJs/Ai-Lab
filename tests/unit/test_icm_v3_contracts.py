@@ -470,7 +470,7 @@ def test_run_benchmark_live_persists_contract_version_and_hash(
         captured_prompts.append(cmd[cmd.index("-p") + 1])
         return subprocess.CompletedProcess(cmd, returncode=1, stdout=b"", stderr=b"")
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_cli)
+    monkeypatch.setattr(runner, "_run_cli_process", fake_cli)
     with pytest.raises(SystemExit) as exc:
         runner.main()
     assert exc.value.code == 0

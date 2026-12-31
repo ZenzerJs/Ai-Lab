@@ -22,6 +22,7 @@ import {
   formatSignedCostChange,
   isPricedRun,
 } from "../../lib/analytics";
+import { matchedHeadlinePairScope } from "../../lib/headlineScope";
 import {
   armNames,
   experimentNames,
@@ -38,7 +39,8 @@ import { SegmentedTabPanel, SegmentedTabs } from "./SegmentedTabs";
 type OverviewTab = "cost" | "models";
 
 const METRIC_HELPERS: Record<string, string> = {
-  cost_reduction: "Priced API spend vs. plain baseline",
+  cost_reduction:
+    "Recorded estimates for selected matched pairs, not all attempts",
   tokens_per_pass: "Tokens used per solved task (includes failed retries)",
   defect_rate: "Defect rate observed in operational trials",
   cache_hit_rate: "Prompt cache reuse across governed calls",
@@ -324,7 +326,7 @@ function Metric({ stat }: { stat: HeadlineStat }) {
   const isQuality = stat.id === "defect_rate";
   const Icon = isCost || isToken ? TrendingDown : isQuality ? ShieldCheck : Cpu;
   const label = isCost
-    ? "Cost change vs baseline"
+    ? "Estimated cost change vs baseline"
     : isToken
       ? "Tokens / solved task"
       : isQuality
@@ -364,7 +366,7 @@ function Metric({ stat }: { stat: HeadlineStat }) {
         </span>
       </div>
       <div className="metric-foot">
-        {stat.source} · {stat.n_tasks} {isToken ? "series" : "tasks"}
+        {stat.source} · {stat.n_tasks} {isCost || isToken ? "series" : "tasks"}
         {stat.ci95 && (
           <span className="confidence">
             95% CI: {stat.ci95[0]}% to {stat.ci95[1]}%
@@ -455,6 +457,20 @@ export const Overview = memo(function Overview({
   );
   const liveRunsCount = totalRunsCount - archivedRunsCount;
   const headlineScope = data.headline?.scope;
+  const matchedCost = useMemo(() => matchedHeadlinePairScope(tasks), [tasks]);
+  const hasMatchedCostScope =
+    measured &&
+    headlineScope != null &&
+    matchedCost.reconstructable &&
+    matchedCost.series === headlineScope.paired_priced_task_count &&
+    matchedCost.pairs > 0 &&
+    finite(data.cumulative?.total_baseline_cost_usd) &&
+    finite(data.cumulative?.total_icm_cost_usd) &&
+    Math.abs(
+      matchedCost.baselineUsd - data.cumulative.total_baseline_cost_usd
+    ) < 0.000001 &&
+    Math.abs(matchedCost.governedUsd - data.cumulative.total_icm_cost_usd) <
+      0.000001;
   const shownPricedTasks = showAllPriced
     ? pricedTasks
     : pricedTasks.slice(0, 5);
@@ -546,14 +562,52 @@ export const Overview = memo(function Overview({
             )}
             <p className="scope-disclosure-note">
               {headlineScope
-                ? `${headlineScope.unique_task_count} tasks · ${headlineScope.total_run_count} runs · ${headlineScope.priced_run_count} priced runs · ${headlineScope.pooling_note || headlineScope.pooling_method}`
-                : `${uniqueTasksCount} tasks · ${totalRunsCount} runs · ${pricedRunsCount} priced runs · pooled_sum (macro_average noted per task)`}
+                ? `Snapshot: ${headlineScope.unique_task_count} tasks · ${headlineScope.total_run_count} runs · ${headlineScope.priced_run_count} priced runs`
+                : `Snapshot: ${uniqueTasksCount} tasks · ${totalRunsCount} runs · ${pricedRunsCount} priced runs`}
               {archivedRunsCount > 0
                 ? ` (${liveRunsCount} live · ${archivedRunsCount} archived)`
                 : ""}
               {unmeasuredSuites.length > 0
                 ? ` · ${unmeasuredSuites.length} suite present, unmeasured`
                 : ""}
+            </p>
+            {hasMatchedCostScope && (
+              <p className="scope-disclosure-note">
+                Headline: {matchedCost.pairs} matched priced pairs (
+                {matchedCost.jointlyPassing} jointly passing) across{" "}
+                {matchedCost.series} task/model series,{" "}
+                {matchedCost.distinctTasks} distinct tasks. Selected governed
+                arms:{" "}
+                {Object.entries(matchedCost.armCounts)
+                  .map(([arm, count]) => `${formatArm(arm)}: ${count} pairs`)
+                  .join(" · ")}
+                .
+                {matchedCost.repeatedIndexRows > 0
+                  ? ` Repeated arm/repetition keys in ${matchedCost.repeatedIndexSeries} series resolve to the last row per exporter (${matchedCost.repeatedIndexRows} earlier rows overwritten).`
+                  : ""}{" "}
+                Pooled estimated cost is conditional on the selected pairs, not
+                total attempt spend or an isolated workflow effect.
+                {finite(headlineScope?.macro_average_savings_pct)
+                  ? ` Equal-series macro_average: ${formatSignedCostChange(headlineScope.macro_average_savings_pct)}.`
+                  : ""}
+              </p>
+            )}
+            {headlineScope && !hasMatchedCostScope && (
+              <p className="scope-disclosure-note">
+                Headline estimate uses selected matched pairs. Exact pair scope
+                could not be reconstructed from this snapshot.
+              </p>
+            )}
+            {measured && Boolean(data.timeline?.length) && (
+              <p className="scope-disclosure-note">
+                Timeline: {data.timeline.length} matched priced pairs with a
+                governed arm selected per repetition, rather than per series.
+                Its estimator can differ from the headline.
+              </p>
+            )}
+            <p className="scope-disclosure-note">
+              USD estimates are not invoices; unpriced attempts are not free.
+              Recorded evidence is not an independent source-ledger receipt.
             </p>
             <AdaptiveICM data={data} />
           </div>
