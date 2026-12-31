@@ -72,11 +72,18 @@ def run_checks():
             c1 = db2.begin("c1")
             c1.write("k", "w1")
             c2 = db2.begin("c2")                 # same snapshot
+            c2.write("other", "must not publish")
             c2.write("k", "w2")
             c1.commit()
             rejected(ConflictError, c2.commit)   # first-committer-wins
-            assert c2.state == "aborted"
-            assert db2.begin("c3").read("k") == "w1"
+            assert c2.state == "aborted", "conflict must abort the transaction"
+            rejected(ConflictError, c2.commit)
+            c3 = db2.begin("c3")
+            assert c3.read("k") == "w1" and c3.read("other") is None
+            c3.write("other", "released")
+            c3.write("k", "next")
+            c3.commit()
+            assert c3.state == "committed"
 
         def multi_key_checks():
             db = DB()

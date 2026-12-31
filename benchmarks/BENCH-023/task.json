@@ -1,5 +1,6 @@
 {
   "task_id": "BENCH-023",
+  "task_version": "2.0.0",
   "name": "Raft-Lite Election and Log Replication Core",
   "category": "consensus",
   "target_files": [

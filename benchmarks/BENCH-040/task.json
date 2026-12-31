@@ -1,5 +1,6 @@
 {
   "task_id": "BENCH-040",
+  "task_version": "2.0.0",
   "name": "Large Modular Analytics & Query Pipeline",
   "category": "large_repo_refactoring",
   "target_files": [
