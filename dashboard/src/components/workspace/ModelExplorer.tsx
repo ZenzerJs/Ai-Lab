@@ -2,6 +2,10 @@ import { memo, useMemo, useState } from "react";
 import { ArrowDownRight, GitBranch, Grid3X3, Scale } from "lucide-react";
 import { formatCurrency, formatPercent } from "../../lib/formatters";
 import { compareModels, matrixMetrics, versions } from "../../lib/exploration";
+import {
+  type BenchmarkSuiteId,
+  resolveHeadToHeadPresets,
+} from "../../lib/suites";
 import type {
   LineageModelCohort,
   LineagePoint,
@@ -45,6 +49,10 @@ const tabs = [
 type Props = {
   cohorts: LineageModelCohort[];
   groups: Groups;
+  allCohorts?: LineageModelCohort[];
+  allGroups?: Groups;
+  suite?: BenchmarkSuiteId;
+  onSuiteChange?: (suite: BenchmarkSuiteId) => void;
   onLocate: (c: LineageModelCohort, p: LineagePoint) => void;
 };
 const findPoint = (cohort: LineageModelCohort, version: string) =>
@@ -339,6 +347,10 @@ function Evolution({
 export const ModelExplorer = memo(function ModelExplorer({
   cohorts,
   groups,
+  allCohorts,
+  allGroups,
+  suite,
+  onSuiteChange,
   onLocate,
 }: Props) {
   const [view, setView] = useState<View>("matrix");
@@ -347,9 +359,24 @@ export const ModelExplorer = memo(function ModelExplorer({
   const [other, setOther] = useState("");
   const [version, setVersion] = useState("baseline");
   const [page, setPage] = useState(0);
+  const presetCohorts = allCohorts ?? cohorts;
+  const presetGroups = allGroups ?? groups;
+  const presets = useMemo(
+    () => resolveHeadToHeadPresets(presetCohorts, presetGroups),
+    [presetCohorts, presetGroups]
+  );
   const chooseVersion = (id: string) => {
     setVersion(id);
     setPage(Math.floor(versions.findIndex(([v]) => v === id) / 2));
+  };
+  const applyPreset = (preset: (typeof presets)[number]) => {
+    setView("compare");
+    setModel(preset.modelA);
+    setOther(preset.modelB);
+    chooseVersion(preset.version);
+    if (onSuiteChange && suite !== preset.suite) {
+      onSuiteChange(preset.suite);
+    }
   };
   const cohort = cohorts.find((c) => c.model === model) ?? cohorts[0];
   const point = findPoint(cohort, version);
@@ -406,6 +433,37 @@ export const ModelExplorer = memo(function ModelExplorer({
           tabs={tabs}
         />
       </div>
+      {presets.length > 0 && (
+        <div
+          className="preset-strip"
+          role="group"
+          aria-label="Curated model comparisons"
+        >
+          <span className="preset-strip-label">Quick compare</span>
+          {presets.map((preset) => {
+            const isActive =
+              view === "compare" &&
+              cohort.model === preset.modelA &&
+              opponent?.model === preset.modelB &&
+              version === preset.version;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className="preset-pill"
+                aria-pressed={isActive}
+                title={preset.detail}
+                onClick={() => applyPreset(preset)}
+              >
+                <span>{preset.label}</span>
+                <span className="preset-pill-count">
+                  {preset.sharedTasks} shared
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="lab-filters">
         {view === "matrix" ? (
           <>

@@ -973,3 +973,199 @@ button.interval-trigger {
     overflow-wrap: anywhere;
   }
 }
+
+/* Suite slice toolbar & head-to-head comparison presets */
+.suite-toolbar {
+  margin: 0 0 14px;
+  min-width: 0;
+}
+.lineage-panel > .suite-toolbar {
+  margin: 0 25px 14px;
+}
+.suite-toolbar-group,
+.preset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.preset-strip {
+  margin: 0 25px 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+.preset-strip-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-inline-end: 4px;
+}
+.suite-pill,
+.preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 24px;
+  min-block-size: 32px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.suite-pill[aria-pressed="true"],
+.preset-pill[aria-pressed="true"] {
+  background: var(--iris-soft);
+  border-color: var(--iris);
+  color: var(--iris-dark);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.suite-pill:focus-visible,
+.preset-pill:focus-visible {
+  outline: 2px solid var(--iris);
+  outline-offset: 2px;
+}
+.suite-pill-count,
+.preset-pill-count {
+  font: 500 11px var(--mono);
+  color: var(--muted);
+}
+.suite-pill[aria-pressed="true"] .suite-pill-count,
+.preset-pill[aria-pressed="true"] .preset-pill-count {
+  color: var(--iris-dark);
+}
+@media (hover: hover) {
+  .suite-pill:hover:not([aria-pressed="true"]),
+  .preset-pill:hover:not([aria-pressed="true"]) {
+    border-color: var(--control-border-hover);
+    background: var(--subtle);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .suite-pill,
+  .preset-pill {
+    transition:
+      background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      border-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+@media (pointer: coarse) {
+  .suite-pill,
+  .preset-pill {
+    min-block-size: 44px;
+    padding-inline: 14px;
+  }
+}
+@media (forced-colors: active) {
+  .suite-pill,
+  .preset-pill {
+    border-color: ButtonText;
+  }
+  .suite-pill[aria-pressed="true"],
+  .preset-pill[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* Empirical router proof inside AdaptiveICM */
+.adaptive-tier-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font: 600 12px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.adaptive-tier-count {
+  margin-inline-start: auto;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--muted);
+}
+.router-proof-strip {
+  margin: 0 25px 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+.router-proof-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.router-proof-head strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.router-proof-head span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.router-proof-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.router-proof-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+.router-proof-card.is-router {
+  border-color: var(--iris);
+  background: color-mix(in srgb, var(--iris-soft) 55%, var(--paper));
+}
+.router-proof-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.router-proof-card strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.router-proof-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.router-proof-delta {
+  font: 600 12px var(--mono);
+}
+
+@media (max-width: 720px) {
+  .lineage-panel > .suite-toolbar,
+  .preset-strip,
+  .router-proof-strip {
+    margin-inline: 15px;
+  }
+  .router-proof-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

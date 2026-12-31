@@ -3,12 +3,59 @@ import { ArrowRight, Layers3 } from "lucide-react";
 import {
   formatArm,
   formatCurrency,
+  formatPercent,
   formatSignedPercent,
 } from "../../lib/formatters";
-import { matchedArmComparison } from "../../lib/analytics";
+import {
+  computeIdealZoneMetrics,
+  type IdealZoneSummary,
+  matchedArmComparison,
+} from "../../lib/analytics";
+import { evaluateAutoV3Router } from "../../lib/suites";
 import { armNames, finite } from "../../lib/workspace";
 import { DashboardPayload } from "../../types";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
+
+function TierEmpiricalStrip({ zone }: { zone?: IdealZoneSummary }) {
+  if (!zone || zone.matchedSeries <= 0) return null;
+  const passDelta = zone.passDeltaPp;
+  const cppSavings = zone.costPerPassSavingsPct;
+  const passLabel =
+    passDelta == null
+      ? "—"
+      : `${passDelta > 0 ? "+" : passDelta < 0 ? "−" : ""}${Math.abs(passDelta).toFixed(1)} pp`;
+  const cppLabel =
+    cppSavings == null
+      ? "—"
+      : `${cppSavings > 0 ? "−" : cppSavings < 0 ? "+" : ""}${Math.abs(cppSavings).toFixed(1)}% $/pass`;
+  return (
+    <div className="adaptive-tier-metrics">
+      <span
+        className={
+          passDelta != null && passDelta !== 0
+            ? passDelta > 0
+              ? "text-sea"
+              : "text-rust"
+            : undefined
+        }
+      >
+        {passLabel}
+      </span>
+      <span
+        className={
+          cppSavings != null && cppSavings !== 0
+            ? cppSavings > 0
+              ? "text-sea"
+              : "text-rust"
+            : undefined
+        }
+      >
+        {cppLabel}
+      </span>
+      <span className="adaptive-tier-count">{zone.matchedSeries} matched</span>
+    </div>
+  );
+}
 
 /** Routing guidance, deliberately separate from the recorded benchmark results. */
 const AdaptiveICM = memo(function AdaptiveICM({
@@ -62,6 +109,14 @@ const AdaptiveICM = memo(function AdaptiveICM({
     );
     return { armTotals: totals, names: sortedNames };
   }, [data?.tasks]);
+  const zones = useMemo(
+    () => (data?.runs?.length ? computeIdealZoneMetrics(data.runs) : null),
+    [data?.runs]
+  );
+  const routerEval = useMemo(
+    () => (data?.runs?.length ? evaluateAutoV3Router(data.runs) : null),
+    [data?.runs]
+  );
   return (
     <section
       className="adaptive-icm panel"
@@ -87,6 +142,7 @@ const AdaptiveICM = memo(function AdaptiveICM({
           <span className="adaptive-detail">
             One compact contract. Less fixed governance overhead.
           </span>
+          <TierEmpiricalStrip zone={zones?.icm_lite} />
         </div>
         <ArrowRight className="adaptive-arrow" size={22} aria-hidden="true" />
         <div>
@@ -100,6 +156,7 @@ const AdaptiveICM = memo(function AdaptiveICM({
             3-turn batch-first cadence + static AST map. Unknown scope defaults
             here, too.
           </span>
+          <TierEmpiricalStrip zone={zones?.icm_v3} />
         </div>
         <ArrowRight className="adaptive-arrow" size={22} aria-hidden="true" />
         <div>
@@ -113,8 +170,64 @@ const AdaptiveICM = memo(function AdaptiveICM({
             Phase 1 read-only Plan → Phase 2 fresh-context Exec sheds
             exploration bloat.
           </span>
+          <TierEmpiricalStrip zone={zones?.icm_staged} />
         </div>
       </div>
+      {routerEval && routerEval.matchedSeries > 0 && (
+        <LabeledSummaryRegion
+          className="router-proof-strip"
+          role="group"
+          ariaLabel="Empirical auto-v3 router comparison"
+        >
+          <div className="router-proof-head">
+            <strong>Deterministic auto-v3 router proof</strong>
+            <span>
+              {routerEval.matchedSeries} live series ({routerEval.pricedSeries}{" "}
+              priced) · {routerEval.tierSeriesCounts.icm_lite} Lite ·{" "}
+              {routerEval.tierSeriesCounts.icm_v3} v3 ·{" "}
+              {routerEval.tierSeriesCounts.icm_staged} Staged
+            </span>
+          </div>
+          <div className="router-proof-grid">
+            {(["baseline", "auto_v3", "always_v3"] as const).map((key) => {
+              const s = routerEval.strategies[key];
+              const delta =
+                key === "auto_v3"
+                  ? routerEval.autoCostPerPassDeltaPct
+                  : key === "always_v3"
+                    ? routerEval.v3CostPerPassDeltaPct
+                    : null;
+              return (
+                <div
+                  key={key}
+                  className={`router-proof-card ${key === "auto_v3" ? "is-router" : ""}`}
+                >
+                  <span className="router-proof-label">{s.label}</span>
+                  <strong>
+                    {s.costPerPass != null
+                      ? `${formatCurrency(s.costPerPass)} / pass`
+                      : "—"}
+                  </strong>
+                  <span className="router-proof-meta">
+                    {formatPercent(s.passRate)} ({s.passed}/{s.runs})
+                    {s.meanDuration != null
+                      ? ` · ${s.meanDuration.toFixed(1)}s`
+                      : ""}
+                  </span>
+                  {delta != null && (
+                    <span
+                      className={`router-proof-delta ${delta <= 0 ? "text-sea" : "text-rust"}`}
+                    >
+                      {delta > 0 ? "+" : delta < 0 ? "−" : ""}
+                      {Math.abs(delta).toFixed(1)}% vs baseline
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </LabeledSummaryRegion>
+      )}
       <p className="adaptive-note">
         <span className="badge badge-neutral">{formatArm("baseline")}</span>
         Unconstrained comparison arm. These are deterministic auto-routing rules

@@ -152,11 +152,11 @@ test('IterationLineage renders section readout with aria-live="polite" and Segme
   );
   assert.match(
     html,
-    /<button type="button" aria-pressed="true">Cost \/ Run \(USD\)<\/button>/
+    /<button type="button" aria-pressed="false">Cost \/ Run \(USD\)<\/button>/
   );
   assert.match(
     html,
-    /<button type="button" aria-pressed="false">Cost \/ Verified Pass \(USD\)<\/button>/
+    /<button type="button" aria-pressed="true">Cost \/ Verified Pass \(USD\)<\/button>/
   );
   assert.match(
     html,
