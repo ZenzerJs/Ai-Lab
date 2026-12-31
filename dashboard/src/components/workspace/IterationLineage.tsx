@@ -15,12 +15,19 @@ import {
   LineagePoint,
   resolveLineageModels,
 } from "../../lib/lineage";
+import {
+  BENCHMARK_SUITES,
+  type BenchmarkSuiteId,
+  filterRunsBySuite,
+  matchesBenchmarkSuite,
+} from "../../lib/suites";
 import { finite, readHashParams, writeHashParams } from "../../lib/workspace";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 import { SegmentedToggleGroup } from "./SegmentedToggleGroup";
 import { ModelExplorer } from "./ModelExplorer";
 import { ParetoPlot } from "./ParetoPlot";
 import { SrOnly } from "./SrOnly";
+import { SuiteToolbar } from "./SuiteToolbar";
 
 type CostAxisMode = "cost_per_run" | "cost_per_pass";
 
@@ -39,11 +46,18 @@ function pickDefaultModel(cohorts: LineageModelCohort[]): string {
   if (!cohorts.length) return "";
   const priced = cohorts.filter((c) => c.hasPricing);
   if (!priced.length) return cohorts[0].model;
-  const maxVersions = Math.max(...priced.map((c) => c.points.length));
-  const flash = priced.find(
-    (c) => c.model === "gemini-3.8-flash-low" && c.points.length === maxVersions
+  const neon = priced.find(
+    (c) => c.model === "gemini-4-neon" && c.points.length >= 4
   );
-  return flash ? flash.model : priced[0].model;
+  if (neon) return neon.model;
+  const neonHigh = priced.find(
+    (c) => c.model === "gemini-4-neon-high" && c.points.length >= 4
+  );
+  if (neonHigh) return neonHigh.model;
+  const sorted = [...priced].sort(
+    (a, b) => b.points.length - a.points.length || b.totalRuns - a.totalRuns
+  );
+  return sorted[0].model;
 }
 
 const VERSION_ROLES: Record<string, string> = {
@@ -66,14 +80,76 @@ const IterationLineage = memo(function IterationLineage({
   data: DashboardPayload;
   explore?: boolean;
 }) {
-  const groups = useMemo(
+  const [suite, setSuite] = useState<BenchmarkSuiteId>(() => {
+    const requested = readHashParams().get("suite");
+    return requested === "core_21" ||
+      requested === "hard_multi" ||
+      requested === "large_staged"
+      ? requested
+      : "all";
+  });
+  const { hasSuiteSlices, suiteCounts } = useMemo(() => {
+    const taskSets: Record<BenchmarkSuiteId, Set<string>> = {
+      all: new Set<string>(),
+      core_21: new Set<string>(),
+      hard_multi: new Set<string>(),
+      large_staged: new Set<string>(),
+    };
+    for (const r of data.runs || []) {
+      if (
+        r.source_kind !== "live" ||
+        r.is_simulation ||
+        (r.evidence_status && r.evidence_status !== "verified") ||
+        !r.task_id
+      ) {
+        continue;
+      }
+      for (const s of BENCHMARK_SUITES) {
+        if (matchesBenchmarkSuite(r.task_id, s.id)) {
+          taskSets[s.id].add(r.task_id);
+        }
+      }
+    }
+    return {
+      hasSuiteSlices:
+        taskSets.core_21.size > 0 ||
+        taskSets.hard_multi.size > 0 ||
+        taskSets.large_staged.size > 0,
+      suiteCounts: {
+        all: taskSets.all.size,
+        core_21: taskSets.core_21.size,
+        hard_multi: taskSets.hard_multi.size,
+        large_staged: taskSets.large_staged.size,
+      },
+    };
+  }, [data.runs]);
+  const allGroups = useMemo(
     () => buildRunDerivedSupplement(data.runs || []),
     [data.runs]
   );
-  const cohorts = useMemo(
-    () => resolveLineageModels(data, groups),
-    [data, groups]
+  const allCohorts = useMemo(
+    () => resolveLineageModels(data, allGroups),
+    [data, allGroups]
   );
+  const scopedRuns = useMemo(
+    () => filterRunsBySuite(data.runs || [], suite),
+    [data.runs, suite]
+  );
+  const groups = useMemo(
+    () => (suite === "all" ? allGroups : buildRunDerivedSupplement(scopedRuns)),
+    [allGroups, scopedRuns, suite]
+  );
+  const cohorts = useMemo(() => {
+    if (suite === "all") return allCohorts;
+    const slicedPayload: DashboardPayload = {
+      ...data,
+      iteration_lineage: data.iteration_lineage
+        ? { ...data.iteration_lineage, has_data: false, versions: [] }
+        : undefined,
+      runs: scopedRuns,
+    };
+    return resolveLineageModels(slicedPayload, groups);
+  }, [allCohorts, data, groups, scopedRuns, suite]);
   const [peer, setPeer] = useState("");
   const [zoom, setZoom] = useState(1);
   const [focusPeer, setFocusPeer] = useState<string | null>(null);
@@ -104,9 +180,9 @@ const IterationLineage = memo(function IterationLineage({
     return pickDefaultModel(visibleCohorts);
   });
   const [costAxis, setCostAxis] = useState<CostAxisMode>(() =>
-    readHashParams().get("axis") === "cost_per_pass"
-      ? "cost_per_pass"
-      : "cost_per_run"
+    readHashParams().get("axis") === "cost_per_run"
+      ? "cost_per_run"
+      : "cost_per_pass"
   );
   const [lockedVersion, setLockedVersion] = useState<string | null>(null);
   const [hoveredVersion, setHoveredVersion] = useState<string | null>(null);
@@ -139,13 +215,15 @@ const IterationLineage = memo(function IterationLineage({
     Boolean(
       readHashParams().get("cohort") ||
       readHashParams().get("unpriced") ||
-      readHashParams().get("axis")
+      readHashParams().get("axis") ||
+      readHashParams().get("suite")
     )
   );
   const initialSelection = useRef({
     model: activeCohort?.model,
     unpriced: showUnpricedCohorts,
     axis: costAxis,
+    suite,
   });
 
   useEffect(() => {
@@ -153,18 +231,20 @@ const IterationLineage = memo(function IterationLineage({
     const changed =
       activeCohort.model !== initialSelection.current.model ||
       showUnpricedCohorts !== initialSelection.current.unpriced ||
-      costAxis !== initialSelection.current.axis;
+      costAxis !== initialSelection.current.axis ||
+      suite !== initialSelection.current.suite;
     if (!hasExplicitParams.current && !changed) return;
     hasExplicitParams.current = true;
     writeHashParams("overview", {
       cohort: activeCohort.model,
       unpriced: showUnpricedCohorts ? "1" : null,
       axis:
-        activeCohort.hasPricing && costAxis === "cost_per_pass"
-          ? "cost_per_pass"
+        activeCohort.hasPricing && costAxis === "cost_per_run"
+          ? "cost_per_run"
           : null,
+      suite: suite === "all" ? null : suite,
     });
-  }, [activeCohort, showUnpricedCohorts, costAxis]);
+  }, [activeCohort, showUnpricedCohorts, costAxis, suite]);
 
   if (!activeCohort || !activeCohort.points.length) {
     return (
@@ -285,6 +365,10 @@ const IterationLineage = memo(function IterationLineage({
         <ModelExplorer
           cohorts={cohorts}
           groups={groups}
+          allCohorts={allCohorts}
+          allGroups={allGroups}
+          suite={suite}
+          onSuiteChange={hasSuiteSlices ? setSuite : undefined}
           onLocate={(c, p) => {
             if (!c.hasPricing) setShowUnpricedCohorts(true);
             if (c.hasPricing && !finite(p.cost_per_passing_patch_usd))
@@ -340,6 +424,16 @@ const IterationLineage = memo(function IterationLineage({
             )}
           </div>
         </div>
+
+        {hasSuiteSlices && (
+          <SuiteToolbar
+            value={suite}
+            onChange={setSuite}
+            ariaLabel="Filter Pareto frontier by benchmark suite"
+            controlsId="pareto-view"
+            counts={suiteCounts}
+          />
+        )}
 
         <div className="lineage-model-pills">
           <label className="select-field">
