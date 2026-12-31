@@ -53,7 +53,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: '3.11'
           cache: 'pip'
 
       - name: Install Python deps
@@ -68,8 +68,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || steps.tip_check.outputs.is_current == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
-          cache: npm
+          node-version: '22'
+          cache: 'npm'
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Install dashboard deps
