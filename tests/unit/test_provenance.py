@@ -106,7 +106,9 @@ def test_prov_02_unknown_legacy_run_excluded_from_metrics(tmp_path: Path):
     assert summary["measured_runs_count"] == 0
     assert summary["has_measured_data"] is False
     assert len(summary["excluded_runs"]) == 1
-    assert "legacy_unknown_provenance" in summary["excluded_runs"][0]["exclusion_reasons"]
+    assert (
+        "legacy_unknown_provenance" in summary["excluded_runs"][0]["exclusion_reasons"]
+    )
 
     # Verify cumulative metrics also exclude it
     cum = ledger.cumulative_savings(conn=conn)
@@ -200,10 +202,14 @@ def test_prov_04_mismatching_hash_excludes_metrics_with_reason(tmp_path: Path):
     ledger.seed_pricing(conn=conn)
 
     artifact_file = tmp_path / "tampered_stream.ndjson"
-    artifact_file.write_text('{"event": "turn", "input_tokens": 100}\n', encoding="utf-8")
+    artifact_file.write_text(
+        '{"event": "turn", "input_tokens": 100}\n', encoding="utf-8"
+    )
     actual_hash = hashlib.sha256(artifact_file.read_bytes()).hexdigest()
 
-    fake_expected_hash = "0000000000000000000000000000000000000000000000000000000000000000"
+    fake_expected_hash = (
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    )
 
     # Validate directly
     val = ledger.validate_evidence_file(artifact_file, expected_hash=fake_expected_hash)

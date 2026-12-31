@@ -14,6 +14,7 @@ Tests cover:
 6. Cache condition: distinguishes intended_cache_condition vs observed_cache_condition
    (defaulting to 'unknown' unless observed).
 """
+
 import copy
 import hashlib
 import json
@@ -34,6 +35,7 @@ WORKSPACE_ROOT = runner.WORKSPACE_ROOT
 # Finding 1: Fixtures and simulations cannot satisfy measured-data eligibility
 # ---------------------------------------------------------------------------
 
+
 def test_campaign_fixtures_and_simulations_not_measured_data(tmp_path: Path):
     """
     Finding 1: Campaign eligibility must reuse ledger rules.
@@ -49,8 +51,12 @@ def test_campaign_fixtures_and_simulations_not_measured_data(tmp_path: Path):
     # Simulate completed executions as fixtures
     base_slot = next(s for s in manifest.slots if s.arm == "baseline")
     icm_slot = next(s for s in manifest.slots if s.arm == "icm")
-    campaign.simulate_slot_execution(base_slot, outcome="completed", passed=True, cost_usd=0.05)
-    campaign.simulate_slot_execution(icm_slot, outcome="completed", passed=True, cost_usd=0.03)
+    campaign.simulate_slot_execution(
+        base_slot, outcome="completed", passed=True, cost_usd=0.05
+    )
+    campaign.simulate_slot_execution(
+        icm_slot, outcome="completed", passed=True, cost_usd=0.03
+    )
 
     assert base_slot.source_kind == "fixture"
     assert base_slot.is_simulation == 0
@@ -85,6 +91,7 @@ def test_campaign_fixtures_and_simulations_not_measured_data(tmp_path: Path):
 # Finding 2: Success-rate denominators omit attempts
 # ---------------------------------------------------------------------------
 
+
 def test_success_rate_denominators_include_all_executed_attempts():
     """
     Finding 2: _compute_arm_metrics() must divide successes by executed attempts,
@@ -95,14 +102,32 @@ def test_success_rate_denominators_include_all_executed_attempts():
     # Attempt 1: completed and passed evaluation
     # Attempt 2: timed out, verification_status="not_run" (unevaluated)
     slot1 = campaign.CampaignSlot(
-        slot_id="s1", campaign_id="cmp_denom", task_id="BENCH-001",
-        task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-        status="completed", verification_status="passed", input_tokens=1000, output_tokens=100, cost_usd=0.01,
+        slot_id="s1",
+        campaign_id="cmp_denom",
+        task_id="BENCH-001",
+        task_version="1.0.0",
+        repetition_index=1,
+        arm="baseline",
+        planned_order=1,
+        status="completed",
+        verification_status="passed",
+        input_tokens=1000,
+        output_tokens=100,
+        cost_usd=0.01,
     )
     slot2 = campaign.CampaignSlot(
-        slot_id="s2", campaign_id="cmp_denom", task_id="BENCH-001",
-        task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=2,
-        status="timed_out", verification_status="not_run", input_tokens=500, output_tokens=50, cost_usd=0.005,
+        slot_id="s2",
+        campaign_id="cmp_denom",
+        task_id="BENCH-001",
+        task_version="1.0.0",
+        repetition_index=2,
+        arm="baseline",
+        planned_order=2,
+        status="timed_out",
+        verification_status="not_run",
+        input_tokens=500,
+        output_tokens=50,
+        cost_usd=0.005,
     )
 
     report = campaign.generate_campaign_report(slots=[slot1, slot2])
@@ -128,6 +153,7 @@ def test_success_rate_denominators_include_all_executed_attempts():
 # Finding 3: Cost per success must include failed-attempt spend & disclose missing spend
 # ---------------------------------------------------------------------------
 
+
 def test_cost_per_success_includes_failure_spend_and_discloses_missing():
     """
     Finding 3: Known failure/timeout spend must be included in cost per success.
@@ -137,16 +163,34 @@ def test_cost_per_success_includes_failure_spend_and_discloses_missing():
     # Scenario A: 1 passed run ($0.06), 1 timed-out run ($0.04 with known token spend)
     # Total arm spend to achieve 1 success = $0.10. Cost per success must be $0.10.
     slot_pass = campaign.CampaignSlot(
-        slot_id="sp", campaign_id="cmp_spend", task_id="BENCH-001",
-        task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-        status="completed", verification_status="passed", input_tokens=6000, output_tokens=300,
-        cost_usd=0.06, cost_status="usage_estimate",
+        slot_id="sp",
+        campaign_id="cmp_spend",
+        task_id="BENCH-001",
+        task_version="1.0.0",
+        repetition_index=1,
+        arm="baseline",
+        planned_order=1,
+        status="completed",
+        verification_status="passed",
+        input_tokens=6000,
+        output_tokens=300,
+        cost_usd=0.06,
+        cost_status="usage_estimate",
     )
     slot_timeout = campaign.CampaignSlot(
-        slot_id="st", campaign_id="cmp_spend", task_id="BENCH-001",
-        task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=2,
-        status="timed_out", verification_status="failed", input_tokens=4000, output_tokens=100,
-        cost_usd=0.04, cost_status="usage_estimate",
+        slot_id="st",
+        campaign_id="cmp_spend",
+        task_id="BENCH-001",
+        task_version="1.0.0",
+        repetition_index=2,
+        arm="baseline",
+        planned_order=2,
+        status="timed_out",
+        verification_status="failed",
+        input_tokens=4000,
+        output_tokens=100,
+        cost_usd=0.04,
+        cost_status="usage_estimate",
     )
 
     report_a = campaign.generate_campaign_report(slots=[slot_pass, slot_timeout])
@@ -159,10 +203,20 @@ def test_cost_per_success_includes_failure_spend_and_discloses_missing():
 
     # Scenario B: 2 passed runs, but 1 has missing telemetry (cost_usd=None)
     slot_pass2 = campaign.CampaignSlot(
-        slot_id="sp2", campaign_id="cmp_spend", task_id="BENCH-001",
-        task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=2,
-        status="completed", verification_status="passed", input_tokens=None, output_tokens=None,
-        cost_usd=None, cost_status="unavailable", exclusion_reasons=["missing_usage_telemetry"],
+        slot_id="sp2",
+        campaign_id="cmp_spend",
+        task_id="BENCH-001",
+        task_version="1.0.0",
+        repetition_index=2,
+        arm="baseline",
+        planned_order=2,
+        status="completed",
+        verification_status="passed",
+        input_tokens=None,
+        output_tokens=None,
+        cost_usd=None,
+        cost_status="unavailable",
+        exclusion_reasons=["missing_usage_telemetry"],
     )
     report_b = campaign.generate_campaign_report(slots=[slot_pass, slot_pass2])
     arm_b = report_b["pooled_summary"]["arms"]["baseline"]
@@ -176,6 +230,7 @@ def test_cost_per_success_includes_failure_spend_and_discloses_missing():
 # ---------------------------------------------------------------------------
 # Finding 4: Manifest integrity and schedule reconciliation enforcement
 # ---------------------------------------------------------------------------
+
 
 def test_manifest_integrity_validation_and_reconciliation(tmp_path: Path):
     """
@@ -194,7 +249,9 @@ def test_manifest_integrity_validation_and_reconciliation(tmp_path: Path):
     corrupted_manifest = copy.deepcopy(manifest)
     corrupted_manifest.manifest_hash = "corrupted_hash_" + "0" * 49
     with pytest.raises(ValueError, match="integrity"):
-        campaign.generate_campaign_report(manifest=corrupted_manifest, strict_manifest=True)
+        campaign.generate_campaign_report(
+            manifest=corrupted_manifest, strict_manifest=True
+        )
 
     # 2. Loading manifest from dict without hash does not auto-generate hash when loaded
     m_dict = manifest.to_dict()
@@ -239,13 +296,16 @@ def test_manifest_integrity_validation_and_reconciliation(tmp_path: Path):
 # Finding 5: Mutation grading accepts infrastructure errors in BENCH-006
 # ---------------------------------------------------------------------------
 
+
 def test_bench006_mutation_grading_rejects_collection_errors(tmp_path: Path):
     """
     Finding 5: BENCH-006 must require clean pytest collection (exit code 1 with test failures).
     Collection errors (SyntaxError, pytest usage error) must NOT count as detecting faulty variants;
     they must be classified as infrastructure errors.
     """
-    evaluator_file = WORKSPACE_ROOT / "benchmarks" / "BENCH-006" / "evaluator" / "evaluator.py"
+    evaluator_file = (
+        WORKSPACE_ROOT / "benchmarks" / "BENCH-006" / "evaluator" / "evaluator.py"
+    )
     workspace_dir = WORKSPACE_ROOT / "benchmarks" / "BENCH-006" / "workspace"
 
     # Prepare disposable workspace
@@ -277,9 +337,11 @@ def test_bench006_mutation_grading_rejects_collection_errors(tmp_path: Path):
         combined_err = res.stderr + "\n" + res.stdout
         assert "ALL CHECKS PASSED" not in combined_err
         # Check that it identifies the failure as genuine failure or infrastructure error
-        assert ("tests_failed_against_genuine_implementation" in combined_err
-                or "collection_error" in combined_err
-                or "infrastructure_error" in combined_err)
+        assert (
+            "tests_failed_against_genuine_implementation" in combined_err
+            or "collection_error" in combined_err
+            or "infrastructure_error" in combined_err
+        )
     finally:
         ws.cleanup()
 
@@ -287,6 +349,7 @@ def test_bench006_mutation_grading_rejects_collection_errors(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # Finding 7: Cache condition distinction (intended vs observed)
 # ---------------------------------------------------------------------------
+
 
 def test_cache_condition_distinguishes_intended_and_observed():
     """
@@ -318,6 +381,7 @@ def test_cache_condition_distinguishes_intended_and_observed():
 # Additional Hardening Regression Tests: Macro Pooling, Empty Schema, Mismatches, Timeouts
 # ---------------------------------------------------------------------------
 
+
 def test_macro_average_pooling_updates_all_success_rates():
     """
     Verify that under macro_average pooling, attempt_success_rate, evaluated_success_rate,
@@ -325,23 +389,52 @@ def test_macro_average_pooling_updates_all_success_rates():
     """
     # Task 1: 1 attempt, 1 pass -> attempt_success_rate = 1.0
     slot_t1 = campaign.CampaignSlot(
-        slot_id="s_t1", campaign_id="cmp_macro", task_id="BENCH-001",
-        task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=1,
-        status="completed", verification_status="passed", input_tokens=1000, output_tokens=100, cost_usd=0.01,
+        slot_id="s_t1",
+        campaign_id="cmp_macro",
+        task_id="BENCH-001",
+        task_version="1.0.0",
+        repetition_index=1,
+        arm="baseline",
+        planned_order=1,
+        status="completed",
+        verification_status="passed",
+        input_tokens=1000,
+        output_tokens=100,
+        cost_usd=0.01,
     )
     # Task 2: 2 attempts, 0 pass -> attempt_success_rate = 0.0
     slot_t2_a = campaign.CampaignSlot(
-        slot_id="s_t2_a", campaign_id="cmp_macro", task_id="BENCH-002",
-        task_version="1.0.0", repetition_index=1, arm="baseline", planned_order=2,
-        status="completed", verification_status="failed", input_tokens=1000, output_tokens=100, cost_usd=0.01,
+        slot_id="s_t2_a",
+        campaign_id="cmp_macro",
+        task_id="BENCH-002",
+        task_version="1.0.0",
+        repetition_index=1,
+        arm="baseline",
+        planned_order=2,
+        status="completed",
+        verification_status="failed",
+        input_tokens=1000,
+        output_tokens=100,
+        cost_usd=0.01,
     )
     slot_t2_b = campaign.CampaignSlot(
-        slot_id="s_t2_b", campaign_id="cmp_macro", task_id="BENCH-002",
-        task_version="1.0.0", repetition_index=2, arm="baseline", planned_order=3,
-        status="completed", verification_status="failed", input_tokens=1000, output_tokens=100, cost_usd=0.01,
+        slot_id="s_t2_b",
+        campaign_id="cmp_macro",
+        task_id="BENCH-002",
+        task_version="1.0.0",
+        repetition_index=2,
+        arm="baseline",
+        planned_order=3,
+        status="completed",
+        verification_status="failed",
+        input_tokens=1000,
+        output_tokens=100,
+        cost_usd=0.01,
     )
 
-    report = campaign.generate_campaign_report(slots=[slot_t1, slot_t2_a, slot_t2_b], pooling_method="macro_average")
+    report = campaign.generate_campaign_report(
+        slots=[slot_t1, slot_t2_a, slot_t2_b], pooling_method="macro_average"
+    )
     base_arm = report["pooled_summary"]["arms"]["baseline"]
 
     # Micro average would be 1/3 = 0.3333...
@@ -401,9 +494,13 @@ def test_measured_totals_unavailable_in_demo_reports():
     """
     Verify that measured_totals is None in demo reports and populated only when has_measured_data is True.
     """
-    manifest = campaign.plan_campaign(tasks=["BENCH-001"], arms=["baseline"], repetitions=1)
+    manifest = campaign.plan_campaign(
+        tasks=["BENCH-001"], arms=["baseline"], repetitions=1
+    )
     slot = manifest.slots[0]
-    campaign.simulate_slot_execution(slot, outcome="completed", passed=True, cost_usd=0.05)
+    campaign.simulate_slot_execution(
+        slot, outcome="completed", passed=True, cost_usd=0.05
+    )
 
     # Demo report: measured_totals must be None
     report_demo = campaign.generate_campaign_report(manifest=manifest)
@@ -415,7 +512,9 @@ def test_measured_totals_unavailable_in_demo_reports():
     slot.source_kind = "live"
     slot.evidence_status = "verified"
     slot.evidence_ref = str(runner.WORKSPACE_ROOT / "scripts" / "campaign.py")
-    slot.evidence_hash = hashlib.sha256(Path(slot.evidence_ref).read_bytes()).hexdigest()
+    slot.evidence_hash = hashlib.sha256(
+        Path(slot.evidence_ref).read_bytes()
+    ).hexdigest()
 
     report_live = campaign.generate_campaign_report(manifest=manifest)
     assert report_live["has_measured_data"] is True
@@ -429,7 +528,9 @@ def test_bench006_mutation_grading_rejects_timeouts(tmp_path: Path):
     Finding 5: BENCH-006 must reject test timeouts as infrastructure errors (mutation_infrastructure_error)
     rather than treating them as detected mutants.
     """
-    evaluator_file = WORKSPACE_ROOT / "benchmarks" / "BENCH-006" / "evaluator" / "evaluator.py"
+    evaluator_file = (
+        WORKSPACE_ROOT / "benchmarks" / "BENCH-006" / "evaluator" / "evaluator.py"
+    )
     workspace_dir = WORKSPACE_ROOT / "benchmarks" / "BENCH-006" / "workspace"
 
     ws = runner.WorkspaceManager.prepare_arm_workspace(
@@ -471,5 +572,3 @@ def test_bench006_mutation_grading_rejects_timeouts(tmp_path: Path):
         assert "timeout_expired" in combined_err
     finally:
         ws.cleanup()
-
-

@@ -1,9 +1,15 @@
-import React, { useState } from 'react';
-import { RawLedgerTable } from './RawLedgerTable';
-import { SpendCascadeComparison } from './SpendCascadeComparison';
-import { ModelSelector } from './ModelSelector';
-import { DashboardPayload } from '../types';
-import { ChevronDown, ChevronRight, ShieldCheck, Cpu, FileText } from 'lucide-react';
+import React, { useState } from "react";
+import { RawLedgerTable } from "./RawLedgerTable";
+import { SpendCascadeComparison } from "./SpendCascadeComparison";
+import { ModelSelector } from "./ModelSelector";
+import { DashboardPayload } from "../types";
+import {
+  ChevronDown,
+  ChevronRight,
+  ShieldCheck,
+  Cpu,
+  FileText,
+} from "lucide-react";
 
 interface MethodologyDrawerProps {
   data: DashboardPayload;
@@ -39,8 +45,12 @@ export const MethodologyDrawer: React.FC<MethodologyDrawerProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
-          <span>{isOpen ? 'Collapse' : 'Expand Details'}</span>
-          {isOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+          <span>{isOpen ? "Collapse" : "Expand Details"}</span>
+          {isOpen ? (
+            <ChevronDown className="size-4" />
+          ) : (
+            <ChevronRight className="size-4" />
+          )}
         </div>
       </button>
 
@@ -54,7 +64,8 @@ export const MethodologyDrawer: React.FC<MethodologyDrawerProps> = ({
                 Prompt Parity Invariant
               </div>
               <p className="leading-relaxed">
-                Both baseline and ICM arms execute with byte-identical prompt specifications and identical model configs.
+                Both baseline and ICM arms execute with byte-identical prompt
+                specifications and identical model configs.
               </p>
             </div>
 
@@ -64,7 +75,8 @@ export const MethodologyDrawer: React.FC<MethodologyDrawerProps> = ({
                 Evidence Verification
               </div>
               <p className="leading-relaxed">
-                Every qualifying run is authenticated against its raw NDJSON stream with SHA-256 integrity checks.
+                Every qualifying run is authenticated against its raw NDJSON
+                stream with SHA-256 integrity checks.
               </p>
             </div>
 
@@ -74,7 +86,8 @@ export const MethodologyDrawer: React.FC<MethodologyDrawerProps> = ({
                 Multi-Model Pricing
               </div>
               <p className="leading-relaxed">
-                Workloads measured on Gemini Flash are re-priced across official provider rate cards via exact token calculations.
+                Workloads measured on Gemini Flash are re-priced across official
+                provider rate cards via exact token calculations.
               </p>
             </div>
           </div>

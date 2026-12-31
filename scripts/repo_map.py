@@ -122,7 +122,12 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
             if node.type in DEF_NODE_TYPES:
                 block_start = None
                 for child in node.children:
-                    if child.type in ("block", "statement_block", "body", "declaration_list"):
+                    if child.type in (
+                        "block",
+                        "statement_block",
+                        "body",
+                        "declaration_list",
+                    ):
                         block_start = child.start_point[0]
                         # Capture docstrings
                         for sub in child.children:
@@ -130,7 +135,9 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
                                 sub.type == "expression_statement"
                                 and any(e.type == "string" for e in sub.children)
                             ):
-                                for doc_l in range(sub.start_point[0], sub.end_point[0] + 1):
+                                for doc_l in range(
+                                    sub.start_point[0], sub.end_point[0] + 1
+                                ):
                                     lois.add(doc_l)
                             # Only check the first statement in the block for docstring
                             break
@@ -147,7 +154,7 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
             continue
         if s.startswith(('"""', "'''", 'r"""', "r'''", 'u"""', "u'''")):
             delimiter = s[:3] if s.startswith(('"""', "'''")) else s[1:4]
-            rest = s[len(delimiter):]
+            rest = s[len(delimiter) :]
             lois.add(i)
             if delimiter in rest:
                 break
@@ -161,10 +168,13 @@ def extract_symbols_from_file(file_path: Path) -> Optional[str]:
     # Fallback to regex if AST didn't capture symbols
     if not lois:
         import re
+
         patterns = [
             re.compile(r"^\s*(?:async\s+)?def\s+[a-zA-Z_]"),
             re.compile(r"^\s*class\s+[a-zA-Z_]"),
-            re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type|function)\s+[a-zA-Z_]"),
+            re.compile(
+                r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type|function)\s+[a-zA-Z_]"
+            ),
         ]
         for idx, line in enumerate(tc.lines):
             if any(p.search(line) for p in patterns):
@@ -266,7 +276,9 @@ def format_map_candidate(
 def empty_repo_map(max_tokens: int, enc) -> str:
     """Explain the empty map only when the complete message fits the budget."""
     message = "# Repository Map: No AST symbols detected."
-    return message if max_tokens > 0 and count_tokens(message, enc) <= max_tokens else ""
+    return (
+        message if max_tokens > 0 and count_tokens(message, enc) <= max_tokens else ""
+    )
 
 
 def _incremental_prune(
@@ -289,7 +301,9 @@ def _incremental_prune(
 
     effective_total = len(file_blocks) if total_files is None else total_files
     cached_tokens: List[Optional[int]] = (
-        list(block_token_counts) if block_token_counts is not None else [None] * len(file_blocks)
+        list(block_token_counts)
+        if block_token_counts is not None
+        else [None] * len(file_blocks)
     )
 
     def _get_block_tokens(idx: int) -> int:
@@ -364,7 +378,9 @@ def _incremental_prune(
                 )
             partial_prune_tokens = count_tokens(est_partial_prune, enc)
             file_header_tokens = count_tokens(f"### {next_path}\n", enc)
-            remaining_for_lines = max_tokens - used_tokens - file_header_tokens - partial_prune_tokens
+            remaining_for_lines = (
+                max_tokens - used_tokens - file_header_tokens - partial_prune_tokens
+            )
 
             if remaining_for_lines > 0:
                 line_used = 0
@@ -378,7 +394,12 @@ def _incremental_prune(
                         break
                 if included_lines > 0:
                     partial_lines = included_lines
-                    estimated_total = used_tokens + file_header_tokens + line_used + partial_prune_tokens
+                    estimated_total = (
+                        used_tokens
+                        + file_header_tokens
+                        + line_used
+                        + partial_prune_tokens
+                    )
 
     # 5. Final exact token-budget verification and trim if needed
     best_text, exact_tokens = format_map_candidate(

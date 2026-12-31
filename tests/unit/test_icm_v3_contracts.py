@@ -78,7 +78,9 @@ def test_contract_registry_passes_and_has_expected_entries():
     def _norm(p: Path) -> str:
         return p.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    assert _norm(CONTRACTS_DIR / "icm_lite.md") == _norm(complexity_router.LITE_CONTRACT)
+    assert _norm(CONTRACTS_DIR / "icm_lite.md") == _norm(
+        complexity_router.LITE_CONTRACT
+    )
     assert _norm(CONTRACTS_DIR / "icm_v2.md") == _norm(complexity_router.V2_CONTRACT)
 
 
@@ -89,11 +91,18 @@ def test_verify_contract_registry_detects_tampered_sha_and_missing_file(tmp_path
 
     # CRLF normalization keeps verification green cross-platform
     v3_copy = copied_contracts / "icm_v3.md"
-    v3_copy.write_bytes(v3_copy.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
-    assert verify_contract_registry(reg_copy)[ICM_V3] == load_contract_registry(DEFAULT_CONTRACT_REGISTRY)[ICM_V3]["sha256"]
+    v3_copy.write_bytes(
+        v3_copy.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+    )
+    assert (
+        verify_contract_registry(reg_copy)[ICM_V3]
+        == load_contract_registry(DEFAULT_CONTRACT_REGISTRY)[ICM_V3]["sha256"]
+    )
 
     # Tampering contract markdown content fails verification
-    v3_copy.write_text(v3_copy.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
+    v3_copy.write_text(
+        v3_copy.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         verify_contract_registry(reg_copy)
 
@@ -117,23 +126,33 @@ def test_verify_contract_registry_catches_staged_plan_and_exec_tampering(tmp_pat
     copied_contracts = tmp_path / "contracts"
     shutil.copytree(CONTRACTS_DIR, copied_contracts)
     reg_copy = copied_contracts / "registry.json"
-    expected_staged = load_contract_registry(DEFAULT_CONTRACT_REGISTRY)[ICM_STAGED]["sha256"]
+    expected_staged = load_contract_registry(DEFAULT_CONTRACT_REGISTRY)[ICM_STAGED][
+        "sha256"
+    ]
 
     # CRLF normalization passes for both staged contract files
     plan_copy = copied_contracts / "icm_staged_plan.md"
     exec_copy = copied_contracts / "icm_staged_exec.md"
-    plan_copy.write_bytes(plan_copy.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
-    exec_copy.write_bytes(exec_copy.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8"))
+    plan_copy.write_bytes(
+        plan_copy.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+    )
+    exec_copy.write_bytes(
+        exec_copy.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+    )
     assert verify_contract_registry(reg_copy)[ICM_STAGED] == expected_staged
 
     # Tampering Phase 1 plan contract fails verification
-    plan_copy.write_text(plan_copy.read_text(encoding="utf-8") + "\n# tampered plan\n", encoding="utf-8")
+    plan_copy.write_text(
+        plan_copy.read_text(encoding="utf-8") + "\n# tampered plan\n", encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         verify_contract_registry(reg_copy)
 
     # Restore plan, tamper Phase 2 exec contract -> fails verification
     shutil.copy2(CONTRACTS_DIR / "icm_staged_plan.md", plan_copy)
-    exec_copy.write_text(exec_copy.read_text(encoding="utf-8") + "\n# tampered exec\n", encoding="utf-8")
+    exec_copy.write_text(
+        exec_copy.read_text(encoding="utf-8") + "\n# tampered exec\n", encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         verify_contract_registry(reg_copy)
 
@@ -160,13 +179,22 @@ def test_static_context_prefix_is_byte_identical_across_temp_copies(tmp_path):
         (copy_dir / "__pycache__").mkdir(exist_ok=True)
         (copy_dir / "__pycache__" / "ledger.cpython-314.pyc").write_bytes(b"\x00\x01")
         (copy_dir / ".pytest_cache").mkdir(exist_ok=True)
-        (copy_dir / ".pytest_cache" / "README.md").write_text("cache\n", encoding="utf-8")
+        (copy_dir / ".pytest_cache" / "README.md").write_text(
+            "cache\n", encoding="utf-8"
+        )
         (copy_dir / "temp.pyo").write_bytes(b"\x00")
 
-    prefix_a = build_static_context_prefix(copy_a, max_tokens=ICM_V3_REPO_MAP_MAX_TOKENS)
-    prefix_b = build_static_context_prefix(copy_b, max_tokens=ICM_V3_REPO_MAP_MAX_TOKENS)
+    prefix_a = build_static_context_prefix(
+        copy_a, max_tokens=ICM_V3_REPO_MAP_MAX_TOKENS
+    )
+    prefix_b = build_static_context_prefix(
+        copy_b, max_tokens=ICM_V3_REPO_MAP_MAX_TOKENS
+    )
 
-    assert hashlib.sha256(prefix_a.encode("utf-8")).hexdigest() == hashlib.sha256(prefix_b.encode("utf-8")).hexdigest()
+    assert (
+        hashlib.sha256(prefix_a.encode("utf-8")).hexdigest()
+        == hashlib.sha256(prefix_b.encode("utf-8")).hexdigest()
+    )
     assert str(copy_a) not in prefix_a
     assert str(copy_b) not in prefix_b
     assert "alpha_snapshot_01" not in prefix_a
@@ -174,7 +202,10 @@ def test_static_context_prefix_is_byte_identical_across_temp_copies(tmp_path):
 
     # Expected sections and ignore rules
     assert "### Workspace Files" in prefix_a
-    assert "- environment.json\n- ledger.py\n- models.py\n- rates.py\n- reconciler.py\n- tests/test_visible.py" in prefix_a
+    assert (
+        "- environment.json\n- ledger.py\n- models.py\n- rates.py\n- reconciler.py\n- tests/test_visible.py"
+        in prefix_a
+    )
     assert "INSTRUCTIONS.md" not in prefix_a
     assert "__pycache__" not in prefix_a
     assert ".pytest_cache" not in prefix_a
@@ -193,7 +224,9 @@ def test_static_context_prefix_test_runner_detection(tmp_path):
     ws_none = tmp_path / "none_ws"
     ws_none.mkdir()
     (ws_none / "app.py").write_text("def run():\n    return 1\n", encoding="utf-8")
-    assert "### Detected Test Runner\nnone detected" in build_static_context_prefix(ws_none)
+    assert "### Detected Test Runner\nnone detected" in build_static_context_prefix(
+        ws_none
+    )
 
     # unittest under tests/
     ws_unit = tmp_path / "unit_ws"
@@ -203,13 +236,21 @@ def test_static_context_prefix_test_runner_detection(tmp_path):
         "import unittest\n\nclass TestApp(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1, 1)\n",
         encoding="utf-8",
     )
-    assert "### Detected Test Runner\npython -m unittest discover -s tests" in build_static_context_prefix(ws_unit)
+    assert (
+        "### Detected Test Runner\npython -m unittest discover -s tests"
+        in build_static_context_prefix(ws_unit)
+    )
 
     # pyproject.toml with pytest overrides even without pytest import
     ws_pyp = tmp_path / "pyp_ws"
     ws_pyp.mkdir()
-    (ws_pyp / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = ['tests']\n", encoding="utf-8")
-    assert "### Detected Test Runner\npytest -q --tb=short" in build_static_context_prefix(ws_pyp)
+    (ws_pyp / "pyproject.toml").write_text(
+        "[tool.pytest.ini_options]\ntestpaths = ['tests']\n", encoding="utf-8"
+    )
+    assert (
+        "### Detected Test Runner\npytest -q --tb=short"
+        in build_static_context_prefix(ws_pyp)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -280,7 +321,16 @@ def test_auto_v3_three_tier_routing_and_ignored_artifacts(tmp_path):
 
 
 def test_explicit_v3_and_staged_modes_and_contract_metadata(tmp_path):
-    assert {"auto", "auto-v3", "icm", "icm-lite", "icm-v2", "icm-v3", "icm-staged", "baseline"}.issubset(MODES)
+    assert {
+        "auto",
+        "auto-v3",
+        "icm",
+        "icm-lite",
+        "icm-v2",
+        "icm-v3",
+        "icm-staged",
+        "baseline",
+    }.issubset(MODES)
     registry = load_contract_registry()
 
     assert resolve_mode("icm-v3", {}, tmp_path) == ICM_V3
@@ -304,7 +354,10 @@ def test_explicit_v3_and_staged_modes_and_contract_metadata(tmp_path):
 
     assert resolve_contract_metadata("baseline") == (None, None)
     assert resolve_contract_metadata(ICM_V3) == (ICM_V3, registry[ICM_V3]["sha256"])
-    assert resolve_contract_metadata(ICM_STAGED) == (ICM_STAGED, registry[ICM_STAGED]["sha256"])
+    assert resolve_contract_metadata(ICM_STAGED) == (
+        ICM_STAGED,
+        registry[ICM_STAGED]["sha256"],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -357,13 +410,23 @@ def test_build_mode_prompt_icm_v3_contains_rules_and_static_prefix(tmp_path):
         created_at="2026-11-22T00:00:00Z",
         task_contract={"task_id": "T-V3"},
         arms={
-            "baseline": runner.ArmConfig(arm="baseline", model="gemini-4-hydrogen-low", prompt=instructions),
-            ICM_V3: runner.ArmConfig(arm=ICM_V3, model="gemini-4-hydrogen-low", prompt=prompt),
+            "baseline": runner.ArmConfig(
+                arm="baseline", model="gemini-4-hydrogen-low", prompt=instructions
+            ),
+            ICM_V3: runner.ArmConfig(
+                arm=ICM_V3, model="gemini-4-hydrogen-low", prompt=prompt
+            ),
         },
     )
     val = runner.validate_manifest_configuration(manifest)
-    assert val["intentional_governance_diffs"][ICM_V3]["prompt_has_icm_scaffolding"] is True
-    assert val["intentional_governance_diffs"]["baseline"]["prompt_has_icm_scaffolding"] is False
+    assert (
+        val["intentional_governance_diffs"][ICM_V3]["prompt_has_icm_scaffolding"]
+        is True
+    )
+    assert (
+        val["intentional_governance_diffs"]["baseline"]["prompt_has_icm_scaffolding"]
+        is False
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -380,17 +443,27 @@ def test_build_mode_prompt_icm_v3_contains_rules_and_static_prefix(tmp_path):
         (["--arm", "baseline"], "baseline", None),
     ],
 )
-def test_run_benchmark_live_persists_contract_version_and_hash(tmp_path, monkeypatch, flag_pair, expected_arm, expected_contract):
+def test_run_benchmark_live_persists_contract_version_and_hash(
+    tmp_path, monkeypatch, flag_pair, expected_arm, expected_contract
+):
     evidence_dir = tmp_path / "evidence"
     db = tmp_path / "runs.db"
     monkeypatch.setattr(runner, "DEFAULT_EVIDENCE_DIR", evidence_dir)
     prepare_workspace = runner.WorkspaceManager.prepare_arm_workspace
 
     def prepare_in_tmp(**kwargs):
-        return prepare_workspace(**{**kwargs, "workspace_root": tmp_path / "workspaces"})
+        return prepare_workspace(
+            **{**kwargs, "workspace_root": tmp_path / "workspaces"}
+        )
 
-    monkeypatch.setattr(runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp)
-    monkeypatch.setattr(sys, "argv", ["runner.py", "--live-bench", "BENCH-018", "--db", str(db), *flag_pair])
+    monkeypatch.setattr(
+        runner.WorkspaceManager, "prepare_arm_workspace", prepare_in_tmp
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["runner.py", "--live-bench", "BENCH-018", "--db", str(db), *flag_pair],
+    )
     captured_prompts = []
 
     def fake_cli(cmd, **kwargs):
@@ -412,14 +485,18 @@ def test_run_benchmark_live_persists_contract_version_and_hash(tmp_path, monkeyp
     expected_hash = registry[expected_contract]["sha256"] if expected_contract else None
 
     with sqlite3.connect(db) as conn:
-        row = conn.execute("SELECT arm, contract_version, contract_hash FROM runs").fetchone()
+        row = conn.execute(
+            "SELECT arm, contract_version, contract_hash FROM runs"
+        ).fetchone()
     assert row == (expected_arm, expected_contract, expected_hash)
 
 
 def test_build_staged_prompts_shares_static_prefix_and_embeds_plan():
     ws = runner.WORKSPACE_ROOT / "benchmarks" / "BENCH-018" / "workspace"
     instructions = "Implement ledger reconciliation rounding rules."
-    compact_plan = "### Target Files\n- reconciler.py\n### Verify Command\npytest -q --tb=short"
+    compact_plan = (
+        "### Target Files\n- reconciler.py\n### Verify Command\npytest -q --tb=short"
+    )
 
     phase1_prompt, phase2_prompt = build_staged_prompts(
         instructions,
@@ -427,7 +504,9 @@ def test_build_staged_prompts_shares_static_prefix_and_embeds_plan():
         plan_text=compact_plan,
     )
 
-    static_prefix = build_static_context_prefix(ws, max_tokens=ICM_V3_REPO_MAP_MAX_TOKENS)
+    static_prefix = build_static_context_prefix(
+        ws, max_tokens=ICM_V3_REPO_MAP_MAX_TOKENS
+    )
     assert phase1_prompt.startswith(static_prefix)
     assert phase2_prompt.startswith(static_prefix)
     assert phase1_prompt.endswith("\n\n" + instructions)

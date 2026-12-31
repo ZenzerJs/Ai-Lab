@@ -43,7 +43,7 @@ export function SegmentedTabs<T extends string>({
 
   const handleKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
-    index: number,
+    index: number
   ) => {
     if (tabs.length === 0) return;
 

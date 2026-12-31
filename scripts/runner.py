@@ -38,7 +38,18 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -73,14 +84,18 @@ from complexity_router import (  # noqa: E402
 
 DEVIN_API_BASE_URL = "https://api.devin.ai"
 
-DEFAULT_FIXTURES_PATH = WORKSPACE_ROOT / "experiments" / "fixtures" / "mock_stream.ndjson"
+DEFAULT_FIXTURES_PATH = (
+    WORKSPACE_ROOT / "experiments" / "fixtures" / "mock_stream.ndjson"
+)
 DEFAULT_EVIDENCE_DIR = WORKSPACE_ROOT / "experiments" / "evidence"
 
 
 def extract_acus_consumed(session_payload: Mapping[str, Any]) -> Optional[float]:
     """Extract and validate `acus_consumed` from a Devin session API payload."""
     if not isinstance(session_payload, Mapping):
-        raise ValueError(f"Expected Devin session payload dict, got {type(session_payload).__name__}")
+        raise ValueError(
+            f"Expected Devin session payload dict, got {type(session_payload).__name__}"
+        )
     raw = session_payload.get("acus_consumed")
     if raw is None and isinstance(session_payload.get("usage"), Mapping):
         raw = session_payload["usage"].get("acus_consumed")
@@ -107,12 +122,16 @@ def fetch_devin_session_acus(
         raise ValueError("devin_id must be a non-empty string")
     resolved_org = str(org_id or os.environ.get("DEVIN_ORG_ID") or "").strip()
     if not resolved_org:
-        raise ValueError("org_id (or DEVIN_ORG_ID) is required to query Devin session telemetry")
+        raise ValueError(
+            "org_id (or DEVIN_ORG_ID) is required to query Devin session telemetry"
+        )
     resolved_key = str(api_key or os.environ.get("DEVIN_API_KEY") or "").strip()
     if not resolved_key:
         return None
 
-    api_root = str(base_url or os.environ.get("DEVIN_API_BASE_URL") or DEVIN_API_BASE_URL).rstrip("/")
+    api_root = str(
+        base_url or os.environ.get("DEVIN_API_BASE_URL") or DEVIN_API_BASE_URL
+    ).rstrip("/")
     url = (
         f"{api_root}/v3/organizations/{urllib.parse.quote(resolved_org, safe='')}"
         f"/sessions/{urllib.parse.quote(session_id, safe='')}"
@@ -130,10 +149,13 @@ def fetch_devin_session_acus(
     payload = json.loads(raw_body)
     return extract_acus_consumed(payload)
 
+
 SENSITIVE_ENV_PATTERNS = ("KEY", "TOKEN", "SECRET", "PASS", "CREDENTIAL", "AUTH")
 
 
-def sanitize_subprocess_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+def sanitize_subprocess_env(
+    base_env: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
     """Sanitize environment passed to untrusted subprocesses, stripping API keys and secrets (RUN-08)."""
     source = dict(base_env if base_env is not None else os.environ)
     safe_env = {}
@@ -163,8 +185,10 @@ def _safe_rmtree(path: Path) -> None:
 
     try:
         if sys.version_info >= (3, 12):
+
             def _onexc(func, p, exc):
                 _handle_readonly(func, p, None)
+
             shutil.rmtree(path, onexc=_onexc)
         else:
             shutil.rmtree(path, onerror=_handle_readonly)
@@ -176,33 +200,40 @@ def _safe_rmtree(path: Path) -> None:
 # Custom Exceptions
 # ---------------------------------------------------------------------------
 
+
 class ConfigurationMismatchError(ValueError):
     """Raised when unintentional model or configuration mismatches occur between arms (RUN-04)."""
+
     pass
 
 
 class EvaluatorTamperingError(RuntimeError):
     """Raised when an evaluator file's hash does not match its expected hash (RUN-10)."""
+
     pass
 
 
 class OfflineModeViolationError(RuntimeError):
     """Raised if any live provider or paid API call is attempted during offline execution (RUN-08)."""
+
     pass
 
 
 class NetworkAccessBlockedError(OfflineModeViolationError):
     """Raised when active network/socket access is attempted during offline execution (RUN-08)."""
+
     pass
 
 
 class TimeoutRunError(RuntimeError):
     """Raised when a run exceeds its allocated time budget (RUN-06)."""
+
     pass
 
 
 class InterruptedRunError(RuntimeError):
     """Raised when an execution is interrupted before completion (RUN-07)."""
+
     pass
 
 
@@ -210,21 +241,27 @@ class InterruptedRunError(RuntimeError):
 # Data Models: ArmConfig & RunManifest (RUN-04, RUN-05)
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class ArmConfig:
     """Configuration for a single experimental arm."""
+
     arm: str
     model: str
     prompt: str
-    model_settings: Dict[str, Any] = field(default_factory=lambda: {"temperature": 0.0, "top_p": 1.0})
+    model_settings: Dict[str, Any] = field(
+        default_factory=lambda: {"temperature": 0.0, "top_p": 1.0}
+    )
     governance_instructions: Optional[str] = None
     skills: List[str] = field(default_factory=list)
     subagents: List[str] = field(default_factory=list)
-    resource_budget: Dict[str, Any] = field(default_factory=lambda: {
-        "timeout_seconds": 600.0,
-        "max_cost_usd": 10.0,
-        "max_turns": 10,
-    })
+    resource_budget: Dict[str, Any] = field(
+        default_factory=lambda: {
+            "timeout_seconds": 600.0,
+            "max_cost_usd": 10.0,
+            "max_turns": 10,
+        }
+    )
     evidence_destinations: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -236,11 +273,16 @@ class ArmConfig:
             arm=data["arm"],
             model=data["model"],
             prompt=data["prompt"],
-            model_settings=data.get("model_settings", {"temperature": 0.0, "top_p": 1.0}),
+            model_settings=data.get(
+                "model_settings", {"temperature": 0.0, "top_p": 1.0}
+            ),
             governance_instructions=data.get("governance_instructions"),
             skills=list(data.get("skills") or []),
             subagents=list(data.get("subagents") or []),
-            resource_budget=data.get("resource_budget", {"timeout_seconds": 600.0, "max_cost_usd": 10.0, "max_turns": 10}),
+            resource_budget=data.get(
+                "resource_budget",
+                {"timeout_seconds": 600.0, "max_cost_usd": 10.0, "max_turns": 10},
+            ),
             evidence_destinations=data.get("evidence_destinations", {}),
         )
 
@@ -248,6 +290,7 @@ class ArmConfig:
 @dataclass
 class RunManifest:
     """Execution manifest linking task contract, arm configurations, and evidence destinations."""
+
     manifest_id: str
     task_id: str
     task_version: str
@@ -301,12 +344,16 @@ def validate_manifest_configuration(
     - RUN-05: Intentional governance differences are recorded while keeping task contract shared.
     """
     if not manifest.arms:
-        raise ConfigurationMismatchError("Manifest must contain at least one configured arm.")
+        raise ConfigurationMismatchError(
+            "Manifest must contain at least one configured arm."
+        )
 
     # 1. Verify shared task contract
     contract = manifest.task_contract
     if not contract or not contract.get("task_id"):
-        raise ConfigurationMismatchError("Manifest must define a shared task_contract with task_id.")
+        raise ConfigurationMismatchError(
+            "Manifest must define a shared task_contract with task_id."
+        )
 
     if contract.get("task_id") != manifest.task_id:
         raise ConfigurationMismatchError(
@@ -322,7 +369,9 @@ def validate_manifest_configuration(
     budget_mismatches = []
     for other_arm in arms_list[1:]:
         if other_arm.model != first_arm.model:
-            model_mismatches.append(f"Arm '{first_arm.arm}' ({first_arm.model}) vs Arm '{other_arm.arm}' ({other_arm.model})")
+            model_mismatches.append(
+                f"Arm '{first_arm.arm}' ({first_arm.model}) vs Arm '{other_arm.arm}' ({other_arm.model})"
+            )
         if other_arm.model_settings != first_arm.model_settings:
             settings_mismatches.append(
                 f"Arm '{first_arm.arm}' ({first_arm.model_settings}) vs Arm '{other_arm.arm}' ({other_arm.model_settings})"
@@ -337,7 +386,9 @@ def validate_manifest_configuration(
         manifest.metadata.get("allow_model_mismatch", False)
         or manifest.metadata.get("allow_config_mismatch", False)
     )
-    has_any_mismatch = bool(model_mismatches or settings_mismatches or budget_mismatches)
+    has_any_mismatch = bool(
+        model_mismatches or settings_mismatches or budget_mismatches
+    )
 
     if model_mismatches:
         if not allow_mismatch and not is_segregated and enforce_model_match:
@@ -346,13 +397,23 @@ def validate_manifest_configuration(
                 f"Set allow_model_mismatch=True or segregated=True if intentional."
             )
 
-    if settings_mismatches and enforce_model_match and not allow_mismatch and not is_segregated:
+    if (
+        settings_mismatches
+        and enforce_model_match
+        and not allow_mismatch
+        and not is_segregated
+    ):
         raise ConfigurationMismatchError(
             f"Unintentional model_settings mismatch rejected: {'; '.join(settings_mismatches)}. "
             f"Set allow_config_mismatch=True or segregated=True if intentional."
         )
 
-    if budget_mismatches and enforce_model_match and not allow_mismatch and not is_segregated:
+    if (
+        budget_mismatches
+        and enforce_model_match
+        and not allow_mismatch
+        and not is_segregated
+    ):
         raise ConfigurationMismatchError(
             f"Unintentional resource_budget mismatch rejected: {'; '.join(budget_mismatches)}. "
             f"Set allow_config_mismatch=True or segregated=True if intentional."
@@ -476,7 +537,9 @@ def _count_touched_ast_symbols(old: Optional[Path], new: Optional[Path]) -> int:
     new_lines = new_src.splitlines()
     changed_old: Set[int] = set()
     changed_new: Set[int] = set()
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old_lines, new_lines).get_opcodes():
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines
+    ).get_opcodes():
         if tag in ("replace", "delete"):
             changed_old.update(range(i1 + 1, i2 + 1))
         if tag in ("replace", "insert"):
@@ -502,7 +565,9 @@ def _count_touched_ast_symbols(old: Optional[Path], new: Optional[Path]) -> int:
     return abs(new_count - old_count)
 
 
-def scope_telemetry(workspace_dir: Path, snapshot_dir: Path, metadata: Mapping[str, Any]) -> Dict[str, Any]:
+def scope_telemetry(
+    workspace_dir: Path, snapshot_dir: Path, metadata: Mapping[str, Any]
+) -> Dict[str, Any]:
     """Compare a post-run workspace to its snapshot and flag scope drift.
 
     Returns the files the run actually touched, total added/removed lines, and a
@@ -522,18 +587,30 @@ def scope_telemetry(workspace_dir: Path, snapshot_dir: Path, metadata: Mapping[s
             kind = "removed"
         else:
             kind = "modified"
-        touched[rel] = {"kind": kind, "lines": (len(new.read_text(encoding="utf-8", errors="replace").splitlines()) if old is None else len(old.read_text(encoding="utf-8", errors="replace").splitlines()) if new is None else _count_changed_lines(old, new))}
+        touched[rel] = {
+            "kind": kind,
+            "lines": (
+                len(new.read_text(encoding="utf-8", errors="replace").splitlines())
+                if old is None
+                else len(old.read_text(encoding="utf-8", errors="replace").splitlines())
+                if new is None
+                else _count_changed_lines(old, new)
+            ),
+        }
     declared = metadata.get("target_files")
-    declared_set = {
-        Path(os.path.normpath(f)).as_posix()
-        for f in declared
-        if isinstance(f, str) and f.strip()
-    } if isinstance(declared, list) else set()
+    declared_set = (
+        {
+            Path(os.path.normpath(f)).as_posix()
+            for f in declared
+            if isinstance(f, str) and f.strip()
+        }
+        if isinstance(declared, list)
+        else set()
+    )
     scope_mismatch = set(touched) != declared_set if declared_set else bool(touched)
     lines_touched = sum(entry["lines"] for entry in touched.values())
     ast_symbols_touched = sum(
-        _count_touched_ast_symbols(before.get(rel), after.get(rel))
-        for rel in touched
+        _count_touched_ast_symbols(before.get(rel), after.get(rel)) for rel in touched
     )
 
     declared_scope = {
@@ -565,6 +642,7 @@ class DisposableWorkspace:
     - Writes inside this workspace do NOT affect other workspaces or the source checkout.
     - Cleanup removes ONLY this disposable directory, never running git clean/checkout on host.
     """
+
     def __init__(self, path: Path, arm: str, snapshot_dir: Path, run_id: str):
         self.path = path.resolve()
         self.arm = arm
@@ -604,14 +682,18 @@ class DisposableWorkspace:
         if not self.path.exists():
             raise FileNotFoundError(f"Workspace directory not found: {self.path}")
         if not self._is_safe_host_target():
-            raise RuntimeError(f"Refusing to capture backup for unsafe host path: {self.path}")
+            raise RuntimeError(
+                f"Refusing to capture backup for unsafe host path: {self.path}"
+            )
         bdir = self.backup_dir
         if bdir.exists():
             _safe_rmtree(bdir)
         shutil.copytree(
             self.path,
             bdir,
-            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc", "*.pyo", ".git"),
+            ignore=shutil.ignore_patterns(
+                "__pycache__", ".pytest_cache", "*.pyc", "*.pyo", ".git"
+            ),
             dirs_exist_ok=True,
         )
         return bdir
@@ -643,7 +725,9 @@ class DisposableWorkspace:
         shutil.copytree(
             bdir,
             self.path,
-            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc", "*.pyo", ".git"),
+            ignore=shutil.ignore_patterns(
+                "__pycache__", ".pytest_cache", "*.pyc", "*.pyo", ".git"
+            ),
             dirs_exist_ok=True,
         )
         return self.snapshot_tree_hash()
@@ -732,10 +816,13 @@ def _pid_alive(pid: int) -> bool:
         return False
     if os.name == "nt":
         import ctypes
+
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         STILL_ACTIVE = 259
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        handle = kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid)
+        )
         if not handle:
             # ERROR_ACCESS_DENIED (5) means the process exists under another token.
             return ctypes.get_last_error() == 5
@@ -769,7 +856,9 @@ def _init_workspace_git(ws_dir: Path) -> None:
     caller's environment cannot redirect the snapshot commit into the host repo.
     """
     if shutil.which("git") is None:
-        warnings.warn("git executable not found; skipping disposable workspace .git initialization")
+        warnings.warn(
+            "git executable not found; skipping disposable workspace .git initialization"
+        )
         return
     git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     git_env.update(WORKSPACE_GIT_ENV)
@@ -848,7 +937,9 @@ class WorkspaceManager:
             )
             _validate_identifier(canonical_label, "task_id")
 
-        ws_name = f"{canonical_label}_{arm}" if canonical_workspace else f"{run_id}_{arm}"
+        ws_name = (
+            f"{canonical_label}_{arm}" if canonical_workspace else f"{run_id}_{arm}"
+        )
         ws_dir = (base_temp / ws_name).resolve()
 
         # Enforce strict path containment within base_temp (pure path math — no
@@ -892,13 +983,19 @@ class WorkspaceManager:
             )
 
         if ws_dir == base_temp:
-            raise ValueError(f"Workspace path cannot be the root directory '{base_temp}'")
+            raise ValueError(
+                f"Workspace path cannot be the root directory '{base_temp}'"
+            )
 
         # Refuse to delete existing directory unless ownership is established
         if ws_dir.exists():
             external_marker = base_temp / f".ai_lab_marker_{ws_dir.name}.json"
             internal_marker = ws_dir / DISPOSABLE_MARKER
-            marker = external_marker if external_marker.exists() else (internal_marker if internal_marker.exists() else None)
+            marker = (
+                external_marker
+                if external_marker.exists()
+                else (internal_marker if internal_marker.exists() else None)
+            )
             if not marker:
                 raise RuntimeError(
                     f"Refusing to delete existing directory '{ws_dir}': missing ownership marker."
@@ -1002,9 +1099,11 @@ class WorkspaceManager:
 # Protected Evaluators & Hash Verification (RUN-09, RUN-10)
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class VerificationResult:
     """Outcome of grading by a protected evaluator."""
+
     verification_status: str  # 'passed', 'failed', 'evaluator_error', 'not_run'
     passed: bool
     reasons: List[str] = field(default_factory=list)
@@ -1021,6 +1120,7 @@ class ProtectedEvaluator:
     separation and tamper detection via SHA-256 verification, but does not provide
     OS-level filesystem sandboxing if an agent process has broad host filesystem access.
     """
+
     def __init__(
         self,
         evaluator_path: Path,
@@ -1032,7 +1132,9 @@ class ProtectedEvaluator:
         self.test_callable = test_callable
 
         if not self.evaluator_path.exists():
-            raise FileNotFoundError(f"Protected evaluator file not found: {self.evaluator_path}")
+            raise FileNotFoundError(
+                f"Protected evaluator file not found: {self.evaluator_path}"
+            )
 
         if self.expected_hash is None:
             self.expected_hash = self.compute_hash()
@@ -1049,7 +1151,11 @@ class ProtectedEvaluator:
         for p in sorted(self.evaluator_path.rglob("*")):
             if p.is_file():
                 parts = p.parts
-                if "__pycache__" in parts or ".pytest_cache" in parts or p.suffix in (".pyc", ".pyo"):
+                if (
+                    "__pycache__" in parts
+                    or ".pytest_cache" in parts
+                    or p.suffix in (".pyc", ".pyo")
+                ):
                     continue
                 rel = p.relative_to(self.evaluator_path).as_posix().encode("utf-8")
                 h.update(rel)
@@ -1059,7 +1165,7 @@ class ProtectedEvaluator:
     def verify_hash(self) -> Tuple[bool, str]:
         """Verify actual hash against expected hash (RUN-10)."""
         actual = self.compute_hash()
-        is_valid = (actual.lower() == (self.expected_hash or "").lower())
+        is_valid = actual.lower() == (self.expected_hash or "").lower()
         return is_valid, actual
 
     def evaluate_workspace(self, workspace_path: Path) -> VerificationResult:
@@ -1136,12 +1242,15 @@ class ProtectedEvaluator:
                     return VerificationResult(
                         verification_status="evaluator_error",
                         passed=False,
-                        reasons=["evaluator_hash_mismatch", "evaluator_tampered_during_execution"],
+                        reasons=[
+                            "evaluator_hash_mismatch",
+                            "evaluator_tampered_during_execution",
+                        ],
                         evaluator_hash=post_hash,
                         output=f"Evaluator tampering detected during execution! Expected hash {self.expected_hash}, got {post_hash}",
                     )
 
-                passed = (res.returncode == 0)
+                passed = res.returncode == 0
                 status = "passed" if passed else "failed"
                 reasons = [] if passed else ["test_failure"]
                 out = res.stdout + ("\n" + res.stderr if res.stderr else "")
@@ -1188,9 +1297,11 @@ class ProtectedEvaluator:
 # Offline & Fixture Execution Adapter (RUN-08)
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class ExecutionResult:
     """Outcome of an arm execution step."""
+
     execution_status: str  # 'completed', 'timed_out', 'interrupted', 'failed'
     duration_seconds: float
     num_turns: int
@@ -1237,6 +1348,7 @@ class OfflineExecutionAdapter:
     Replays fixture telemetry streams and provides process-level socket interception to guard
     against outbound network calls (note: does not provide OS-level container sandboxing).
     """
+
     def __init__(self, fixtures_path: Optional[Path] = None):
         self.fixtures_path = fixtures_path or DEFAULT_FIXTURES_PATH
         self.provider_invocations_count = 0
@@ -1273,8 +1385,17 @@ class OfflineExecutionAdapter:
                     execution_status="timed_out",
                     duration_seconds=timeout_seconds,
                     num_turns=1,
-                    usage={"input_tokens": 1500, "output_tokens": 200, "thinking_tokens": 0, "cache_read_tokens": 500, "total_tokens": 2200},
-                    partial_events=['{"event": "start"}', '{"event": "turn_1", "usage": {"input_tokens": 1500, "output_tokens": 200}}'],
+                    usage={
+                        "input_tokens": 1500,
+                        "output_tokens": 200,
+                        "thinking_tokens": 0,
+                        "cache_read_tokens": 500,
+                        "total_tokens": 2200,
+                    },
+                    partial_events=[
+                        '{"event": "start"}',
+                        '{"event": "turn_1", "usage": {"input_tokens": 1500, "output_tokens": 200}}',
+                    ],
                     error_message="Simulated run timeout exceeded.",
                 )
 
@@ -1283,7 +1404,13 @@ class OfflineExecutionAdapter:
                     execution_status="interrupted",
                     duration_seconds=2.5,
                     num_turns=1,
-                    usage={"input_tokens": 1000, "output_tokens": 100, "thinking_tokens": 0, "cache_read_tokens": 200, "total_tokens": 1300},
+                    usage={
+                        "input_tokens": 1000,
+                        "output_tokens": 100,
+                        "thinking_tokens": 0,
+                        "cache_read_tokens": 200,
+                        "total_tokens": 1300,
+                    },
                     partial_events=['{"event": "start"}', '{"event": "interrupted"}'],
                     error_message="Simulated execution interrupted.",
                 )
@@ -1293,8 +1420,17 @@ class OfflineExecutionAdapter:
                     execution_status="failed",
                     duration_seconds=1.0,
                     num_turns=1,
-                    usage={"input_tokens": 500, "output_tokens": 50, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 550},
-                    partial_events=['{"event": "start"}', '{"event": "error", "message": "Simulated agent process failure."}'],
+                    usage={
+                        "input_tokens": 500,
+                        "output_tokens": 50,
+                        "thinking_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "total_tokens": 550,
+                    },
+                    partial_events=[
+                        '{"event": "start"}',
+                        '{"event": "error", "message": "Simulated agent process failure."}',
+                    ],
                     error_message="Simulated agent process failure.",
                 )
 
@@ -1308,7 +1444,11 @@ class OfflineExecutionAdapter:
                         continue
                     try:
                         ev = json.loads(l_str)
-                        if ev.get("task_id") == task_id and ev.get("arm") == arm and ev.get("run_index", 1) == run_index:
+                        if (
+                            ev.get("task_id") == task_id
+                            and ev.get("arm") == arm
+                            and ev.get("run_index", 1) == run_index
+                        ):
                             events.append(l_str)
                     except Exception:
                         continue
@@ -1326,16 +1466,31 @@ class OfflineExecutionAdapter:
 
             # Default synthetic fixture event if task not in mock_stream
             default_events = [
-                json.dumps({"event": "start", "task_id": task_id, "arm": arm, "run_index": run_index}),
-                json.dumps({
-                    "event": "run_complete",
-                    "task_id": task_id,
-                    "arm": arm,
-                    "run_index": run_index,
-                    "usage": {"input_tokens": 25000, "output_tokens": 1200, "thinking_tokens": 100, "cache_read_tokens": 5000, "total_tokens": 31300},
-                    "num_turns": 3,
-                    "duration_seconds": 12.0,
-                }),
+                json.dumps(
+                    {
+                        "event": "start",
+                        "task_id": task_id,
+                        "arm": arm,
+                        "run_index": run_index,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "run_complete",
+                        "task_id": task_id,
+                        "arm": arm,
+                        "run_index": run_index,
+                        "usage": {
+                            "input_tokens": 25000,
+                            "output_tokens": 1200,
+                            "thinking_tokens": 100,
+                            "cache_read_tokens": 5000,
+                            "total_tokens": 31300,
+                        },
+                        "num_turns": 3,
+                        "duration_seconds": 12.0,
+                    }
+                ),
             ]
             parsed = ledger.validate_and_parse_telemetry(default_events)
             return ExecutionResult(
@@ -1351,6 +1506,7 @@ class OfflineExecutionAdapter:
 # ---------------------------------------------------------------------------
 # Manual Preparation & Import Adapter (RUN-11)
 # ---------------------------------------------------------------------------
+
 
 class ManualExecutionAdapter:
     """
@@ -1440,7 +1596,10 @@ class ManualExecutionAdapter:
             for r in verif.reasons:
                 if r not in exclusion_reasons:
                     exclusion_reasons.append(r)
-        if verif.verification_status == "evaluator_error" and "evaluator_error" not in exclusion_reasons:
+        if (
+            verif.verification_status == "evaluator_error"
+            and "evaluator_error" not in exclusion_reasons
+        ):
             exclusion_reasons.append("evaluator_error")
 
         run_id = ledger.record_run(
@@ -1481,6 +1640,7 @@ class ManualExecutionAdapter:
 # ---------------------------------------------------------------------------
 # Lifecycle Execution & Interruption/Resume Protocol (RUN-06, RUN-07)
 # ---------------------------------------------------------------------------
+
 
 def _persist_run_lifecycle_events(
     conn: sqlite3.Connection,
@@ -1570,7 +1730,9 @@ def _persist_run_lifecycle_events(
                 "run_id": run_id,
                 "seq": seq,
                 "phase": "scope",
-                "status": "scope_mismatch" if scope.get("scope_mismatch") else "scope_ok",
+                "status": "scope_mismatch"
+                if scope.get("scope_mismatch")
+                else "scope_ok",
                 "target_path": json.dumps(
                     {
                         "files_touched": scope.get("files_touched"),
@@ -1650,7 +1812,13 @@ def execute_run_with_lifecycle(
     tool_metrics = (
         ledger.extract_ndjson_tool_metrics(exec_res.partial_events)
         if exec_res.partial_events
-        else {"tool_calls_count": None, "tool_errors_count": None, "max_consecutive_tool_streak": None, "loop_detected": None, "events": []}
+        else {
+            "tool_calls_count": None,
+            "tool_errors_count": None,
+            "max_consecutive_tool_streak": None,
+            "loop_detected": None,
+            "events": [],
+        }
     )
 
     exclusion_reasons: List[str] = []
@@ -1668,7 +1836,11 @@ def execute_run_with_lifecycle(
         ev_hash = actual_hash
         if not is_valid:
             verif_status = "evaluator_error"
-            for r in ["evaluator_hash_mismatch", "evaluator_tampered", "evaluator_error"]:
+            for r in [
+                "evaluator_hash_mismatch",
+                "evaluator_tampered",
+                "evaluator_error",
+            ]:
                 if r not in exclusion_reasons:
                     exclusion_reasons.append(r)
             verif = VerificationResult(
@@ -1740,9 +1912,15 @@ def execute_run_with_lifecycle(
             verification_status=verif_status,
             manifest_id=manifest.manifest_id,
             evaluator_hash=ev_hash,
-            tool_calls_count=tool_metrics["tool_calls_count"] if has_tool_events else None,
-            tool_errors_count=tool_metrics["tool_errors_count"] if has_tool_events else None,
-            max_consecutive_tool_streak=tool_metrics["max_consecutive_tool_streak"] if has_tool_events else None,
+            tool_calls_count=tool_metrics["tool_calls_count"]
+            if has_tool_events
+            else None,
+            tool_errors_count=tool_metrics["tool_errors_count"]
+            if has_tool_events
+            else None,
+            max_consecutive_tool_streak=tool_metrics["max_consecutive_tool_streak"]
+            if has_tool_events
+            else None,
             loop_detected=tool_metrics["loop_detected"] if has_tool_events else None,
             db_path=db_path,
             conn=active_conn,
@@ -1808,7 +1986,9 @@ def resume_interrupted_run(
         )
         orig_row = cursor.fetchone()
         if not orig_row:
-            raise RuntimeError(f"Cannot resume: original run attempt {original_run_index} not found.")
+            raise RuntimeError(
+                f"Cannot resume: original run attempt {original_run_index} not found."
+            )
 
         orig_dict = dict(orig_row)
         if orig_dict.get("execution_status") != "interrupted":
@@ -1840,7 +2020,9 @@ def resume_interrupted_run(
             "SELECT execution_status FROM runs WHERE id = ?",
             (orig_dict["id"],),
         )
-        assert cursor.fetchone()[0] == "interrupted", "Original interrupted run status was corrupted!"
+        assert cursor.fetchone()[0] == "interrupted", (
+            "Original interrupted run status was corrupted!"
+        )
 
         return {
             "original_run_id": orig_dict["id"],
@@ -1857,6 +2039,7 @@ def resume_interrupted_run(
 # ---------------------------------------------------------------------------
 # Fixture-Only End-to-End Smoke Workflow
 # ---------------------------------------------------------------------------
+
 
 def run_fixture_smoke_flow(
     db_path: Optional[Path] = None,
@@ -1891,14 +2074,19 @@ def run_fixture_smoke_flow(
         # 1. Pinned Task Snapshot
         snapshot_dir = tmp_root / "task_snapshot"
         snapshot_dir.mkdir(parents=True, exist_ok=True)
-        (snapshot_dir / "solution.py").write_text("def add(a, b): return a + b\n", encoding="utf-8")
-        (snapshot_dir / "README.md").write_text("# Add Task\nImplement add(a, b).\n", encoding="utf-8")
+        (snapshot_dir / "solution.py").write_text(
+            "def add(a, b): return a + b\n", encoding="utf-8"
+        )
+        (snapshot_dir / "README.md").write_text(
+            "# Add Task\nImplement add(a, b).\n", encoding="utf-8"
+        )
 
         # 2. Protected Evaluator (outside workspace)
         evaluator_dir = tmp_root / "evaluator"
         evaluator_dir.mkdir(parents=True, exist_ok=True)
         evaluator_script = evaluator_dir / "test_eval.py"
-        evaluator_script.write_text("""
+        evaluator_script.write_text(
+            """
 import sys
 from pathlib import Path
 import solution
@@ -1906,7 +2094,9 @@ import solution
 assert solution.add(2, 3) == 5, "Failed 2+3"
 assert solution.add(-1, 1) == 0, "Failed -1+1"
 print("ALL TESTS PASSED")
-""", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
         evaluator = ProtectedEvaluator(evaluator_script)
 
         # 3. Build Manifest (RUN-04, RUN-05)
@@ -1952,9 +2142,15 @@ print("ALL TESTS PASSED")
             assert (ws_icm.path / "solution.py").exists()
 
             # Write in arm A, assert arm B and snapshot unchanged (RUN-02)
-            (ws_base.path / "solution.py").write_text("def add(a, b): return a + b + 0\n", encoding="utf-8")
-            assert (ws_icm.path / "solution.py").read_text(encoding="utf-8") == "def add(a, b): return a + b\n"
-            assert (snapshot_dir / "solution.py").read_text(encoding="utf-8") == "def add(a, b): return a + b\n"
+            (ws_base.path / "solution.py").write_text(
+                "def add(a, b): return a + b + 0\n", encoding="utf-8"
+            )
+            assert (ws_icm.path / "solution.py").read_text(
+                encoding="utf-8"
+            ) == "def add(a, b): return a + b\n"
+            assert (snapshot_dir / "solution.py").read_text(
+                encoding="utf-8"
+            ) == "def add(a, b): return a + b\n"
 
             # 5. Offline Execution (RUN-08)
             adapter = OfflineExecutionAdapter()
@@ -2010,7 +2206,10 @@ print("ALL TESTS PASSED")
 # Live Benchmark Adapter (LiveAgyAdapter / run_benchmark_live)
 # ---------------------------------------------------------------------------
 
-def _build_live_prompt(instructions_text: str, arm: str, workspace: Optional[Path] = None) -> str:
+
+def _build_live_prompt(
+    instructions_text: str, arm: str, workspace: Optional[Path] = None
+) -> str:
     """Build baseline, ICM v2/v3/lite, or 4-stage ICM contract prompt with exact INSTRUCTIONS.md appended."""
     arm_lower = arm.lower()
     if arm_lower == "baseline":
@@ -2027,7 +2226,9 @@ def _build_live_prompt(instructions_text: str, arm: str, workspace: Optional[Pat
     )
 
 
-def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Optional[int]]]:
+def _extract_partial_step_usage(
+    lines: Sequence[Any],
+) -> Optional[Dict[str, Optional[int]]]:
     """Sum per-step agent_response usages when a live stream lacks a final result event."""
     steps: Dict[Any, Dict[str, Any]] = {}
     for raw in lines:
@@ -2044,7 +2245,9 @@ def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Opti
             if not isinstance(ev, dict):
                 continue
         if ev.get("event") == "step_update":
-            su = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
+            su = (
+                ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
+            )
             idx = su.get("step_index")
             if idx is not None:
                 steps[idx] = su
@@ -2056,8 +2259,12 @@ def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Opti
     ]
     if not ar_usages:
         return None
-    inp = sum(int(u["input_tokens"]) for u in ar_usages if u.get("input_tokens") is not None)
-    out = sum(int(u["output_tokens"]) for u in ar_usages if u.get("output_tokens") is not None)
+    inp = sum(
+        int(u["input_tokens"]) for u in ar_usages if u.get("input_tokens") is not None
+    )
+    out = sum(
+        int(u["output_tokens"]) for u in ar_usages if u.get("output_tokens") is not None
+    )
     think = sum(int(u.get("thinking_tokens") or 0) for u in ar_usages)
     cache = sum(int(u.get("cache_read_tokens") or 0) for u in ar_usages)
     return {
@@ -2071,7 +2278,15 @@ def _extract_partial_step_usage(lines: Sequence[Any]) -> Optional[Dict[str, Opti
 
 MAX_PHASE1_PLAN_CHARS = 12000
 
-_QUOTA_SIGNALS = ("quota", "resource_exhausted", "rate limit", "rate_limit", "429", "exhausted", "capacity")
+_QUOTA_SIGNALS = (
+    "quota",
+    "resource_exhausted",
+    "rate limit",
+    "rate_limit",
+    "429",
+    "exhausted",
+    "capacity",
+)
 _INFRA_ERROR_SIGNALS = (
     "failed to start conversation",
     "empty conversation id",
@@ -2126,29 +2341,58 @@ def _resolve_gemini_node_argv(cmd_bin: str) -> List[str]:
 
 
 def _build_cli_command(
-    cmd_bin: str, prompt: str, workspace_path: Path, model: str, timeout_seconds: int,
+    cmd_bin: str,
+    prompt: str,
+    workspace_path: Path,
+    model: str,
+    timeout_seconds: int,
 ) -> List[str]:
     """Build invocation arguments for legacy agy, OpenAI Codex, and Google Gemini CLIs."""
     if _is_codex_cli(cmd_bin):
         effort = os.environ.get("AI_LAB_CODEX_REASONING_EFFORT")
-        overrides = ["-c", f"model_reasoning_effort={json.dumps(effort)}"] if effort else []
+        overrides = (
+            ["-c", f"model_reasoning_effort={json.dumps(effort)}"] if effort else []
+        )
         return [
-            cmd_bin, "exec", "--json", "--skip-git-repo-check", "--cd", str(workspace_path),
-            "--add-dir", str(workspace_path),
-            "--sandbox", "workspace-write", "--model", model, "--ephemeral", *overrides, prompt,
+            cmd_bin,
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "--cd",
+            str(workspace_path),
+            "--add-dir",
+            str(workspace_path),
+            "--sandbox",
+            "workspace-write",
+            "--model",
+            model,
+            "--ephemeral",
+            *overrides,
+            prompt,
         ]
     if _is_gemini_cli(cmd_bin):
         return [
             *_resolve_gemini_node_argv(cmd_bin),
-            "--output-format", "stream-json",
-            "--model", model,
+            "--output-format",
+            "stream-json",
+            "--model",
+            model,
             "--yolo",
             "--skip-trust",
-            "-p", "",
+            "-p",
+            "",
         ]
     return [
-        cmd_bin, "-p", prompt, "--output-format", "stream-json", "--model", model,
-        "--dangerously-skip-permissions", "--print-timeout", f"{int(timeout_seconds)}s",
+        cmd_bin,
+        "-p",
+        prompt,
+        "--output-format",
+        "stream-json",
+        "--model",
+        model,
+        "--dangerously-skip-permissions",
+        "--print-timeout",
+        f"{int(timeout_seconds)}s",
     ]
 
 
@@ -2189,17 +2433,27 @@ def _normalize_codex_events(lines: Sequence[Any]) -> List[Dict[str, Any]]:
                 "thinking_tokens": usage.get("reasoning_output_tokens"),
             }
             # OpenAI pricing uses cache_read_tokens as a subset of input_tokens.
-            normalized.append({"type": "turn", "turn": turn_number, "usage": mapped_usage})
+            normalized.append(
+                {"type": "turn", "turn": turn_number, "usage": mapped_usage}
+            )
             final_usage = mapped_usage
     if final_usage is not None:
-        normalized.append({
-            "type": "run_complete", "usage": final_usage, "num_turns": turn_number,
-        })
+        normalized.append(
+            {
+                "type": "run_complete",
+                "usage": final_usage,
+                "num_turns": turn_number,
+            }
+        )
     return normalized
 
 
 def _nonnegative_counter(value: Any) -> Optional[int]:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else None
+    )
 
 
 def _gemini_stats_usage(stats: Dict[str, Any]) -> Dict[str, Optional[int]]:
@@ -2208,7 +2462,11 @@ def _gemini_stats_usage(stats: Dict[str, Any]) -> Dict[str, Optional[int]]:
     if "input" in stats:
         fresh = _nonnegative_counter(stats.get("input"))
     else:
-        fresh = prompt - cached if prompt is not None and cached is not None and cached <= prompt else None
+        fresh = (
+            prompt - cached
+            if prompt is not None and cached is not None and cached <= prompt
+            else None
+        )
     output = _nonnegative_counter(stats.get("output_tokens"))
     total = _nonnegative_counter(stats.get("total_tokens"))
     # Zero reasoning is an observed residual, not a default for missing data.
@@ -2217,8 +2475,11 @@ def _gemini_stats_usage(stats: Dict[str, Any]) -> Dict[str, Optional[int]]:
         if fresh + cached == prompt and total >= prompt + output:
             thinking = total - prompt - output
     return {
-        "input_tokens": fresh, "output_tokens": output, "cache_read_tokens": cached,
-        "thinking_tokens": thinking, "total_tokens": total,
+        "input_tokens": fresh,
+        "output_tokens": output,
+        "cache_read_tokens": cached,
+        "thinking_tokens": thinking,
+        "total_tokens": total,
     }
 
 
@@ -2240,7 +2501,9 @@ def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
         ev_type = event.get("type")
         if ev_type == "tool_use":
             tool_use_count += 1
-        elif ev_type == "message" and str(event.get("role") or "").lower() == "assistant":
+        elif (
+            ev_type == "message" and str(event.get("role") or "").lower() == "assistant"
+        ):
             if not event.get("delta"):
                 assistant_turns += 1
         elif ev_type == "result":
@@ -2250,16 +2513,24 @@ def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
             usage = _gemini_stats_usage(stats)
             if usage["input_tokens"] is None and usage["output_tokens"] is None:
                 continue
-            num_turns = max(1, tool_use_count + 1 if tool_use_count > 0 else max(1, assistant_turns))
+            num_turns = max(
+                1, tool_use_count + 1 if tool_use_count > 0 else max(1, assistant_turns)
+            )
             raw_duration_ms = stats.get("duration_ms")
             if ledger._is_numeric_nonbool(raw_duration_ms) and raw_duration_ms >= 0:
                 duration_seconds = round(float(raw_duration_ms) / 1000.0, 3)
             else:
                 duration_seconds = 0.0
-            final_events.append(json.dumps({
-                "type": "run_complete", "usage": usage, "num_turns": num_turns,
-                "duration_seconds": duration_seconds,
-            }))
+            final_events.append(
+                json.dumps(
+                    {
+                        "type": "run_complete",
+                        "usage": usage,
+                        "num_turns": num_turns,
+                        "duration_seconds": duration_seconds,
+                    }
+                )
+            )
     return final_events
 
 
@@ -2274,16 +2545,42 @@ def _gemini_terminal_conflict(events: Sequence[Dict[str, Any]]) -> bool:
         stats = event.get("stats")
         if event.get("type") != "result" or not isinstance(stats, dict):
             continue
-        for counter_name in ("input", "input_tokens", "cached", "output_tokens", "total_tokens"):
-            if counter_name in stats and stats[counter_name] is not None and _nonnegative_counter(stats[counter_name]) is None:
+        for counter_name in (
+            "input",
+            "input_tokens",
+            "cached",
+            "output_tokens",
+            "total_tokens",
+        ):
+            if (
+                counter_name in stats
+                and stats[counter_name] is not None
+                and _nonnegative_counter(stats[counter_name]) is None
+            ):
                 return True
-        fresh, cached, prompt = (_nonnegative_counter(stats.get(k)) for k in ("input", "cached", "input_tokens"))
-        output, total = (_nonnegative_counter(stats.get(k)) for k in ("output_tokens", "total_tokens"))
+        fresh, cached, prompt = (
+            _nonnegative_counter(stats.get(k))
+            for k in ("input", "cached", "input_tokens")
+        )
+        output, total = (
+            _nonnegative_counter(stats.get(k))
+            for k in ("output_tokens", "total_tokens")
+        )
         if prompt is not None and cached is not None and cached > prompt:
             return True
-        if fresh is not None and cached is not None and prompt is not None and fresh + cached != prompt:
+        if (
+            fresh is not None
+            and cached is not None
+            and prompt is not None
+            and fresh + cached != prompt
+        ):
             return True
-        if total is not None and prompt is not None and output is not None and total < prompt + output:
+        if (
+            total is not None
+            and prompt is not None
+            and output is not None
+            and total < prompt + output
+        ):
             return True
     return False
 
@@ -2332,22 +2629,41 @@ def _codex_terminal_complete(events: Sequence[Dict[str, Any]]) -> bool:
             if inp is None or cache is None or out is None or cache > inp:
                 return False
             thinking = _nonnegative_counter(usage.get("reasoning_output_tokens"))
-            if "reasoning_output_tokens" in usage and (thinking is None or thinking > out):
+            if "reasoning_output_tokens" in usage and (
+                thinking is None or thinking > out
+            ):
                 return False
             values = (inp, cache, out)
-            if previous is not None and any(new < old for new, old in zip(values, previous)):
+            if previous is not None and any(
+                new < old for new, old in zip(values, previous)
+            ):
                 return False
             previous = values
             completed += 1
     return completed > 0 and not open_turn
 
 
-_TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+_TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "thinking_tokens",
+    "total_tokens",
+)
 
 
-def _generic_event_parts(event: Dict[str, Any]) -> Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]:
+def _generic_event_parts(
+    event: Dict[str, Any],
+) -> Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]:
     kind = str(event.get("type") or event.get("event") or "").lower()
-    nested = next((event[key] for key in ("result", "step_update", "init") if isinstance(event.get(key), dict)), None)
+    nested = next(
+        (
+            event[key]
+            for key in ("result", "step_update", "init")
+            if isinstance(event.get(key), dict)
+        ),
+        None,
+    )
     payload = nested if nested is not None else event
     usage = payload.get("usage")
     if not isinstance(usage, dict):
@@ -2369,27 +2685,45 @@ def _generic_terminal_state(events: Sequence[Dict[str, Any]]) -> Tuple[bool, boo
     seen_terminal = False
     for event in events:
         kind, payload, usage = _generic_event_parts(event)
-        is_terminal = kind in ("run_complete", "session_end", "summary", "result") or "result" in event
+        is_terminal = (
+            kind in ("run_complete", "session_end", "summary", "result")
+            or "result" in event
+        )
         is_turn = kind == "turn" or "turn" in event
         is_step = kind == "step_update"
         if is_terminal:
             seen_terminal = True
-            if usage is None or any(_nonnegative_counter(usage.get(key)) is None for key in _TOKEN_FIELDS):
+            if usage is None or any(
+                _nonnegative_counter(usage.get(key)) is None for key in _TOKEN_FIELDS
+            ):
                 complete = False
                 continue
             values = tuple(usage[key] for key in _TOKEN_FIELDS)
             inp, out, cache, think, total = values
             # Every supported accounting schema includes at least input and
             # output. Cache and thinking may overlap or be separate.
-            possible_totals = {inp + out + c + t for c in (0, cache) for t in (0, think)}
-            if total not in possible_totals or (terminal is not None and terminal != values):
+            possible_totals = {
+                inp + out + c + t for c in (0, cache) for t in (0, think)
+            }
+            if total not in possible_totals or (
+                terminal is not None and terminal != values
+            ):
                 return False, True
             terminal = values
-        elif is_turn or is_step or usage is not None or kind in {"message", "tool_use", "tool_result", "agent_response"}:
+        elif (
+            is_turn
+            or is_step
+            or usage is not None
+            or kind in {"message", "tool_use", "tool_result", "agent_response"}
+        ):
             if seen_terminal:
                 return False, True
             if usage is not None:
-                if any(usage.get(key) is not None and _nonnegative_counter(usage[key]) is None for key in _TOKEN_FIELDS):
+                if any(
+                    usage.get(key) is not None
+                    and _nonnegative_counter(usage[key]) is None
+                    for key in _TOKEN_FIELDS
+                ):
                     return False, True
                 if is_turn:
                     turn_index = _nonnegative_counter(event.get("turn", 0))
@@ -2398,7 +2732,9 @@ def _generic_terminal_state(events: Sequence[Dict[str, Any]]) -> Tuple[bool, boo
                     turn_usage[turn_index] = usage
                 elif is_step and payload.get("step_type") == "agent_response":
                     step_index = payload.get("step_index", len(step_usage))
-                    if not isinstance(step_index, (str, int)) or isinstance(step_index, bool):
+                    if not isinstance(step_index, (str, int)) or isinstance(
+                        step_index, bool
+                    ):
                         return False, True
                     step_usage[step_index] = usage
     if terminal is None:
@@ -2422,10 +2758,21 @@ def _model_identity(value: Any) -> Optional[str]:
 def _model_observations(event: Dict[str, Any]) -> List[Any]:
     """Read explicit identity fields on init, usage-bearing, and terminal records."""
     kind, payload, usage = _generic_event_parts(event)
-    terminal = kind in {"result", "turn.completed", "response.completed", "run_complete", "session_end", "summary"}
+    terminal = kind in {
+        "result",
+        "turn.completed",
+        "response.completed",
+        "run_complete",
+        "session_end",
+        "summary",
+    }
     if not (kind == "init" or usage is not None or terminal):
         return []
-    values = [obj["model"] for obj in (event, payload, usage) if isinstance(obj, dict) and "model" in obj]
+    values = [
+        obj["model"]
+        for obj in (event, payload, usage)
+        if isinstance(obj, dict) and "model" in obj
+    ]
     stats = event.get("stats")
     if isinstance(stats, dict) and isinstance(stats.get("models"), dict):
         values.extend(stats["models"])
@@ -2441,25 +2788,44 @@ def _extract_reported_model_ids(lines: Sequence[Any]) -> Set[str]:
         except (TypeError, json.JSONDecodeError):
             continue
         if isinstance(event, dict):
-            reported.update(identity for value in _model_observations(event) if (identity := _model_identity(value)))
+            reported.update(
+                identity
+                for value in _model_observations(event)
+                if (identity := _model_identity(value))
+            )
     return reported
 
 
-def _actual_model_identity_verified(events: Sequence[Dict[str, Any]], gemini: bool) -> bool:
+def _actual_model_identity_verified(
+    events: Sequence[Dict[str, Any]], gemini: bool
+) -> bool:
     """Init is not terminal billing evidence; placeholders do not disappear."""
     terminals = []
     for event in events:
         kind, payload, usage = _generic_event_parts(event)
         observations = _model_observations(event)
-        if kind != "init" and any(_model_identity(value) is None for value in observations):
+        if kind != "init" and any(
+            _model_identity(value) is None for value in observations
+        ):
             return False
         if gemini and kind == "result":
             stats = event.get("stats")
             models = stats.get("models") if isinstance(stats, dict) else None
-            if not isinstance(models, dict) or not models or any(_model_identity(key) is None for key in models):
+            if (
+                not isinstance(models, dict)
+                or not models
+                or any(_model_identity(key) is None for key in models)
+            ):
                 return False
             terminals.append(True)
-        elif not gemini and kind in {"result", "turn.completed", "response.completed", "run_complete", "session_end", "summary"}:
+        elif not gemini and kind in {
+            "result",
+            "turn.completed",
+            "response.completed",
+            "run_complete",
+            "session_end",
+            "summary",
+        }:
             terminals.append(bool(observations))
     return bool(terminals) and all(terminals)
 
@@ -2551,7 +2917,9 @@ def _extract_phase1_plan_text(
                 result_response = resp
 
         if ev_type == "step_update":
-            su = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
+            su = (
+                ev.get("step_update") if isinstance(ev.get("step_update"), dict) else ev
+            )
             if su.get("step_type") == "agent_response":
                 delta = su.get("text_delta")
                 if isinstance(delta, str) and delta:
@@ -2560,7 +2928,9 @@ def _extract_phase1_plan_text(
                 if idx is not None:
                     dedup_steps[idx] = su
                 else:
-                    c = _extract_content_text(su.get("content") if "content" in su else su.get("response"))
+                    c = _extract_content_text(
+                        su.get("content") if "content" in su else su.get("response")
+                    )
                     if c:
                         direct_contents.append(c)
         elif ev_type == "agent_response" or ev.get("step_type") == "agent_response":
@@ -2568,7 +2938,9 @@ def _extract_phase1_plan_text(
             if isinstance(delta, str) and delta:
                 text_deltas.append(delta)
             else:
-                c = _extract_content_text(ev.get("content") if "content" in ev else ev.get("response"))
+                c = _extract_content_text(
+                    ev.get("content") if "content" in ev else ev.get("response")
+                )
                 if c:
                     direct_contents.append(c)
         elif ev_type == "item.completed":
@@ -2588,7 +2960,9 @@ def _extract_phase1_plan_text(
         plan_text = "".join(text_deltas)
     else:
         step_texts = [
-            _extract_content_text(su.get("content") if "content" in su else su.get("response"))
+            _extract_content_text(
+                su.get("content") if "content" in su else su.get("response")
+            )
             for _, su in sorted(dedup_steps.items(), key=lambda kv: str(kv[0]))
         ]
         step_texts = [t for t in step_texts if t]
@@ -2600,14 +2974,17 @@ def _extract_phase1_plan_text(
     return plan_text, False
 
 
-def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int], List[int]]:
+def _extract_phase_context_metrics(
+    lines: Sequence[Any],
+) -> Tuple[Optional[int], List[int]]:
     """Return ``(initial_context_tokens, turn2_plus_fresh_inputs)`` from agent_response steps."""
     raw_lines = ledger._iter_ndjson_lines(lines)
     ordered_steps = ledger._deduplicate_step_updates(raw_lines)
     calls = [
         step["usage"]
         for step in ordered_steps
-        if step.get("step_type") == "agent_response" and isinstance(step.get("usage"), dict)
+        if step.get("step_type") == "agent_response"
+        and isinstance(step.get("usage"), dict)
     ]
     context_totals: List[int] = []
     for u in calls:
@@ -2620,7 +2997,9 @@ def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int],
             )
     initial_context = context_totals[0] if context_totals else None
 
-    valid_input_calls = [u for u in calls if ledger._is_numeric_nonbool(u.get("input_tokens"))]
+    valid_input_calls = [
+        u for u in calls if ledger._is_numeric_nonbool(u.get("input_tokens"))
+    ]
     if len(valid_input_calls) >= 2:
         turn2_inputs = [
             int(u["input_tokens"])
@@ -2648,28 +3027,38 @@ def _finite_seconds(value: float, name: str, *, allow_zero: bool = False) -> flo
     except OverflowError as exc:
         raise ValueError(f"{name} must be a finite number") from exc
     if not math.isfinite(seconds) or seconds < 0 or (seconds == 0 and not allow_zero):
-        raise ValueError(f"{name} must be a finite {'nonnegative' if allow_zero else 'positive'} number")
+        raise ValueError(
+            f"{name} must be a finite {'nonnegative' if allow_zero else 'positive'} number"
+        )
     return seconds
 
 
 def _validate_retry_settings(max_infra_retries: int, backoff_seconds: float) -> None:
-    if (isinstance(max_infra_retries, bool) or not isinstance(max_infra_retries, int)
-            or max_infra_retries < 0):
+    if (
+        isinstance(max_infra_retries, bool)
+        or not isinstance(max_infra_retries, int)
+        or max_infra_retries < 0
+    ):
         raise ValueError("max_infra_retries must be a nonnegative integer")
     _finite_seconds(backoff_seconds, "infra_retry_backoff_seconds", allow_zero=True)
 
 
 def _validate_deadline(deadline: float) -> None:
     try:
-        valid_deadline = (not isinstance(deadline, bool) and isinstance(deadline, (int, float))
-                          and math.isfinite(deadline))
+        valid_deadline = (
+            not isinstance(deadline, bool)
+            and isinstance(deadline, (int, float))
+            and math.isfinite(deadline)
+        )
     except OverflowError:
         valid_deadline = False
     if not valid_deadline:
         raise ValueError("deadline must be finite")
 
 
-def _phase_deadline(start: float, timeout_seconds: float, deadline: Optional[float] = None) -> float:
+def _phase_deadline(
+    start: float, timeout_seconds: float, deadline: Optional[float] = None
+) -> float:
     local = start + _finite_seconds(timeout_seconds, "timeout_seconds")
     _validate_deadline(local)
     if deadline is None:
@@ -2679,7 +3068,11 @@ def _phase_deadline(start: float, timeout_seconds: float, deadline: Optional[flo
 
 
 def _run_cli_process(
-    cmd: Sequence[str], *, cwd: str, deadline: float, input_data: Optional[bytes] = None,
+    cmd: Sequence[str],
+    *,
+    cwd: str,
+    deadline: float,
+    input_data: Optional[bytes] = None,
 ) -> subprocess.CompletedProcess:
     """Run a CLI under an absolute deadline; do not infer no-launch from pipe errors."""
     _validate_deadline(deadline)
@@ -2689,7 +3082,11 @@ def _run_cli_process(
         raise _CliDeadlineBeforeLaunch(cmd, 0)
     try:
         process = subprocess.Popen(
-            cmd, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cmd,
+            cwd=cwd,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
     except OSError as exc:
         if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC):
@@ -2743,7 +3140,10 @@ def _invoke_cli_phase(
         if deadline - time.monotonic() <= 0:
             raise _CliDeadlineBeforeLaunch(cmd, timeout_seconds)
         proc = _run_cli_process(
-            cmd, cwd=str(workspace_path), deadline=deadline, input_data=input_data,
+            cmd,
+            cwd=str(workspace_path),
+            deadline=deadline,
+            input_data=input_data,
         )
         raw_stdout = proc.stdout or b""
         raw_stderr = proc.stderr or b""
@@ -2764,10 +3164,17 @@ def _invoke_cli_phase(
         provider_dispatched = False
         execution_status = "failed"
         phase_exclusions.extend(["execution_failed", "local_exec_failure"])
-        raw_stdout = (json.dumps({
-            "type": "local_exec_failure", "errno": exc.errno,
-            "provider_dispatched": False,
-        }, sort_keys=True) + "\n").encode("utf-8")
+        raw_stdout = (
+            json.dumps(
+                {
+                    "type": "local_exec_failure",
+                    "errno": exc.errno,
+                    "provider_dispatched": False,
+                },
+                sort_keys=True,
+            )
+            + "\n"
+        ).encode("utf-8")
         raw_stderr = b"local CLI launch failed"
 
     wall_duration = time.monotonic() - phase_start
@@ -2777,15 +3184,22 @@ def _invoke_cli_phase(
         raw_stderr = raw_stderr.encode("utf-8", errors="replace")
     clean_bytes = raw_stdout.replace(b"\r\n", b"\n")
     stderr_text = raw_stderr.decode("utf-8", errors="replace")
-    combined_err = (stderr_text + "\n" + clean_bytes.decode("utf-8", errors="replace")).lower()
+    combined_err = (
+        stderr_text + "\n" + clean_bytes.decode("utf-8", errors="replace")
+    ).lower()
     quota_exhausted = bool(
-        execution_status == "failed" and any(sig in combined_err for sig in _QUOTA_SIGNALS)
+        execution_status == "failed"
+        and any(sig in combined_err for sig in _QUOTA_SIGNALS)
     )
     if quota_exhausted and "quota_exhausted" not in phase_exclusions:
         phase_exclusions.append("quota_exhausted")
     infra_error = bool(
         execution_status == "failed"
-        and (not provider_dispatched or quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
+        and (
+            not provider_dispatched
+            or quota_exhausted
+            or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS)
+        )
     )
     if infra_error and "infra_error" not in phase_exclusions:
         phase_exclusions.append("infra_error")
@@ -2796,15 +3210,22 @@ def _invoke_cli_phase(
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
     parsed_events, parse_error = ledger.parse_ndjson_events(stdout_lines)
-    if execution_status == "completed" and _is_gemini_cli(cmd_bin) and any(
-        event.get("type") == "result" and str(event.get("status", "")).lower() in {"error", "failed", "failure"}
-        for event in parsed_events
+    if (
+        execution_status == "completed"
+        and _is_gemini_cli(cmd_bin)
+        and any(
+            event.get("type") == "result"
+            and str(event.get("status", "")).lower() in {"error", "failed", "failure"}
+            for event in parsed_events
+        )
     ):
         # Successful process exit does not override the native execution result.
         execution_status = "failed"
         _append_unique(phase_exclusions, ["execution_failed"])
         quota_exhausted = any(sig in combined_err for sig in _QUOTA_SIGNALS)
-        infra_error = quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS)
+        infra_error = quota_exhausted or any(
+            sig in combined_err for sig in _INFRA_ERROR_SIGNALS
+        )
         if quota_exhausted:
             _append_unique(phase_exclusions, ["quota_exhausted"])
         if infra_error:
@@ -2820,7 +3241,9 @@ def _invoke_cli_phase(
         telemetry_events = parsed_events
     cost_status: Optional[str] = None
     try:
-        parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
+        parsed = ledger.validate_and_parse_telemetry(
+            telemetry_events, adapter_name=adapter_name
+        )
     except ledger.TelemetryValidationError:
         # Conflicting terminal/cumulative records have no trustworthy total.
         # Preserve the raw receipt and report unknown usage, not a chosen record.
@@ -2839,13 +3262,17 @@ def _invoke_cli_phase(
     else:
         native_complete, generic_conflict = _generic_terminal_state(parsed_events)
     if (
-        parse_error is not None or parsed["is_partial"] or not native_complete
+        parse_error is not None
+        or parsed["is_partial"]
+        or not native_complete
         or not all(parsed["field_completeness"].get(key) for key in required_fields)
     ):
         _append_unique(phase_exclusions, ["partial_telemetry"])
         cost_status = "incomplete"
 
-    telemetry_conflict = generic_conflict or (_is_gemini_cli(cmd_bin) and _gemini_terminal_conflict(parsed_events))
+    telemetry_conflict = generic_conflict or (
+        _is_gemini_cli(cmd_bin) and _gemini_terminal_conflict(parsed_events)
+    )
     if telemetry_conflict:
         _append_unique(phase_exclusions, ["telemetry_conflict", "partial_telemetry"])
         cost_status = "incomplete"
@@ -2867,8 +3294,16 @@ def _invoke_cli_phase(
     # not proof of zero spend. Preserve the uncertainty, rather than settling
     # the reservation at zero or relaunching on that basis.
     if execution_status != "completed" and not any(
-        isinstance(usage.get(key), int) and not isinstance(usage[key], bool) and usage[key] > 0
-        for key in ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+        isinstance(usage.get(key), int)
+        and not isinstance(usage[key], bool)
+        and usage[key] > 0
+        for key in (
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "thinking_tokens",
+            "total_tokens",
+        )
     ):
         cost_status = "incomplete"
         _append_unique(phase_exclusions, ["partial_telemetry"])
@@ -2882,8 +3317,12 @@ def _invoke_cli_phase(
         parsed_events,
         tool_calls_count=tool_metrics["tool_calls_count"],
     )
-    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(parsed_events)
-    duration_seconds = parsed["duration_seconds"] if parsed["duration_seconds"] > 0 else wall_duration
+    initial_context_tokens, turn2_fresh_inputs = _extract_phase_context_metrics(
+        parsed_events
+    )
+    duration_seconds = (
+        parsed["duration_seconds"] if parsed["duration_seconds"] > 0 else wall_duration
+    )
     num_turns = parsed["num_turns"]
 
     resolved_acus = pricing.validate_acus_consumed(acus_consumed)
@@ -2901,8 +3340,14 @@ def _invoke_cli_phase(
         # metadata request after timeout and bound its socket timeout by the
         # remaining local CLI budget (not a total network deadline).
         remaining = deadline - time.monotonic()
-        if (provider_dispatched and execution_status != "timed_out" and remaining > 0
-                and resolved_devin_id and resolved_org and resolved_key):
+        if (
+            provider_dispatched
+            and execution_status != "timed_out"
+            and remaining > 0
+            and resolved_devin_id
+            and resolved_org
+            and resolved_key
+        ):
             try:
                 resolved_acus = fetch_devin_session_acus(
                     devin_id=resolved_devin_id,
@@ -2910,7 +3355,12 @@ def _invoke_cli_phase(
                     api_key=resolved_key,
                     timeout=min(15.0, remaining),
                 )
-            except (urllib.error.URLError, ValueError, json.JSONDecodeError, OSError) as exc:
+            except (
+                urllib.error.URLError,
+                ValueError,
+                json.JSONDecodeError,
+                OSError,
+            ) as exc:
                 warnings.warn(
                     f"Failed to fetch Devin session ACU telemetry for {resolved_devin_id}: {exc}"
                 )
@@ -2920,7 +3370,9 @@ def _invoke_cli_phase(
     if len(reported_models) > 1:
         _append_unique(phase_exclusions, ["mixed_resolved_models"])
         cost_status = "incomplete"
-    elif resolved_model is None or not _actual_model_identity_verified(parsed_events, _is_gemini_cli(cmd_bin)):
+    elif resolved_model is None or not _actual_model_identity_verified(
+        parsed_events, _is_gemini_cli(cmd_bin)
+    ):
         resolved_model = None
         _append_unique(phase_exclusions, ["resolved_model_unverified"])
         cost_status = "incomplete"
@@ -3002,14 +3454,16 @@ def _invoke_cli_phase_with_infra_retry(
         remaining_timeout = int(max(0.0, deadline - time.monotonic()))
         if remaining_timeout <= 0:
             break
-        attempts.append({
-            "attempt": retries_used + 1,
-            "retry_basis": "local_exec_failure",
-            "evidence_ref": bundle.get("evidence_ref"),
-            "evidence_hash": bundle.get("evidence_hash"),
-            "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
-            "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
-        })
+        attempts.append(
+            {
+                "attempt": retries_used + 1,
+                "retry_basis": "local_exec_failure",
+                "evidence_ref": bundle.get("evidence_ref"),
+                "evidence_hash": bundle.get("evidence_hash"),
+                "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
+                "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
+            }
+        )
         retries_used += 1
         attempt_file = evidence_file.with_name(
             f"{evidence_file.stem}_attempt{retries_used + 1}{evidence_file.suffix}"
@@ -3032,7 +3486,9 @@ def _invoke_cli_phase_with_infra_retry(
     return bundle
 
 
-def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _combine_staged_telemetry(
+    p1: Dict[str, Any], p2: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
     """Aggregate Phase 1 and Phase 2 telemetry without double-counting or faking missing fields."""
     if p2 is None:
         p1_peak = p1["cache_diagnostics"]["peak_context_tokens"]
@@ -3057,16 +3513,28 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
     u1, u2 = p1["usage"], p2["usage"]
     combined_usage = {
         "input_tokens": _sum_optional(u1.get("input_tokens"), u2.get("input_tokens")),
-        "output_tokens": _sum_optional(u1.get("output_tokens"), u2.get("output_tokens")),
-        "thinking_tokens": _sum_optional(u1.get("thinking_tokens"), u2.get("thinking_tokens")),
-        "cache_read_tokens": _sum_optional(u1.get("cache_read_tokens"), u2.get("cache_read_tokens")),
+        "output_tokens": _sum_optional(
+            u1.get("output_tokens"), u2.get("output_tokens")
+        ),
+        "thinking_tokens": _sum_optional(
+            u1.get("thinking_tokens"), u2.get("thinking_tokens")
+        ),
+        "cache_read_tokens": _sum_optional(
+            u1.get("cache_read_tokens"), u2.get("cache_read_tokens")
+        ),
         "total_tokens": _sum_optional(u1.get("total_tokens"), u2.get("total_tokens")),
     }
 
     tm1, tm2 = p1["tool_metrics"], p2["tool_metrics"]
-    tool_calls_count = _sum_optional(tm1.get("tool_calls_count"), tm2.get("tool_calls_count"))
-    tool_errors_count = _sum_optional(tm1.get("tool_errors_count"), tm2.get("tool_errors_count"))
-    max_streak = max(tm1["max_consecutive_tool_streak"], tm2["max_consecutive_tool_streak"])
+    tool_calls_count = _sum_optional(
+        tm1.get("tool_calls_count"), tm2.get("tool_calls_count")
+    )
+    tool_errors_count = _sum_optional(
+        tm1.get("tool_errors_count"), tm2.get("tool_errors_count")
+    )
+    max_streak = max(
+        tm1["max_consecutive_tool_streak"], tm2["max_consecutive_tool_streak"]
+    )
     loop_detected = bool(
         max_streak >= 6
         or (tool_errors_count is not None and tool_errors_count >= 3)
@@ -3084,11 +3552,17 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
     }
 
     cd1, cd2 = p1["cache_diagnostics"], p2["cache_diagnostics"]
-    llm_calls_count = _sum_optional(cd1.get("llm_calls_count"), cd2.get("llm_calls_count"))
-    cache_bust_count = _sum_optional(cd1.get("cache_bust_count"), cd2.get("cache_bust_count"))
+    llm_calls_count = _sum_optional(
+        cd1.get("llm_calls_count"), cd2.get("llm_calls_count")
+    )
+    cache_bust_count = _sum_optional(
+        cd1.get("cache_bust_count"), cd2.get("cache_bust_count")
+    )
     p1_peak = cd1.get("peak_context_tokens")
     p2_peak = cd2.get("peak_context_tokens")
-    peak_context_tokens = max(p1_peak, p2_peak) if (p1_peak is not None and p2_peak is not None) else None
+    peak_context_tokens = (
+        max(p1_peak, p2_peak) if (p1_peak is not None and p2_peak is not None) else None
+    )
     p2_initial = p2.get("initial_context_tokens")
     tokens_shed = (
         max(0, p1_peak - p2_initial)
@@ -3105,9 +3579,14 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
     else:
         tools_per_llm_call = None
 
-    if cd1.get("llm_calls_count") is not None and cd2.get("llm_calls_count") is not None:
+    if (
+        cd1.get("llm_calls_count") is not None
+        and cd2.get("llm_calls_count") is not None
+    ):
         pooled_fresh = p1["turn2_fresh_inputs"] + p2["turn2_fresh_inputs"]
-        avg_fresh: Optional[float] = (sum(pooled_fresh) / len(pooled_fresh)) if pooled_fresh else None
+        avg_fresh: Optional[float] = (
+            (sum(pooled_fresh) / len(pooled_fresh)) if pooled_fresh else None
+        )
     else:
         avg_fresh = None
 
@@ -3119,12 +3598,23 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
         "tools_per_llm_call": tools_per_llm_call,
     }
 
-    shared_model = p1.get("resolved_model") if p1.get("resolved_model") == p2.get("resolved_model") else None
-    cost_status = "incomplete" if (
-        "incomplete" in (p1["cost_status"], p2["cost_status"]) or shared_model is None
-    ) else None
+    shared_model = (
+        p1.get("resolved_model")
+        if p1.get("resolved_model") == p2.get("resolved_model")
+        else None
+    )
+    cost_status = (
+        "incomplete"
+        if (
+            "incomplete" in (p1["cost_status"], p2["cost_status"])
+            or shared_model is None
+        )
+        else None
+    )
     acus1, acus2 = p1.get("acus_consumed"), p2.get("acus_consumed")
-    combined_acus = (acus1 + acus2) if (acus1 is not None and acus2 is not None) else None
+    combined_acus = (
+        (acus1 + acus2) if (acus1 is not None and acus2 is not None) else None
+    )
     combined_stderr = (p2["stderr_text"] or p1["stderr_text"])[:400]
 
     return {
@@ -3146,7 +3636,9 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
     }
 
 
-def _check_staged_phase_accounting(phase: Dict[str, Any], rate_card: Optional[Mapping[str, Any]]) -> None:
+def _check_staged_phase_accounting(
+    phase: Dict[str, Any], rate_card: Optional[Mapping[str, Any]]
+) -> None:
     """Mark an individual phase before its counters can be added to another."""
     state = ledger.usage_accounting_state(phase["usage"], rate_card)
     if state != "complete":
@@ -3188,7 +3680,10 @@ def _run_staged_two_phase(
     p1_wall_start = time.monotonic()
     invocation_deadline = _phase_deadline(p1_wall_start, timeout_seconds)
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
-    phase1_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
+    phase1_file = (
+        evidence_dir
+        / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
+    )
     p1 = _invoke_cli_phase_with_infra_retry(
         cmd_bin=cmd_bin,
         prompt=phase1_prompt,
@@ -3211,7 +3706,9 @@ def _run_staged_two_phase(
     p1_finished = time.monotonic()
     # Reported duration may conservatively exceed measured wall time. It must
     # never extend the deadline, including rollback and prompt preparation.
-    p1_elapsed = max(p1_finished - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
+    p1_elapsed = max(
+        p1_finished - p1_wall_start, float(p1.get("duration_seconds") or 0.0)
+    )
     deadline = min(invocation_deadline, p1_finished + timeout_seconds - p1_elapsed)
 
     if workspace.snapshot_tree_hash() != pre_hash:
@@ -3235,9 +3732,14 @@ def _run_staged_two_phase(
             remaining_timeout = int(max(0.0, deadline - time.monotonic()))
         if remaining_timeout <= 0:
             p1_timed_out_budget = True
-            _append_unique(exclusion_reasons, ["timeout", "phase1_exhausted_total_timeout"])
+            _append_unique(
+                exclusion_reasons, ["timeout", "phase1_exhausted_total_timeout"]
+            )
         else:
-            phase2_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
+            phase2_file = (
+                evidence_dir
+                / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
+            )
             p2 = _invoke_cli_phase(
                 cmd_bin=cmd_bin,
                 prompt=phase2_prompt,
@@ -3255,8 +3757,11 @@ def _run_staged_two_phase(
             _check_staged_phase_accounting(p2, rate_card)
             _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
-    if p2 is not None and p1.get("resolved_model") and p2.get("resolved_model") and (
-        p1["resolved_model"] != p2["resolved_model"]
+    if (
+        p2 is not None
+        and p1.get("resolved_model")
+        and p2.get("resolved_model")
+        and (p1["resolved_model"] != p2["resolved_model"])
     ):
         _append_unique(exclusion_reasons, ["mixed_resolved_models"])
     agg = _combine_staged_telemetry(p1, p2)
@@ -3268,7 +3773,9 @@ def _run_staged_two_phase(
     manifest_payload = {
         "event": "staged_summary",
         "phase1_provider_dispatched": p1.get("provider_dispatched"),
-        "phase2_provider_dispatched": p2.get("provider_dispatched") if p2 is not None else False,
+        "phase2_provider_dispatched": p2.get("provider_dispatched")
+        if p2 is not None
+        else False,
         "phase1_ref": p1["evidence_ref"],
         "phase1_hash": p1["evidence_hash"],
         "phase2_ref": p2["evidence_ref"] if p2 is not None else None,
@@ -3277,8 +3784,12 @@ def _run_staged_two_phase(
         "phase2_initial_context": agg["phase2_initial_context"],
         "tokens_shed": agg["tokens_shed"],
     }
-    manifest_bytes = (json.dumps(manifest_payload, sort_keys=True) + "\n").encode("utf-8")
-    manifest_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{ts}.ndjson"
+    manifest_bytes = (json.dumps(manifest_payload, sort_keys=True) + "\n").encode(
+        "utf-8"
+    )
+    manifest_file = (
+        evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{ts}.ndjson"
+    )
     manifest_file.write_bytes(manifest_bytes)
     evidence_hash = hashlib.sha256(manifest_bytes).hexdigest()
     evidence_ref = _resolve_evidence_ref(manifest_file)
@@ -3351,12 +3862,16 @@ def run_benchmark_live(
         try:
             loaded = json.loads(metadata_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
-            warnings.warn(f"Malformed task.json at {metadata_path}: not valid JSON; treating scope metadata as empty.")
+            warnings.warn(
+                f"Malformed task.json at {metadata_path}: not valid JSON; treating scope metadata as empty."
+            )
             loaded = {}
         if isinstance(loaded, dict):
             metadata = loaded
         else:
-            warnings.warn(f"Malformed task.json at {metadata_path}: expected a JSON object; treating scope metadata as empty.")
+            warnings.warn(
+                f"Malformed task.json at {metadata_path}: expected a JSON object; treating scope metadata as empty."
+            )
     routing_decision: Optional[RoutingDecision] = None
     if mode is not None:
         routing_decision = classify_mode(mode, metadata, snapshot_dir)
@@ -3386,7 +3901,9 @@ def run_benchmark_live(
     instructions_text = instructions_path.read_text(encoding="utf-8")
 
     evaluator = ProtectedEvaluator(evaluator_dir)
-    run_uid = f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+    run_uid = (
+        f"live_{task_id}_{os.getpid()}_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+    )
     workspace = WorkspaceManager.prepare_arm_workspace(
         snapshot_dir=snapshot_dir,
         arm=arm,
@@ -3453,10 +3970,17 @@ def run_benchmark_live(
         else:
             invocation_deadline = _phase_deadline(time.monotonic(), timeout_seconds)
             if mode is None:
-                prompt = _build_live_prompt(instructions_text, arm, workspace=snapshot_dir)
+                prompt = _build_live_prompt(
+                    instructions_text, arm, workspace=snapshot_dir
+                )
             else:
-                prompt = build_mode_prompt(instructions_text, arm, workspace=snapshot_dir)
-            evidence_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{int(start_epoch)}_{uuid.uuid4().hex}.ndjson"
+                prompt = build_mode_prompt(
+                    instructions_text, arm, workspace=snapshot_dir
+                )
+            evidence_file = (
+                evidence_dir
+                / f"live_{task_id}_{safe_model}_{arm}_run{run_index}_{int(start_epoch)}_{uuid.uuid4().hex}.ndjson"
+            )
             exec_bundle = _invoke_cli_phase_with_infra_retry(
                 cmd_bin=cmd_bin,
                 prompt=prompt,
@@ -3512,7 +4036,9 @@ def run_benchmark_live(
             scope["ast_symbol_count"] = routing_decision.ast_symbol_count
             scope["declared_scope"]["loc"] = routing_decision.loc
             scope["declared_scope"]["loc_source"] = routing_decision.loc_source
-            scope["declared_scope"]["ast_symbol_count"] = routing_decision.ast_symbol_count
+            scope["declared_scope"]["ast_symbol_count"] = (
+                routing_decision.ast_symbol_count
+            )
         print(
             f"[*] Scope telemetry: declared_scope={scope['declared_scope']} "
             f"actual_scope={scope['actual_scope']} "
@@ -3532,7 +4058,11 @@ def run_benchmark_live(
             is_valid, ev_hash = evaluator.verify_hash()
             if not is_valid:
                 verif_status = "evaluator_error"
-                for r in ("evaluator_hash_mismatch", "evaluator_tampered", "evaluator_error"):
+                for r in (
+                    "evaluator_hash_mismatch",
+                    "evaluator_tampered",
+                    "evaluator_error",
+                ):
                     if r not in exclusion_reasons:
                         exclusion_reasons.append(r)
             else:
@@ -3540,7 +4070,10 @@ def run_benchmark_live(
 
         rolled_back = False
         restored_hash: Optional[str] = None
-        if verif_status in ("failed", "evaluator_error") or execution_status in ("failed", "timed_out"):
+        if verif_status in ("failed", "evaluator_error") or execution_status in (
+            "failed",
+            "timed_out",
+        ):
             restored_hash = workspace.rollback_to_backup()
             rolled_back = True
 
@@ -3683,20 +4216,65 @@ def run_benchmark_staged(
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Ai-Lab Phase 2 Runner & Disposable Workspace Harness")
-    parser.add_argument("--smoke", action="store_true", help="Run fixture-only end-to-end smoke workflow")
-    parser.add_argument("--live-bench", nargs="?", const="BENCH-001", default=None, help="Run a live benchmark task (e.g., --live-bench --task BENCH-002)")
-    parser.add_argument("--task", default=None, help="Benchmark task ID for --live-bench (default: BENCH-001)")
+    parser = argparse.ArgumentParser(
+        description="Ai-Lab Phase 2 Runner & Disposable Workspace Harness"
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run fixture-only end-to-end smoke workflow",
+    )
+    parser.add_argument(
+        "--live-bench",
+        nargs="?",
+        const="BENCH-001",
+        default=None,
+        help="Run a live benchmark task (e.g., --live-bench --task BENCH-002)",
+    )
+    parser.add_argument(
+        "--task",
+        default=None,
+        help="Benchmark task ID for --live-bench (default: BENCH-001)",
+    )
     routing = parser.add_mutually_exclusive_group()
-    routing.add_argument("--arm", default="baseline", help="Experiment arm for --live-bench (default: baseline)")
-    routing.add_argument("--mode", choices=MODES, help="Select a live benchmark contract (auto routes by task scope)")
-    parser.add_argument("--run-index", type=int, default=1, help="Run index for --live-bench (default: 1)")
-    parser.add_argument("--model", default="gemini-4-hydrogen-low", help="Model ID for --live-bench")
-    parser.add_argument("--cli", default="agy", help="CLI executable for --live-bench (default: agy)")
-    parser.add_argument("--timeout", type=int, default=180, help="Timeout seconds for --live-bench (default: 180)")
-    parser.add_argument("--db", default=None, help="Custom database path for smoke or runner execution")
-    parser.add_argument("--canonical-workspace", action="store_true", help="Use a deterministic disposable workspace directory per (task_id, arm) for --live-bench")
+    routing.add_argument(
+        "--arm",
+        default="baseline",
+        help="Experiment arm for --live-bench (default: baseline)",
+    )
+    routing.add_argument(
+        "--mode",
+        choices=MODES,
+        help="Select a live benchmark contract (auto routes by task scope)",
+    )
+    parser.add_argument(
+        "--run-index",
+        type=int,
+        default=1,
+        help="Run index for --live-bench (default: 1)",
+    )
+    parser.add_argument(
+        "--model", default="gemini-4-hydrogen-low", help="Model ID for --live-bench"
+    )
+    parser.add_argument(
+        "--cli", default="agy", help="CLI executable for --live-bench (default: agy)"
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=180,
+        help="Timeout seconds for --live-bench (default: 180)",
+    )
+    parser.add_argument(
+        "--db", default=None, help="Custom database path for smoke or runner execution"
+    )
+    parser.add_argument(
+        "--canonical-workspace",
+        action="store_true",
+        help="Use a deterministic disposable workspace directory per (task_id, arm) for --live-bench",
+    )
     args = parser.parse_args()
     if args.mode is not None and (args.smoke or args.live_bench is None):
         parser.error("--mode requires --live-bench without --smoke")
@@ -3711,7 +4289,9 @@ def main():
     if args.live_bench is not None:
         target_task = args.task or args.live_bench
         db_path = Path(args.db) if args.db else None
-        print(f"[*] Running live benchmark {target_task} ({args.mode or args.arm} #{args.run_index}, model={args.model})...")
+        print(
+            f"[*] Running live benchmark {target_task} ({args.mode or args.arm} #{args.run_index}, model={args.model})..."
+        )
         res = run_benchmark_live(
             task_id=target_task,
             arm=args.arm,
@@ -3723,7 +4303,9 @@ def main():
             mode=args.mode,
             canonical_workspace=args.canonical_workspace,
         )
-        print(f"✓ Live benchmark finished: status={res['execution_status']} verify={res['verification_status']} cost_status={res['cost_status']} rolled_back={res['rolled_back']}")
+        print(
+            f"✓ Live benchmark finished: status={res['execution_status']} verify={res['verification_status']} cost_status={res['cost_status']} rolled_back={res['rolled_back']}"
+        )
         if res.get("quota_exhausted"):
             print("QUOTA_EXHAUSTED=1")
             sys.exit(42)

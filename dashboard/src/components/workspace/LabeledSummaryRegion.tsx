@@ -8,8 +8,7 @@ type AccessibleLabelProps =
   | { ariaLabel?: string; ariaLabelledBy: string };
 
 type ContainerProps =
-  | { as: "section"; role?: never }
-  | { as?: "div"; role: SummaryRegionRole };
+  { as: "section"; role?: never } | { as?: "div"; role: SummaryRegionRole };
 
 export type LabeledSummaryRegionProps = AccessibleLabelProps &
   ContainerProps & {

@@ -1,6 +1,6 @@
-import React from 'react';
-import { Clock } from 'lucide-react';
-import { DashboardPayload } from '../types';
+import React from "react";
+import { Clock } from "lucide-react";
+import { DashboardPayload } from "../types";
 
 interface TradeoffCalloutProps {
   data: DashboardPayload;
@@ -29,7 +29,12 @@ export const TradeoffCallout: React.FC<TradeoffCalloutProps> = ({ data }) => {
               </span>
             </div>
             <p className="text-gray-300 leading-relaxed font-sans text-xs">
-              ICM stage contracts enforce formal intake, AST planning, and verify-before-merge gates. This incurs structured planning ceremony on trivial micro-helpers, but unlocks <strong>50–70% cost reduction</strong> and <strong>zero defect regressions</strong> across production architectures.
+              ICM stage contracts enforce formal intake, AST planning, and
+              verify-before-merge gates. This incurs structured planning
+              ceremony on trivial micro-helpers, but unlocks{" "}
+              <strong>50–70% cost reduction</strong> and{" "}
+              <strong>zero defect regressions</strong> across production
+              architectures.
             </p>
           </div>
         </div>

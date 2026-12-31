@@ -32,9 +32,15 @@ def test_deploy_workflow_triggers_on_ci_workflow_run_not_push():
     deploy_workflow = _load_yaml(DEPLOY_WORKFLOW_PATH)
     triggers = _get_triggers(deploy_workflow)
 
-    assert "push" not in triggers, "deploy-dashboard.yml must not trigger directly on push"
-    assert "workflow_dispatch" in triggers, "workflow_dispatch trigger must be preserved"
-    assert "workflow_run" in triggers, "deploy-dashboard.yml must trigger on workflow_run"
+    assert "push" not in triggers, (
+        "deploy-dashboard.yml must not trigger directly on push"
+    )
+    assert "workflow_dispatch" in triggers, (
+        "workflow_dispatch trigger must be preserved"
+    )
+    assert "workflow_run" in triggers, (
+        "deploy-dashboard.yml must trigger on workflow_run"
+    )
 
     wf_run = triggers["workflow_run"]
     assert wf_run["workflows"] == [ci_workflow["name"]]
@@ -144,8 +150,11 @@ def test_workflow_job_timeouts_leave_deployment_in_the_separate_workflow():
     ci_jobs = _load_yaml(CI_WORKFLOW_PATH)["jobs"]
     pages_jobs = _load_yaml(DEPLOY_WORKFLOW_PATH)["jobs"]
     assert {key: job["timeout-minutes"] for key, job in ci_jobs.items()} == {
-        "snapshot-guard": 5, "python-unit": 10, "python-integration": 10,
-        "dashboard": 10, "verify-stack": 5,
+        "snapshot-guard": 5,
+        "python-unit": 10,
+        "python-integration": 10,
+        "dashboard": 10,
+        "verify-stack": 5,
     }
     assert pages_jobs["build"]["timeout-minutes"] == 10
     assert pages_jobs["deploy"]["timeout-minutes"] == 5
@@ -156,9 +165,16 @@ def test_ci_parallel_worker_graph_and_current_main_contract():
     assert workflow["name"] == "CI & Governance Checks"
     assert _get_triggers(workflow) == {
         "push": {"branches": ["main"]},
-        "pull_request": {"branches": ["main"], "types": [
-            "opened", "synchronize", "reopened", "labeled", "unlabeled",
-        ]},
+        "pull_request": {
+            "branches": ["main"],
+            "types": [
+                "opened",
+                "synchronize",
+                "reopened",
+                "labeled",
+                "unlabeled",
+            ],
+        },
     }
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == {
@@ -173,12 +189,24 @@ def test_ci_parallel_worker_graph_and_current_main_contract():
     assert jobs["snapshot-guard"]["if"] == "github.event_name == 'pull_request'"
     assert all("if" not in jobs[job] for job in workers[1:])
     for worker in ("snapshot-guard", "dashboard"):
-        assert _action_steps(jobs[worker]["steps"], "actions/checkout")[0]["with"]["fetch-depth"] == 0
+        assert (
+            _action_steps(jobs[worker]["steps"], "actions/checkout")[0]["with"][
+                "fetch-depth"
+            ]
+            == 0
+        )
     for worker in workers[1:]:
-        install = next(x for x in jobs[worker]["steps"] if x["name"] == "Install Python Dependencies")
+        install = next(
+            x
+            for x in jobs[worker]["steps"]
+            if x["name"] == "Install Python Dependencies"
+        )
         assert install["run"] == "pip install -r requirements.txt"
-    integration = next(x["run"] for x in jobs["python-integration"]["steps"]
-                       if x["name"] == "Test Dry-Run A/B Benchmark & Ledger")
+    integration = next(
+        x["run"]
+        for x in jobs["python-integration"]["steps"]
+        if x["name"] == "Test Dry-Run A/B Benchmark & Ledger"
+    )
     assert '--dry-run --db "$RUNNER_TEMP/ci_mock_usage.db"' in integration
     assert 'summary MOCK-001 --db "$RUNNER_TEMP/ci_mock_usage.db"' in integration
     dashboard = {step["name"]: step for step in jobs["dashboard"]["steps"]}
@@ -187,16 +215,18 @@ def test_ci_parallel_worker_graph_and_current_main_contract():
     assert dashboard["Test Dashboard Arm Compatibility"]["env"]["FORMAT_BASE"] == (
         "${{ github.event.pull_request.base.sha || github.event.before }}"
     )
-    assert list(dashboard).index("Test Dashboard Arm Compatibility") < list(dashboard).index(
-        "Build Dashboard Data & Compile Vite App"
-    )
+    assert list(dashboard).index("Test Dashboard Arm Compatibility") < list(
+        dashboard
+    ).index("Build Dashboard Data & Compile Vite App")
 
 
 def test_ci_aggregator_fail_closed_for_all_job_results():
     cancellation, step = _load_yaml(CI_WORKFLOW_PATH)["jobs"]["verify-stack"]["steps"]
     assert cancellation == {
-        "name": "Fail Cancelled Workflow", "if": "cancelled()",
-        "shell": "bash", "run": "exit 1",
+        "name": "Fail Cancelled Workflow",
+        "if": "cancelled()",
+        "shell": "bash",
+        "run": "exit 1",
     }
     assert step["if"] == "always()"
     assert step["shell"] == "bash"
@@ -212,7 +242,9 @@ def test_ci_aggregator_fail_closed_for_all_job_results():
         pytest.skip("bash not available to execute workflow shell")
     keys = list(step["env"])
     base = {key: val for key, val in os.environ.items() if key not in keys}
-    assert subprocess.run([bash, "-c", cancellation["run"]], check=False).returncode != 0
+    assert (
+        subprocess.run([bash, "-c", cancellation["run"]], check=False).returncode != 0
+    )
     cases = ("success", "failure", "cancelled", "skipped", "", None)
     # Every single worker outcome, every pair of non-success worker outcomes,
     # missing or unknown events. The explicit cancellation step above handles
@@ -235,30 +267,46 @@ def test_ci_aggregator_fail_closed_for_all_job_results():
             candidates.append(altered)
         for values in candidates:
             env = {**base, **{k: v for k, v in zip(keys, values) if v is not None}}
-            proc = subprocess.run([bash, "-eo", "pipefail", "-c", step["run"]],
-                                  env=env, capture_output=True, text=True, check=False)
+            proc = subprocess.run(
+                [bash, "-eo", "pipefail", "-c", step["run"]],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             expected = values == normal
-            assert (proc.returncode == 0) is expected, (values, proc.stdout, proc.stderr)
+            assert (proc.returncode == 0) is expected, (
+                values,
+                proc.stdout,
+                proc.stderr,
+            )
 
 
-@pytest.mark.parametrize("changed,labels,base_mode,expected", [
-    (False, "[]", "valid", True),
-    (True, "[]", "valid", False),
-    (True, '["data-publish"]', "valid", True),
-    (True, '["not-data-publish"]', "valid", False),
-    (True, '"data-publish"', "valid", False),
-    (True, '["data-publish"', "valid", False),
-    (False, "[]", "missing", False),
-    (False, "[]", "unknown", False),
-    (False, "[]", "not_ancestor", False),
-])
-def test_snapshot_guard_fails_closed_on_history_or_label_error(tmp_path, changed, labels, base_mode, expected):
+@pytest.mark.parametrize(
+    "changed,labels,base_mode,expected",
+    [
+        (False, "[]", "valid", True),
+        (True, "[]", "valid", False),
+        (True, '["data-publish"]', "valid", True),
+        (True, '["not-data-publish"]', "valid", False),
+        (True, '"data-publish"', "valid", False),
+        (True, '["data-publish"', "valid", False),
+        (False, "[]", "missing", False),
+        (False, "[]", "unknown", False),
+        (False, "[]", "not_ancestor", False),
+    ],
+)
+def test_snapshot_guard_fails_closed_on_history_or_label_error(
+    tmp_path, changed, labels, base_mode, expected
+):
     bash = shutil.which("bash")
     git = shutil.which("git")
     if bash is None or git is None:
         pytest.skip("bash/git not available")
+
     def g(*args):
         return subprocess.check_output([git, *args], cwd=tmp_path, text=True).strip()
+
     g("init", "-q")
     g("config", "user.email", "test@example.invalid")
     g("config", "user.name", "CI Test")
@@ -289,7 +337,12 @@ def test_snapshot_guard_fails_closed_on_history_or_label_error(tmp_path, changed
     step = _load_yaml(CI_WORKFLOW_PATH)["jobs"]["snapshot-guard"]["steps"][1]
     assert step["shell"] == "bash"
     assert step["env"]["PR_BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
-    result = subprocess.run([bash, "-eo", "pipefail", "-c", step["run"]],
-                            cwd=tmp_path, env={**os.environ, "PR_BASE_SHA": base, "PR_LABELS": labels},
-                            capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [bash, "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "PR_BASE_SHA": base, "PR_LABELS": labels},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert (result.returncode == 0) is expected, (result.stdout, result.stderr)

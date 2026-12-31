@@ -25,8 +25,16 @@ def test_ci_workflow_runs_pinned_actionlint_immediately_after_checkout():
     assert steps[0]["uses"].startswith("actions/checkout@")
     actionlint_step = steps[1]
     assert actionlint_step["run"].split() == [
-        "docker", "run", "--rm", "--network=none", "--read-only",
-        "-v", '"$GITHUB_WORKSPACE:/repo:ro"', "-w", "/repo", lint_workflows.ACTIONLINT_IMAGE,
+        "docker",
+        "run",
+        "--rm",
+        "--network=none",
+        "--read-only",
+        "-v",
+        '"$GITHUB_WORKSPACE:/repo:ro"',
+        "-w",
+        "/repo",
+        lint_workflows.ACTIONLINT_IMAGE,
     ]
     image, _, digest = lint_workflows.ACTIONLINT_IMAGE.partition("@sha256:")
     assert image == "rhysd/actionlint:1.7.7" and len(bytes.fromhex(digest)) == 32
@@ -87,7 +95,9 @@ def test_lint_workflows_exits_nonzero_when_no_runner_available(monkeypatch, caps
     assert "rhysd/actionlint:1.7.7" in captured.err
 
 
-@pytest.mark.parametrize("path", ["--version", "README.md", ".github/workflows/../../bad.yml"])
+@pytest.mark.parametrize(
+    "path", ["--version", "README.md", ".github/workflows/../../bad.yml"]
+)
 def test_lint_workflows_refuses_non_workflow_arguments(path, capsys):
     assert lint_workflows.main([path]) == 2
     assert "not a repository workflow file" in capsys.readouterr().err

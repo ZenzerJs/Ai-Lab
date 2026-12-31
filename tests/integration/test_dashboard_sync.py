@@ -58,7 +58,9 @@ def test_fresh_temp_db_has_no_hardcoded_outlines_defects_or_tool_errors(tmp_path
     assert ops["summary"]["baseline"]["defect_runs"] is None
     assert ops["summary"]["icm"]["defect_runs"] is None
 
-    headline = build_data.build_headline_block([], {"has_measured_data": False}, operational=ops)
+    headline = build_data.build_headline_block(
+        [], {"has_measured_data": False}, operational=ops
+    )
     assert headline is None
 
     # When verification_status column exists on ops DB, defect_runs is computed dynamically
@@ -88,9 +90,16 @@ def test_fresh_temp_db_has_no_hardcoded_outlines_defects_or_tool_errors(tmp_path
     ops2 = build_data.build_operational_block(ops_db_path=ops_with_col_db)
     assert ops2["summary"]["baseline"]["defect_runs"] == 1
     assert ops2["summary"]["icm"]["defect_runs"] == 0
-    headline2 = build_data.build_headline_block([], {"has_measured_data": False}, operational=ops2)
+    headline2 = build_data.build_headline_block(
+        [], {"has_measured_data": False}, operational=ops2
+    )
     assert headline2 is not None
-    assert any(s["id"] == "defect_rate" and s["baseline"] == "1/1 defects" and s["icm"] == "0/1 defects" for s in headline2["stats"])
+    assert any(
+        s["id"] == "defect_rate"
+        and s["baseline"] == "1/1 defects"
+        and s["icm"] == "0/1 defects"
+        for s in headline2["stats"]
+    )
 
 
 def test_tool_errors_only_from_db_linked_ndjson_and_ignores_orphans(tmp_path: Path):
@@ -103,7 +112,16 @@ def test_tool_errors_only_from_db_linked_ndjson_and_ignores_orphans(tmp_path: Pa
     orphan = tmp_path / "live_EXP-999_baseline_run1_999.ndjson"
     orphan.write_text(
         "\n".join(
-            json.dumps({"event": "step_update", "step_update": {"step_index": i, "step_type": "tool", "state": "ERROR"}})
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": i,
+                        "step_type": "tool",
+                        "state": "ERROR",
+                    },
+                }
+            )
             for i in range(50)
         )
         + "\n",
@@ -114,11 +132,56 @@ def test_tool_errors_only_from_db_linked_ndjson_and_ignores_orphans(tmp_path: Pa
     base_ev.write_text(
         "\n".join(
             [
-                json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "RUNNING"}}),
-                json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "ERROR"}}),
-                json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "ERROR"}}),
-                json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "COMPLETED"}}),
-                json.dumps({"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool", "state": "ERROR"}}),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 1,
+                            "step_type": "tool",
+                            "state": "RUNNING",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 1,
+                            "step_type": "tool",
+                            "state": "ERROR",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 2,
+                            "step_type": "tool",
+                            "state": "ERROR",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 2,
+                            "step_type": "tool",
+                            "state": "COMPLETED",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 3,
+                            "step_type": "tool",
+                            "state": "ERROR",
+                        },
+                    }
+                ),
             ]
         )
         + "\n",
@@ -128,8 +191,26 @@ def test_tool_errors_only_from_db_linked_ndjson_and_ignores_orphans(tmp_path: Pa
     icm_ev.write_text(
         "\n".join(
             [
-                json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "COMPLETED"}}),
-                json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "ERROR"}}),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 1,
+                            "step_type": "tool",
+                            "state": "COMPLETED",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_index": 2,
+                            "step_type": "tool",
+                            "state": "ERROR",
+                        },
+                    }
+                ),
             ]
         )
         + "\n",
@@ -260,8 +341,12 @@ def test_evaluate_all_quality_mappings_and_real_verdicts(tmp_path: Path):
 
 def test_dashboard_tsx_sources_have_no_stale_hardcoded_literals():
     """Overview.tsx and Experiments.tsx must contain zero stale hardcoded benchmark literals."""
-    overview_text = (ROOT / "dashboard/src/components/workspace/Overview.tsx").read_text(encoding="utf-8")
-    experiments_text = (ROOT / "dashboard/src/components/workspace/Experiments.tsx").read_text(encoding="utf-8")
+    overview_text = (
+        ROOT / "dashboard/src/components/workspace/Overview.tsx"
+    ).read_text(encoding="utf-8")
+    experiments_text = (
+        ROOT / "dashboard/src/components/workspace/Experiments.tsx"
+    ).read_text(encoding="utf-8")
     combined = overview_text + "\n" + experiments_text
 
     for stale in (
@@ -285,9 +370,13 @@ def test_unpriced_live_runs_preserve_token_and_duration_telemetry(tmp_path: Path
     ev_file = tmp_path / "bench_live.ndjson"
     ev_file.write_text('{"event":"init"}\n{"event":"result"}\n', encoding="utf-8")
     import hashlib
+
     ev_hash = hashlib.sha256(ev_file.read_bytes()).hexdigest()
 
-    for arm, inp, out, dur in [("baseline", 40_000, 5_000, 42.5), ("icm", 32_000, 4_000, 31.0)]:
+    for arm, inp, out, dur in [
+        ("baseline", 40_000, 5_000, 42.5),
+        ("icm", 32_000, 4_000, 31.0),
+    ]:
         ledger.record_run(
             task_id="BENCH-002",
             arm=arm,
@@ -332,15 +421,25 @@ def test_import_orphan_evidence_runs_idempotent_and_excluded(tmp_path: Path):
 
     ev_dir = tmp_path / "evidence"
     ev_dir.mkdir()
-    src_active = ROOT / "experiments/evidence/live_EXP-001_baseline_run1_1791060060.ndjson"
+    src_active = (
+        ROOT / "experiments/evidence/live_EXP-001_baseline_run1_1791060060.ndjson"
+    )
     src_icm = ROOT / "experiments/evidence/live_EXP-001_icm_run1_1791060101.ndjson"
-    src_orphan = ROOT / "experiments/evidence/live_EXP-001_baseline_run1_1791059906.ndjson"
+    src_orphan = (
+        ROOT / "experiments/evidence/live_EXP-001_baseline_run1_1791059906.ndjson"
+    )
     for p in (src_active, src_icm, src_orphan):
         shutil.copy2(p, ev_dir / p.name)
 
     import hashlib
-    for arm, p in [("baseline", ev_dir / src_active.name), ("icm", ev_dir / src_icm.name)]:
-        parsed = ledger.validate_and_parse_telemetry(p.read_text(encoding="utf-8").splitlines())
+
+    for arm, p in [
+        ("baseline", ev_dir / src_active.name),
+        ("icm", ev_dir / src_icm.name),
+    ]:
+        parsed = ledger.validate_and_parse_telemetry(
+            p.read_text(encoding="utf-8").splitlines()
+        )
         u = parsed["usage"]
         tm = parsed["tool_metrics"]
         ledger.record_run(
@@ -385,7 +484,10 @@ def test_import_orphan_evidence_runs_idempotent_and_excluded(tmp_path: Path):
     assert after_cum["imported_runs_count"] == 1
     assert after_cum["total_baseline_cost_usd"] == before_cum["total_baseline_cost_usd"]
     assert after_cum["total_icm_cost_usd"] == before_cum["total_icm_cost_usd"]
-    assert after_payload["quality_rubric"]["tool_errors"] == before_payload["quality_rubric"]["tool_errors"]
+    assert (
+        after_payload["quality_rubric"]["tool_errors"]
+        == before_payload["quality_rubric"]["tool_errors"]
+    )
     imported_rows = [r for r in after_payload["runs"] if r["source_kind"] == "imported"]
     assert len(imported_rows) == 1
     assert imported_rows[0]["evidence_status"] == "verified"
@@ -393,10 +495,16 @@ def test_import_orphan_evidence_runs_idempotent_and_excluded(tmp_path: Path):
     conn.close()
 
 
-def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_path: Path, monkeypatch):
+def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(
+    tmp_path: Path, monkeypatch
+):
     """iteration_lineage groups by (model, version), excludes noise, preserves schema, and computes matched deltas."""
     monkeypatch.setattr(build_data, "OPS_DB_PATH", tmp_path / "missing.db")
-    monkeypatch.setattr(evaluate_all_quality, "evaluate_all", lambda **_: {"tasks": [], "quality_ci": {}})
+    monkeypatch.setattr(
+        evaluate_all_quality,
+        "evaluate_all",
+        lambda **_: {"tasks": [], "quality_ci": {}},
+    )
 
     db_file = tmp_path / "lineage.db"
     conn = ledger.get_connection(db_file)
@@ -446,27 +554,168 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
 
     # Model 1: gemini-2.5-pro (separate cache accounting)
     # Baseline runs BENCH-001 (x2), BENCH-002, and extra unmatched BENCH-EXTRA-BASE
-    _add("BENCH-001", "baseline", "gemini-2.5-pro", 4000, 1000, cache=0, run_index=1, llm_calls=8, tpl=1.0, busts=2)
-    _add("BENCH-001", "baseline", "gemini-2.5-pro", 4000, 1000, cache=0, run_index=2, llm_calls=8, tpl=1.0, busts=2)
-    _add("BENCH-002", "baseline", "gemini-2.5-pro", 8000, 2000, cache=0, run_index=1, llm_calls=10, tpl=1.0, busts=1)
-    _add("BENCH-EXTRA-BASE", "baseline", "gemini-2.5-pro", 100000, 20000, cache=0, run_index=1, llm_calls=20, tpl=1.0, busts=4)
+    _add(
+        "BENCH-001",
+        "baseline",
+        "gemini-2.5-pro",
+        4000,
+        1000,
+        cache=0,
+        run_index=1,
+        llm_calls=8,
+        tpl=1.0,
+        busts=2,
+    )
+    _add(
+        "BENCH-001",
+        "baseline",
+        "gemini-2.5-pro",
+        4000,
+        1000,
+        cache=0,
+        run_index=2,
+        llm_calls=8,
+        tpl=1.0,
+        busts=2,
+    )
+    _add(
+        "BENCH-002",
+        "baseline",
+        "gemini-2.5-pro",
+        8000,
+        2000,
+        cache=0,
+        run_index=1,
+        llm_calls=10,
+        tpl=1.0,
+        busts=1,
+    )
+    _add(
+        "BENCH-EXTRA-BASE",
+        "baseline",
+        "gemini-2.5-pro",
+        100000,
+        20000,
+        cache=0,
+        run_index=1,
+        llm_calls=20,
+        tpl=1.0,
+        busts=4,
+    )
 
     # icm (v1)
-    _add("BENCH-001", "icm", "gemini-2.5-pro", 3000, 800, cache=1000, llm_calls=6, tpl=1.5, busts=1)
-    _add("BENCH-002", "icm", "gemini-2.5-pro", 6000, 1600, cache=2000, llm_calls=6, tpl=1.5, busts=1)
+    _add(
+        "BENCH-001",
+        "icm",
+        "gemini-2.5-pro",
+        3000,
+        800,
+        cache=1000,
+        llm_calls=6,
+        tpl=1.5,
+        busts=1,
+    )
+    _add(
+        "BENCH-002",
+        "icm",
+        "gemini-2.5-pro",
+        6000,
+        1600,
+        cache=2000,
+        llm_calls=6,
+        tpl=1.5,
+        busts=1,
+    )
 
     # icm_v2
-    _add("BENCH-001", "icm_v2", "gemini-2.5-pro", 2000, 600, cache=4000, llm_calls=4, tpl=2.5, busts=0, cv="icm_v2")
-    _add("BENCH-002", "icm_v2", "gemini-2.5-pro", 4000, 1200, cache=8000, llm_calls=4, tpl=2.5, busts=0, cv="icm_v2")
+    _add(
+        "BENCH-001",
+        "icm_v2",
+        "gemini-2.5-pro",
+        2000,
+        600,
+        cache=4000,
+        llm_calls=4,
+        tpl=2.5,
+        busts=0,
+        cv="icm_v2",
+    )
+    _add(
+        "BENCH-002",
+        "icm_v2",
+        "gemini-2.5-pro",
+        4000,
+        1200,
+        cache=8000,
+        llm_calls=4,
+        tpl=2.5,
+        busts=0,
+        cv="icm_v2",
+    )
 
     # icm_v3 (includes unmatched BENCH-EXTRA-V3 that must not alter matched deltas)
-    _add("BENCH-001", "icm_v3", "gemini-2.5-pro", 1200, 500, cache=6000, llm_calls=3, tpl=3.0, busts=0, cv="icm_v3")
-    _add("BENCH-002", "icm_v3", "gemini-2.5-pro", 2400, 1000, cache=12000, llm_calls=3, tpl=3.0, busts=0, cv="icm_v3")
-    _add("BENCH-EXTRA-V3", "icm_v3", "gemini-2.5-pro", 10, 10, cache=0, llm_calls=1, tpl=1.0, busts=0, cv="icm_v3")
+    _add(
+        "BENCH-001",
+        "icm_v3",
+        "gemini-2.5-pro",
+        1200,
+        500,
+        cache=6000,
+        llm_calls=3,
+        tpl=3.0,
+        busts=0,
+        cv="icm_v3",
+    )
+    _add(
+        "BENCH-002",
+        "icm_v3",
+        "gemini-2.5-pro",
+        2400,
+        1000,
+        cache=12000,
+        llm_calls=3,
+        tpl=3.0,
+        busts=0,
+        cv="icm_v3",
+    )
+    _add(
+        "BENCH-EXTRA-V3",
+        "icm_v3",
+        "gemini-2.5-pro",
+        10,
+        10,
+        cache=0,
+        llm_calls=1,
+        tpl=1.0,
+        busts=0,
+        cv="icm_v3",
+    )
 
     # icm_staged
-    _add("BENCH-001", "icm_staged", "gemini-2.5-pro", 1000, 400, cache=7000, llm_calls=2, tpl=4.0, busts=0, cv="icm_staged")
-    _add("BENCH-002", "icm_staged", "gemini-2.5-pro", 2000, 800, cache=14000, llm_calls=2, tpl=4.0, busts=0, cv="icm_staged")
+    _add(
+        "BENCH-001",
+        "icm_staged",
+        "gemini-2.5-pro",
+        1000,
+        400,
+        cache=7000,
+        llm_calls=2,
+        tpl=4.0,
+        busts=0,
+        cv="icm_staged",
+    )
+    _add(
+        "BENCH-002",
+        "icm_staged",
+        "gemini-2.5-pro",
+        2000,
+        800,
+        cache=14000,
+        llm_calls=2,
+        tpl=4.0,
+        busts=0,
+        cv="icm_staged",
+    )
 
     # Model 2: claude-sonnet-5-5 (subset cache accounting)
     _add("BENCH-001", "baseline", "claude-sonnet-5-5", 1000, 100, cache=200)
@@ -476,10 +725,47 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
     _add("BENCH-001", "icm_v3", "unpriced-custom-model", 500, 50, cache=0, cv="icm_v3")
 
     # Noise: fixture, imported, simulation, unverified -> must be excluded from iteration_lineage
-    _add("BENCH-NOISE", "icm_v3", "gemini-2.5-pro", 999999, 999999, source_kind="fixture", evidence_status="unverified", cv="icm_v3")
-    _add("BENCH-NOISE", "icm_v3", "gemini-2.5-pro", 999999, 999999, source_kind="imported", evidence_status="verified", cv="icm_v3")
-    _add("BENCH-NOISE", "icm_v3", "gemini-2.5-pro", 999999, 999999, source_kind="live", evidence_status="verified", is_sim=True, cv="icm_v3")
-    _add("BENCH-NOISE", "icm_v3", "gemini-2.5-pro", 999999, 999999, source_kind="live", evidence_status="unverified", cv="icm_v3")
+    _add(
+        "BENCH-NOISE",
+        "icm_v3",
+        "gemini-2.5-pro",
+        999999,
+        999999,
+        source_kind="fixture",
+        evidence_status="unverified",
+        cv="icm_v3",
+    )
+    _add(
+        "BENCH-NOISE",
+        "icm_v3",
+        "gemini-2.5-pro",
+        999999,
+        999999,
+        source_kind="imported",
+        evidence_status="verified",
+        cv="icm_v3",
+    )
+    _add(
+        "BENCH-NOISE",
+        "icm_v3",
+        "gemini-2.5-pro",
+        999999,
+        999999,
+        source_kind="live",
+        evidence_status="verified",
+        is_sim=True,
+        cv="icm_v3",
+    )
+    _add(
+        "BENCH-NOISE",
+        "icm_v3",
+        "gemini-2.5-pro",
+        999999,
+        999999,
+        source_kind="live",
+        evidence_status="unverified",
+        cv="icm_v3",
+    )
     conn.close()
 
     payload = build_data.build_data_payload(db_path=db_file)
@@ -509,10 +795,22 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
 
     lineage = payload["iteration_lineage"]
     assert lineage["has_data"] is True
-    assert {c["id"] for c in lineage["contracts"]} >= {"icm_v1", "icm_lite", "icm_v2", "icm_v3", "icm_staged"}
+    assert {c["id"] for c in lineage["contracts"]} >= {
+        "icm_v1",
+        "icm_lite",
+        "icm_v2",
+        "icm_v3",
+        "icm_staged",
+    }
 
     gem_versions = [v for v in lineage["versions"] if v["model"] == "gemini-2.5-pro"]
-    assert [v["version"] for v in gem_versions] == ["baseline", "icm_v1", "icm_v2", "icm_v3", "icm_staged"]
+    assert [v["version"] for v in gem_versions] == [
+        "baseline",
+        "icm_v1",
+        "icm_v2",
+        "icm_v3",
+        "icm_staged",
+    ]
     gem_by_ver = {v["version"]: v for v in gem_versions}
 
     # BENCH-NOISE excluded everywhere
@@ -528,15 +826,26 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
     assert len(gem_by_ver["icm_staged"]["changes_from_prev"]) > 0
 
     # Matched-cohort deltas strictly exclude BENCH-EXTRA-BASE and BENCH-EXTRA-V3
-    assert gem_by_ver["icm_v3"]["task_ids"] == ["BENCH-001", "BENCH-002", "BENCH-EXTRA-V3"]
-    assert gem_by_ver["icm_v3"]["matched_baseline_task_ids"] == ["BENCH-001", "BENCH-002"]
+    assert gem_by_ver["icm_v3"]["task_ids"] == [
+        "BENCH-001",
+        "BENCH-002",
+        "BENCH-EXTRA-V3",
+    ]
+    assert gem_by_ver["icm_v3"]["matched_baseline_task_ids"] == [
+        "BENCH-001",
+        "BENCH-002",
+    ]
 
     # Verify exact per-task paired means vs baseline and vs parent_version
     gem_rates = ledger.get_pricing("gemini-2.5-pro", db_path=db_file)
 
     def _gem_cost(inp, out, cache):
         return round(
-            (inp * gem_rates["input_usd_per_mtok"] + cache * gem_rates["cache_read_usd_per_mtok"] + out * gem_rates["output_usd_per_mtok"])
+            (
+                inp * gem_rates["input_usd_per_mtok"]
+                + cache * gem_rates["cache_read_usd_per_mtok"]
+                + out * gem_rates["output_usd_per_mtok"]
+            )
             / 1_000_000.0,
             6,
         )
@@ -544,32 +853,57 @@ def test_iteration_lineage_multi_version_matched_cohort_and_model_isolation(tmp_
     base_matched_mean = (_gem_cost(4000, 1000, 0) + _gem_cost(8000, 2000, 0)) / 2.0
     v2_matched_mean = (_gem_cost(2000, 600, 4000) + _gem_cost(4000, 1200, 8000)) / 2.0
     v3_matched_mean = (_gem_cost(1200, 500, 6000) + _gem_cost(2400, 1000, 12000)) / 2.0
-    staged_matched_mean = (_gem_cost(1000, 400, 7000) + _gem_cost(2000, 800, 14000)) / 2.0
+    staged_matched_mean = (
+        _gem_cost(1000, 400, 7000) + _gem_cost(2000, 800, 14000)
+    ) / 2.0
 
-    expected_v3_vs_base = round((v3_matched_mean - base_matched_mean) / base_matched_mean * 100.0, 2)
-    expected_v3_vs_v2 = round((v3_matched_mean - v2_matched_mean) / v2_matched_mean * 100.0, 2)
-    expected_staged_vs_v3 = round((staged_matched_mean - v3_matched_mean) / v3_matched_mean * 100.0, 2)
+    expected_v3_vs_base = round(
+        (v3_matched_mean - base_matched_mean) / base_matched_mean * 100.0, 2
+    )
+    expected_v3_vs_v2 = round(
+        (v3_matched_mean - v2_matched_mean) / v2_matched_mean * 100.0, 2
+    )
+    expected_staged_vs_v3 = round(
+        (staged_matched_mean - v3_matched_mean) / v3_matched_mean * 100.0, 2
+    )
 
     assert gem_by_ver["baseline"]["cost_delta_vs_baseline_pct"] is None
     assert gem_by_ver["icm_v1"]["cost_delta_vs_prev_version_pct"] is None
     assert gem_by_ver["icm_v3"]["cost_delta_vs_baseline_pct"] == expected_v3_vs_base
-    assert gem_by_ver["icm_v3"]["savings_vs_baseline_pct"] == round(-expected_v3_vs_base, 2)
+    assert gem_by_ver["icm_v3"]["savings_vs_baseline_pct"] == round(
+        -expected_v3_vs_base, 2
+    )
     assert gem_by_ver["icm_v3"]["cost_delta_vs_prev_version_pct"] == expected_v3_vs_v2
-    assert gem_by_ver["icm_staged"]["cost_delta_vs_prev_version_pct"] == expected_staged_vs_v3
+    assert (
+        gem_by_ver["icm_staged"]["cost_delta_vs_prev_version_pct"]
+        == expected_staged_vs_v3
+    )
 
     # Diagnostics & separate cache accounting
     assert gem_by_ver["icm_v2"]["mean_llm_calls"] == 4.0
     assert gem_by_ver["icm_v2"]["mean_tools_per_call"] == 2.5
     assert gem_by_ver["icm_v2"]["total_cache_busts"] == 0
-    assert gem_by_ver["icm_v2"]["mean_cache_hit_ratio"] == pytest.approx(12000 / (6000 + 12000))
+    assert gem_by_ver["icm_v2"]["mean_cache_hit_ratio"] == pytest.approx(
+        12000 / (6000 + 12000)
+    )
 
     # Model isolation + subset cache accounting (claude-sonnet-5-5)
-    claude_v3 = next(v for v in lineage["versions"] if v["model"] == "claude-sonnet-5-5" and v["version"] == "icm_v3")
+    claude_v3 = next(
+        v
+        for v in lineage["versions"]
+        if v["model"] == "claude-sonnet-5-5" and v["version"] == "icm_v3"
+    )
     assert claude_v3["mean_cache_hit_ratio"] == pytest.approx(400 / 500)
-    assert claude_v3["cost_delta_vs_prev_version_pct"] is None  # no claude icm_v2 parent
+    assert (
+        claude_v3["cost_delta_vs_prev_version_pct"] is None
+    )  # no claude icm_v2 parent
 
     # Unpriced model never blended into dollar averages
-    unpriced_v3 = next(v for v in lineage["versions"] if v["model"] == "unpriced-custom-model" and v["version"] == "icm_v3")
+    unpriced_v3 = next(
+        v
+        for v in lineage["versions"]
+        if v["model"] == "unpriced-custom-model" and v["version"] == "icm_v3"
+    )
     assert unpriced_v3["n_runs"] == 1
     assert unpriced_v3["priced_n_runs"] == 0
     assert unpriced_v3["mean_cost_usd"] is None

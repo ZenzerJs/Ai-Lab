@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Layers,
   ExternalLink,
@@ -7,9 +7,9 @@ import {
   RefreshCw,
   Sparkles,
   Info,
-} from 'lucide-react';
-import { getPublicUrl } from '../lib/utils';
-import { Button } from './ui/button';
+} from "lucide-react";
+import { getPublicUrl } from "../lib/utils";
+import { Button } from "./ui/button";
 
 interface SandboxOption {
   id: string;
@@ -24,74 +24,76 @@ interface SandboxOption {
 
 const SANDBOXES: SandboxOption[] = [
   {
-    id: 'exp007-topology',
-    title: 'EXP-007: API Gateway Topology Simulator',
-    category: 'Microservices & Telemetry',
-    governedPath: 'sandbox/exp007_governed/index.html',
-    vanillaPath: 'sandbox/exp007_vanilla/index.html',
+    id: "exp007-topology",
+    title: "EXP-007: API Gateway Topology Simulator",
+    category: "Microservices & Telemetry",
+    governedPath: "sandbox/exp007_governed/index.html",
+    vanillaPath: "sandbox/exp007_vanilla/index.html",
     description:
-      'Real-time SVG ingress topology with load velocity sliders, animated packet flow, sparkline telemetry, and chaos injection triggers.',
-    assertions: '3/3 Playwright Assertions Passed (100% Functional Parity)',
+      "Real-time SVG ingress topology with load velocity sliders, animated packet flow, sparkline telemetry, and chaos injection triggers.",
+    assertions: "3/3 Playwright Assertions Passed (100% Functional Parity)",
     highlights: [
-      'Interactive SVG flow paths with dynamic stroke-dasharray animation',
-      'Live chaos spike injection with dynamic p99 latency SLO alert banner',
-      'Telemetry trace drawer with raw timing logs and machine receipts',
+      "Interactive SVG flow paths with dynamic stroke-dasharray animation",
+      "Live chaos spike injection with dynamic p99 latency SLO alert banner",
+      "Telemetry trace drawer with raw timing logs and machine receipts",
     ],
   },
   {
-    id: 'exp008-interview',
-    title: 'EXP-008: ResumeForge Grounded Interview System',
-    category: 'Full-Stack Agent Workspace',
-    governedPath: 'sandbox/exp008_governed/index.html',
-    vanillaPath: 'sandbox/exp008_vanilla/index.html',
+    id: "exp008-interview",
+    title: "EXP-008: ResumeForge Grounded Interview System",
+    category: "Full-Stack Agent Workspace",
+    governedPath: "sandbox/exp008_governed/index.html",
+    vanillaPath: "sandbox/exp008_vanilla/index.html",
     description:
-      'Evidence-grounded, multi-turn technical interview console with real-time 4-axis rubric scoring, evidence citation mapping, and scorecard modal.',
-    assertions: 'Multi-turn dialog & evidence grounding verified',
+      "Evidence-grounded, multi-turn technical interview console with real-time 4-axis rubric scoring, evidence citation mapping, and scorecard modal.",
+    assertions: "Multi-turn dialog & evidence grounding verified",
     highlights: [
-      'Split-console interview layout with question stream and timer readout',
-      'Real-time evidence inspector displaying targeted evidence spans',
-      'Accessible dialog scorecard displaying 4-axis rubric breakdown',
+      "Split-console interview layout with question stream and timer readout",
+      "Real-time evidence inspector displaying targeted evidence spans",
+      "Accessible dialog scorecard displaying 4-axis rubric breakdown",
     ],
   },
   {
-    id: 'showcase-3arena',
-    title: '3-Arena Interactive Portfolio Exhibition',
-    category: 'Interactive Suite',
-    governedPath: 'visual_showcase_2.html',
+    id: "showcase-3arena",
+    title: "3-Arena Interactive Portfolio Exhibition",
+    category: "Interactive Suite",
+    governedPath: "visual_showcase_2.html",
     description:
-      'Comprehensive 3-Arena interactive portfolio showcasing live SVG topology, head-to-head split view, and auditable token telemetry.',
-    assertions: 'Comprehensive Interactive Exhibition',
+      "Comprehensive 3-Arena interactive portfolio showcasing live SVG topology, head-to-head split view, and auditable token telemetry.",
+    assertions: "Comprehensive Interactive Exhibition",
     highlights: [
-      'Section 01: Live SVG Ingress Gateway Topology with Load Slider',
-      'Section 02: Head-to-Head Split-Screen Visual Arena',
-      'Section 03: Telemetry Receipts Drawer with thinking token audit',
+      "Section 01: Live SVG Ingress Gateway Topology with Load Slider",
+      "Section 02: Head-to-Head Split-Screen Visual Arena",
+      "Section 03: Telemetry Receipts Drawer with thinking token audit",
     ],
   },
   {
-    id: 'exp005-landing',
-    title: 'EXP-005: SaaS High-Conversion Landing Page',
-    category: 'Frontend UI',
-    governedPath: 'sandbox/governed/index.html',
-    vanillaPath: 'sandbox/vanilla/index.html',
+    id: "exp005-landing",
+    title: "EXP-005: SaaS High-Conversion Landing Page",
+    category: "Frontend UI",
+    governedPath: "sandbox/governed/index.html",
+    vanillaPath: "sandbox/vanilla/index.html",
     description:
-      'Modern dark glassmorphism SaaS landing page generated with zero ICM defects vs 2 baseline functional bugs.',
-    assertions: 'Visual layout & interactive components verified',
+      "Modern dark glassmorphism SaaS landing page generated with zero ICM defects vs 2 baseline functional bugs.",
+    assertions: "Visual layout & interactive components verified",
     highlights: [
-      'Dark glassmorphism card elevation with responsive flex grids',
-      'Animated hero badge and interactive pricing tier cards',
-      'Zero layout shift or DOM errors in governed output',
+      "Dark glassmorphism card elevation with responsive flex grids",
+      "Animated hero badge and interactive pricing tier cards",
+      "Zero layout shift or DOM errors in governed output",
     ],
   },
 ];
 
 export const SandboxViewer: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string>(SANDBOXES[0].id);
-  const [selectedArm, setSelectedArm] = useState<'governed' | 'vanilla'>('governed');
+  const [selectedArm, setSelectedArm] = useState<"governed" | "vanilla">(
+    "governed"
+  );
   const [iframeKey, setIframeKey] = useState<number>(0);
 
   const current = SANDBOXES.find((s) => s.id === selectedId) ?? SANDBOXES[0];
   const activePath =
-    selectedArm === 'vanilla' && current.vanillaPath
+    selectedArm === "vanilla" && current.vanillaPath
       ? current.vanillaPath
       : current.governedPath;
 
@@ -105,13 +107,16 @@ export const SandboxViewer: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <Layers className="size-5 text-primary-light" />
-              <h1 className="text-xl font-bold text-white tracking-tight">Interactive Sandbox Runner</h1>
+              <h1 className="text-xl font-bold text-white tracking-tight">
+                Interactive Sandbox Runner
+              </h1>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-sage/10 text-sage border border-sage/30">
                 Live In-Dashboard Previews
               </span>
             </div>
             <p className="text-xs text-muted-foreground mt-1 font-mono">
-              Directly interact with the artifacts and user interfaces built by autonomous agents under ICM governance.
+              Directly interact with the artifacts and user interfaces built by
+              autonomous agents under ICM governance.
             </p>
           </div>
 
@@ -152,12 +157,14 @@ export const SandboxViewer: React.FC = () => {
                 }}
                 className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-2 ${
                   selectedId === s.id
-                    ? 'bg-primary text-white shadow-md shadow-primary/20'
-                    : 'bg-card border border-surface-border text-muted-foreground hover:text-white'
+                    ? "bg-primary text-white shadow-md shadow-primary/20"
+                    : "bg-card border border-surface-border text-muted-foreground hover:text-white"
                 }`}
               >
-                <span>{s.title.split(':')[0]}</span>
-                <span className="text-[10px] opacity-75 font-mono">({s.category})</span>
+                <span>{s.title.split(":")[0]}</span>
+                <span className="text-[10px] opacity-75 font-mono">
+                  ({s.category})
+                </span>
               </button>
             ))}
           </div>
@@ -166,26 +173,26 @@ export const SandboxViewer: React.FC = () => {
             <div className="inline-flex p-1 rounded-lg bg-card border border-surface-border text-xs font-mono shrink-0">
               <button
                 onClick={() => {
-                  setSelectedArm('governed');
+                  setSelectedArm("governed");
                   setIframeKey((k) => k + 1);
                 }}
                 className={`px-3 py-1 rounded-md font-semibold transition-all ${
-                  selectedArm === 'governed'
-                    ? 'bg-sage text-black font-bold'
-                    : 'text-muted-foreground hover:text-white'
+                  selectedArm === "governed"
+                    ? "bg-sage text-black font-bold"
+                    : "text-muted-foreground hover:text-white"
                 }`}
               >
                 Governed (ICM)
               </button>
               <button
                 onClick={() => {
-                  setSelectedArm('vanilla');
+                  setSelectedArm("vanilla");
                   setIframeKey((k) => k + 1);
                 }}
                 className={`px-3 py-1 rounded-md font-semibold transition-all ${
-                  selectedArm === 'vanilla'
-                    ? 'bg-surface text-white border border-surface-border'
-                    : 'text-muted-foreground hover:text-white'
+                  selectedArm === "vanilla"
+                    ? "bg-surface text-white border border-surface-border"
+                    : "text-muted-foreground hover:text-white"
                 }`}
               >
                 Vanilla (Baseline)
@@ -201,7 +208,9 @@ export const SandboxViewer: React.FC = () => {
               <Sparkles className="size-4 text-primary-light" />
               <span>{current.title}</span>
             </div>
-            <p className="text-gray-300 font-sans text-xs">{current.description}</p>
+            <p className="text-gray-300 font-sans text-xs">
+              {current.description}
+            </p>
           </div>
 
           <div className="flex flex-col items-start md:items-end gap-1 text-[11px] shrink-0">
@@ -210,7 +219,8 @@ export const SandboxViewer: React.FC = () => {
               {current.assertions}
             </span>
             <span className="text-muted-foreground font-mono">
-              Active Arm: <strong className="text-white uppercase">{selectedArm}</strong>
+              Active Arm:{" "}
+              <strong className="text-white uppercase">{selectedArm}</strong>
             </span>
           </div>
         </div>
@@ -256,7 +266,10 @@ export const SandboxViewer: React.FC = () => {
         </h3>
         <ul className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono text-gray-300">
           {current.highlights.map((h, i) => (
-            <li key={i} className="p-3 rounded-lg bg-card border border-surface-border flex items-start gap-2">
+            <li
+              key={i}
+              className="p-3 rounded-lg bg-card border border-surface-border flex items-start gap-2"
+            >
               <CheckCircle2 className="size-4 text-sage shrink-0 mt-0.5" />
               <span>{h}</span>
             </li>

@@ -1,4 +1,5 @@
 """File selection and ordering are part of the persisted workspace digest."""
+
 import hashlib
 import os
 from pathlib import Path
@@ -21,8 +22,23 @@ def assert_tree(root, names):
 def test_workspace_walk_prunes_without_changing_scope_or_digest(tmp_path, monkeypatch):
     # Root's own name does not exclude all of its contents. Only relative parts count.
     root = tmp_path / "__pycache__"
-    included = ["a/sub", "a.txt", ".env.example", ".pyc", "plain", "foo.pyc/kept", ".github/workflow"]
-    excluded = ["pkg/__pycache__/nested/x", ".git/objects/a", "pkg/.pytest_cache/a", "ignored.pyo", "x.pyc", "pkg/.git"]
+    included = [
+        "a/sub",
+        "a.txt",
+        ".env.example",
+        ".pyc",
+        "plain",
+        "foo.pyc/kept",
+        ".github/workflow",
+    ]
+    excluded = [
+        "pkg/__pycache__/nested/x",
+        ".git/objects/a",
+        "pkg/.pytest_cache/a",
+        "ignored.pyo",
+        "x.pyc",
+        "pkg/.git",
+    ]
     for i, name in enumerate(included + excluded):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,7 +56,10 @@ def test_workspace_walk_prunes_without_changing_scope_or_digest(tmp_path, monkey
     monkeypatch.setattr(os, "scandir", track)
     wanted = assert_tree(root, included)
     assert list(runner._tree_files(root)) == wanted
-    assert not any({".git", ".pytest_cache", "__pycache__"}.intersection(Path(name).parts) for name in visited)
+    assert not any(
+        {".git", ".pytest_cache", "__pycache__"}.intersection(Path(name).parts)
+        for name in visited
+    )
 
 
 def test_workspace_walk_keeps_file_links_but_not_directory_links(tmp_path):

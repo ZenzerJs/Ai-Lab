@@ -13,7 +13,9 @@ import pytest
 from scripts import campaign, ledger, runner
 
 
-def _make_manifest(num_tasks: int = 25, arms=("baseline", "icm_v3"), model: str = "gemini-4-neon"):
+def _make_manifest(
+    num_tasks: int = 25, arms=("baseline", "icm_v3"), model: str = "gemini-4-neon"
+):
     tasks = [f"TASK-{i:03d}" for i in range(1, num_tasks + 1)]
     return campaign.plan_campaign(
         tasks=tasks,
@@ -25,7 +27,9 @@ def _make_manifest(num_tasks: int = 25, arms=("baseline", "icm_v3"), model: str 
     )
 
 
-def test_50_slot_campaign_recovery_skips_completed_and_quarantines_ambiguous(tmp_path: Path):
+def test_50_slot_campaign_recovery_skips_completed_and_quarantines_ambiguous(
+    tmp_path: Path,
+):
     db_file = tmp_path / "recovery.db"
     manifest = _make_manifest(num_tasks=25, arms=("baseline", "icm_v3"))
     assert len(manifest.slots) == 50
@@ -47,14 +51,23 @@ def test_50_slot_campaign_recovery_skips_completed_and_quarantines_ambiguous(tmp
     slot_rows = campaign.sync_campaign_slots(conn, manifest)
     assert len(slot_rows) == 50
     for s in ordered[:10]:
-        ok, _ = campaign.claim_campaign_slot(conn, manifest.campaign_id, s.slot_id, f"att-pre-{s.slot_id}")
+        ok, _ = campaign.claim_campaign_slot(
+            conn, manifest.campaign_id, s.slot_id, f"att-pre-{s.slot_id}"
+        )
         assert ok
         assert campaign.finalize_campaign_slot(
-            conn, manifest.campaign_id, s.slot_id, f"att-pre-{s.slot_id}", "completed", cost_usd=0.10
+            conn,
+            manifest.campaign_id,
+            s.slot_id,
+            f"att-pre-{s.slot_id}",
+            "completed",
+            cost_usd=0.10,
         )
 
     crashed_slot = ordered[10]
-    ok, _ = campaign.claim_campaign_slot(conn, manifest.campaign_id, crashed_slot.slot_id, "att-crashed")
+    ok, _ = campaign.claim_campaign_slot(
+        conn, manifest.campaign_id, crashed_slot.slot_id, "att-crashed"
+    )
     assert ok
     # Simulate dead PID holding the lock when crash occurred
     with conn:
@@ -99,7 +112,9 @@ def test_50_slot_campaign_recovery_skips_completed_and_quarantines_ambiguous(tmp
     assert len(calls) == 39
 
 
-def test_real_subprocess_kill_mid_slot_quarantines_ambiguous_and_resumes(tmp_path: Path):
+def test_real_subprocess_kill_mid_slot_quarantines_ambiguous_and_resumes(
+    tmp_path: Path,
+):
     db_file = tmp_path / "subproc.db"
     manifest_file = tmp_path / "manifest.json"
     sentinel_file = tmp_path / "started_slot2.txt"
@@ -179,7 +194,9 @@ def test_real_subprocess_kill_mid_slot_quarantines_ambiguous_and_resumes(tmp_pat
     assert status_row["status"] == "ambiguous"
 
 
-def test_dual_coordinator_rejection_when_live_pid_holds_lock(tmp_path: Path, monkeypatch):
+def test_dual_coordinator_rejection_when_live_pid_holds_lock(
+    tmp_path: Path, monkeypatch
+):
     db_file = tmp_path / "lock.db"
     manifest = _make_manifest(num_tasks=1, arms=("baseline",))
     conn = ledger.get_connection(db_file)
@@ -228,18 +245,37 @@ def test_fenced_attempt_id_prevents_stale_worker_overwrite(tmp_path: Path):
 
     conn = ledger.get_connection(db_file)
     campaign.sync_campaign_slots(conn, manifest)
-    ok, _ = campaign.claim_campaign_slot(conn, manifest.campaign_id, slot.slot_id, "att-new")
+    ok, _ = campaign.claim_campaign_slot(
+        conn, manifest.campaign_id, slot.slot_id, "att-new"
+    )
     assert ok
 
     # Stale worker with old attempt_id cannot overwrite
-    assert campaign.finalize_campaign_slot(
-        conn, manifest.campaign_id, slot.slot_id, "att-stale", "failed", error_message="stale"
-    ) is False
+    assert (
+        campaign.finalize_campaign_slot(
+            conn,
+            manifest.campaign_id,
+            slot.slot_id,
+            "att-stale",
+            "failed",
+            error_message="stale",
+        )
+        is False
+    )
 
     # Current attempt_id succeeds
-    assert campaign.finalize_campaign_slot(
-        conn, manifest.campaign_id, slot.slot_id, "att-new", "completed", run_id=7, cost_usd=0.12
-    ) is True
+    assert (
+        campaign.finalize_campaign_slot(
+            conn,
+            manifest.campaign_id,
+            slot.slot_id,
+            "att-new",
+            "completed",
+            run_id=7,
+            cost_usd=0.12,
+        )
+        is True
+    )
 
     row = conn.execute(
         "SELECT status, run_id, estimated_cost_usd FROM campaign_slots WHERE campaign_id = ? AND slot_id = ?",
@@ -301,14 +337,26 @@ def test_suspend_on_missing_telemetry_halts_campaign(tmp_path: Path):
     assert res["halted_reason"] == "missing_telemetry"
 
 
-def test_extract_resolved_model_and_retry_guard_blocks_billed_retry(monkeypatch, tmp_path: Path):
+def test_extract_resolved_model_and_retry_guard_blocks_billed_retry(
+    monkeypatch, tmp_path: Path
+):
     # Prefers stats.models over init.model
     lines = [
         json.dumps({"type": "init", "model": "auto"}),
-        json.dumps({"type": "result", "stats": {"models": {"gemini-4-neon": {"total_tokens": 100}}}}),
+        json.dumps(
+            {
+                "type": "result",
+                "stats": {"models": {"gemini-4-neon": {"total_tokens": 100}}},
+            }
+        ),
     ]
     assert runner._extract_resolved_model(lines) == "gemini-4-neon"
-    assert runner._extract_resolved_model([json.dumps({"type": "init", "model": "gemini-4-helium"})]) == "gemini-4-helium"
+    assert (
+        runner._extract_resolved_model(
+            [json.dumps({"type": "init", "model": "gemini-4-helium"})]
+        )
+        == "gemini-4-helium"
+    )
     assert runner._extract_resolved_model(["not json"]) is None
 
     # Retry guard must NOT retry when output_tokens or cache_read_tokens > 0 even if input_tokens == 0
@@ -367,9 +415,27 @@ def test_staged_two_phase_enforces_shared_total_timeout(tmp_path: Path, monkeypa
             "evidence_hash": "h",
             "stdout_lines": [],
             "cost_status": None,
-            "usage": {"input_tokens": 100, "output_tokens": 10, "thinking_tokens": None, "cache_read_tokens": 0, "total_tokens": 110},
-            "tool_metrics": {"tool_calls_count": 0, "tool_errors_count": 0, "max_consecutive_tool_streak": 0, "loop_detected": False, "events": []},
-            "cache_diagnostics": {"llm_calls_count": 1, "peak_context_tokens": 100, "avg_fresh_input_per_call": None, "cache_bust_count": None, "tools_per_llm_call": 0.0},
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 10,
+                "thinking_tokens": None,
+                "cache_read_tokens": 0,
+                "total_tokens": 110,
+            },
+            "tool_metrics": {
+                "tool_calls_count": 0,
+                "tool_errors_count": 0,
+                "max_consecutive_tool_streak": 0,
+                "loop_detected": False,
+                "events": [],
+            },
+            "cache_diagnostics": {
+                "llm_calls_count": 1,
+                "peak_context_tokens": 100,
+                "avg_fresh_input_per_call": None,
+                "cache_bust_count": None,
+                "tools_per_llm_call": 0.0,
+            },
             "initial_context_tokens": 100,
             "turn2_fresh_inputs": [],
             "duration_seconds": duration,
@@ -380,7 +446,9 @@ def test_staged_two_phase_enforces_shared_total_timeout(tmp_path: Path, monkeypa
 
     # Case A: Phase 1 uses 120s of a 300s total budget -> Phase 2 gets <= 180s
     p2_timeouts = []
-    monkeypatch.setattr(runner, "_invoke_cli_phase_with_infra_retry", lambda **kw: _make_phase(120.0))
+    monkeypatch.setattr(
+        runner, "_invoke_cli_phase_with_infra_retry", lambda **kw: _make_phase(120.0)
+    )
 
     def _fake_p2(**kw):
         p2_timeouts.append(kw["timeout_seconds"])
@@ -388,10 +456,19 @@ def test_staged_two_phase_enforces_shared_total_timeout(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(runner, "_invoke_cli_phase", _fake_p2)
     res_a = runner._run_staged_two_phase(
-        task_id="BENCH-T", arm="icm_staged", run_index=1, model="gemini-4-neon",
-        cmd_bin="gemini", timeout_seconds=300, workspace=_FakeWS(),
-        snapshot_dir=ws_dir, pre_hash="same", instructions_text="do work",
-        evidence_dir=ev_dir, safe_model="gemini-4-neon", start_epoch=1000.0,
+        task_id="BENCH-T",
+        arm="icm_staged",
+        run_index=1,
+        model="gemini-4-neon",
+        cmd_bin="gemini",
+        timeout_seconds=300,
+        workspace=_FakeWS(),
+        snapshot_dir=ws_dir,
+        pre_hash="same",
+        instructions_text="do work",
+        evidence_dir=ev_dir,
+        safe_model="gemini-4-neon",
+        start_epoch=1000.0,
     )
     assert len(p2_timeouts) == 1
     assert 175 <= p2_timeouts[0] <= 180
@@ -399,12 +476,23 @@ def test_staged_two_phase_enforces_shared_total_timeout(tmp_path: Path, monkeypa
 
     # Case B: Phase 1 exhausts total timeout -> Phase 2 must NOT run
     p2_timeouts.clear()
-    monkeypatch.setattr(runner, "_invoke_cli_phase_with_infra_retry", lambda **kw: _make_phase(300.0))
+    monkeypatch.setattr(
+        runner, "_invoke_cli_phase_with_infra_retry", lambda **kw: _make_phase(300.0)
+    )
     res_b = runner._run_staged_two_phase(
-        task_id="BENCH-T", arm="icm_staged", run_index=2, model="gemini-4-neon",
-        cmd_bin="gemini", timeout_seconds=300, workspace=_FakeWS(),
-        snapshot_dir=ws_dir, pre_hash="same", instructions_text="do work",
-        evidence_dir=ev_dir, safe_model="gemini-4-neon", start_epoch=2000.0,
+        task_id="BENCH-T",
+        arm="icm_staged",
+        run_index=2,
+        model="gemini-4-neon",
+        cmd_bin="gemini",
+        timeout_seconds=300,
+        workspace=_FakeWS(),
+        snapshot_dir=ws_dir,
+        pre_hash="same",
+        instructions_text="do work",
+        evidence_dir=ev_dir,
+        safe_model="gemini-4-neon",
+        start_epoch=2000.0,
     )
     assert p2_timeouts == []
     assert res_b["execution_status"] == "timed_out"

@@ -23,11 +23,16 @@ def test_codex_command_uses_exec_json_and_workspace_write():
 def test_codex_turn_usage_maps_to_ledger_cumulative_schema():
     lines = [
         json.dumps({"type": "turn.started", "turn_id": "t1"}),
-        json.dumps({"type": "turn.completed", "usage": {
-            "input_tokens": 1200,
-            "cached_input_tokens": 800,
-            "output_tokens": 240,
-        }}),
+        json.dumps(
+            {
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 1200,
+                    "cached_input_tokens": 800,
+                    "output_tokens": 240,
+                },
+            }
+        ),
     ]
 
     normalized = runner._normalize_codex_events(lines)
@@ -43,13 +48,27 @@ def test_codex_turn_usage_maps_to_ledger_cumulative_schema():
 def test_codex_multiple_turns_use_final_cumulative_usage_without_double_counting():
     lines = [
         json.dumps({"type": "turn.started"}),
-        json.dumps({"type": "turn.completed", "usage": {
-            "input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3,
-        }}),
+        json.dumps(
+            {
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 10,
+                    "cached_input_tokens": 2,
+                    "output_tokens": 3,
+                },
+            }
+        ),
         json.dumps({"type": "turn.started"}),
-        json.dumps({"type": "turn.completed", "usage": {
-            "input_tokens": 35, "cached_input_tokens": 8, "output_tokens": 9,
-        }}),
+        json.dumps(
+            {
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 35,
+                    "cached_input_tokens": 8,
+                    "output_tokens": 9,
+                },
+            }
+        ),
     ]
 
     parsed = ledger.validate_and_parse_telemetry(
@@ -63,10 +82,12 @@ def test_codex_multiple_turns_use_final_cumulative_usage_without_double_counting
 
 
 def test_codex_events_without_usage_do_not_invent_zero_counts():
-    normalized = runner._normalize_codex_events([
-        json.dumps({"type": "turn.started"}),
-        json.dumps({"type": "turn.completed"}),
-    ])
+    normalized = runner._normalize_codex_events(
+        [
+            json.dumps({"type": "turn.started"}),
+            json.dumps({"type": "turn.completed"}),
+        ]
+    )
 
     parsed = ledger.validate_and_parse_telemetry(normalized)
 
@@ -76,11 +97,13 @@ def test_codex_events_without_usage_do_not_invent_zero_counts():
 
 
 def test_codex_malformed_and_non_event_lines_are_ignored():
-    normalized = runner._normalize_codex_events([
-        "not json",
-        json.dumps(["not", "an", "event"]),
-        json.dumps({"type": "item.completed", "item": {"type": "agent_message"}}),
-    ])
+    normalized = runner._normalize_codex_events(
+        [
+            "not json",
+            json.dumps(["not", "an", "event"]),
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message"}}),
+        ]
+    )
 
     assert normalized == []
 
@@ -106,25 +129,37 @@ def test_codex_windows_shim_names_recognized():
 def test_codex_phase1_plan_extraction_reads_agent_message_items():
     lines = [
         json.dumps({"type": "turn.started"}),
-        json.dumps({
-            "type": "item.completed",
-            "item": {"type": "agent_message", "text": "I will inspect the files."},
-        }),
-        json.dumps({
-            "type": "item.completed",
-            "item": {"type": "command_execution", "command": "pytest -q"},
-        }),
-        json.dumps({
-            "type": "item.completed",
-            "item": {
-                "type": "agent_message",
-                "text": "1. Edit a.py\n2. Run pytest tests/test_visible.py",
-            },
-        }),
-        json.dumps({
-            "type": "turn.completed",
-            "usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 50},
-        }),
+        json.dumps(
+            {
+                "type": "item.completed",
+                "item": {"type": "agent_message", "text": "I will inspect the files."},
+            }
+        ),
+        json.dumps(
+            {
+                "type": "item.completed",
+                "item": {"type": "command_execution", "command": "pytest -q"},
+            }
+        ),
+        json.dumps(
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "agent_message",
+                    "text": "1. Edit a.py\n2. Run pytest tests/test_visible.py",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 500,
+                    "cached_input_tokens": 100,
+                    "output_tokens": 50,
+                },
+            }
+        ),
     ]
 
     plan_text, truncated = runner._extract_phase1_plan_text(lines)
@@ -143,15 +178,19 @@ def test_codex_reasoning_effort_and_workspace_grant(monkeypatch):
 
 
 def test_codex_reasoning_counter_and_subset_total():
-    lines = [json.dumps({
-        "type": "turn.completed",
-        "usage": {
-            "input_tokens": 500,
-            "cached_input_tokens": 100,
-            "output_tokens": 50,
-            "reasoning_output_tokens": 10,
-        },
-    })]
+    lines = [
+        json.dumps(
+            {
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 500,
+                    "cached_input_tokens": 100,
+                    "output_tokens": 50,
+                    "reasoning_output_tokens": 10,
+                },
+            }
+        )
+    ]
     parsed = ledger.validate_and_parse_telemetry(
         runner._normalize_codex_events(lines), adapter_name="subset"
     )

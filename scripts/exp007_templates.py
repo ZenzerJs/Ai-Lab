@@ -2,6 +2,7 @@
 scripts/exp007_templates.py - HTML artifact generators for EXP-007 real-time telemetry benchmark.
 """
 
+
 def get_exp007_vanilla_html() -> str:
     return """<!DOCTYPE html>
 <html lang="en">
@@ -530,4 +531,3 @@ def get_exp007_governed_html() -> str:
 </body>
 </html>
 """
-

@@ -9,7 +9,10 @@ import ledger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BASELINE_EXP006_NDJSON = (
-    REPO_ROOT / "experiments" / "evidence" / "live_EXP-006_baseline_run1_1791066412.ndjson"
+    REPO_ROOT
+    / "experiments"
+    / "evidence"
+    / "live_EXP-006_baseline_run1_1791066412.ndjson"
 )
 ICM_EXP006_NDJSON = (
     REPO_ROOT / "experiments" / "evidence" / "live_EXP-006_icm_run1_1791066551.ndjson"
@@ -20,14 +23,104 @@ def test_extract_ndjson_tool_metrics_synthetic_dedup_and_thresholds(tmp_path: Pa
     """Verify step_index deduplication, consecutive streaks, error thresholds, and Path/str/list inputs."""
     lines = [
         json.dumps({"event": "init", "init": {"model": "gemini-4-hydrogen-low"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 0, "state": "DONE", "step_type": "user_input"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_name": "view_file", "tool_info": {"parameters": {"AbsolutePath": "a.py"}}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "tool", "tool_name": "view_file", "tool_info": {"parameters": {"AbsolutePath": "a.py"}}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "view_file", "tool_info": {"parameters": {"AbsolutePath": "b.py"}}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 2, "state": "ERROR", "step_type": "tool", "tool_name": "view_file", "tool_info": {"parameters": {"AbsolutePath": "b.py"}}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "tool", "tool_name": "view_file", "tool_info": {"parameters": {"AbsolutePath": "c.py"}}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 4, "state": "DONE", "step_type": "tool", "tool_name": "write_to_file", "tool_info": {"parameters": {"TargetFile": "d.py"}}}}),
-        json.dumps({"event": "result", "result": {"duration_seconds": 4.2, "num_turns": 1, "usage": {"input_tokens": 100, "output_tokens": 20, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 120}}}),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 0,
+                    "state": "DONE",
+                    "step_type": "user_input",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "view_file",
+                    "tool_info": {"parameters": {"AbsolutePath": "a.py"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "view_file",
+                    "tool_info": {"parameters": {"AbsolutePath": "a.py"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "view_file",
+                    "tool_info": {"parameters": {"AbsolutePath": "b.py"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "state": "ERROR",
+                    "step_type": "tool",
+                    "tool_name": "view_file",
+                    "tool_info": {"parameters": {"AbsolutePath": "b.py"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 3,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "view_file",
+                    "tool_info": {"parameters": {"AbsolutePath": "c.py"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 4,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "write_to_file",
+                    "tool_info": {"parameters": {"TargetFile": "d.py"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "duration_seconds": 4.2,
+                    "num_turns": 1,
+                    "usage": {
+                        "input_tokens": 100,
+                        "output_tokens": 20,
+                        "thinking_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "total_tokens": 120,
+                    },
+                },
+            }
+        ),
     ]
     ndjson_file = tmp_path / "synthetic.ndjson"
     ndjson_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -42,7 +135,9 @@ def test_extract_ndjson_tool_metrics_synthetic_dedup_and_thresholds(tmp_path: Pa
     assert m_list["tool_calls_count"] == 4
     assert m_list["tool_errors_count"] == 1
     assert m_list["max_consecutive_tool_streak"] == 3
-    assert m_list["loop_detected"] is False  # Below default thresholds (6 streak, 3 errors)
+    assert (
+        m_list["loop_detected"] is False
+    )  # Below default thresholds (6 streak, 3 errors)
     assert len(m_list["events"]) == 4
     assert m_list["events"][0] == {
         "seq": 1,
@@ -55,9 +150,13 @@ def test_extract_ndjson_tool_metrics_synthetic_dedup_and_thresholds(tmp_path: Pa
     assert m_list["events"][3]["target_path"] == "d.py"
 
     # Trigger loop via custom streak_threshold or error_threshold
-    m_streak_loop = ledger.extract_ndjson_tool_metrics(lines, streak_threshold=3, error_threshold=5)
+    m_streak_loop = ledger.extract_ndjson_tool_metrics(
+        lines, streak_threshold=3, error_threshold=5
+    )
     assert m_streak_loop["loop_detected"] is True
-    m_err_loop = ledger.extract_ndjson_tool_metrics(lines, streak_threshold=10, error_threshold=1)
+    m_err_loop = ledger.extract_ndjson_tool_metrics(
+        lines, streak_threshold=10, error_threshold=1
+    )
     assert m_err_loop["loop_detected"] is True
 
     # validate_and_parse_telemetry exposes tool_metrics cleanly
@@ -171,7 +270,9 @@ def test_cost_and_tokens_per_passing_patch_with_failed_and_zero_passing(tmp_path
     assert b["passed_count"] == 1
     assert b["pass_rate"] == pytest.approx(0.5)
     assert b["cost_per_passing_patch_usd"] == pytest.approx(1.00)  # (0.40 + 0.60) / 1
-    assert b["tokens_per_passing_patch"] == pytest.approx(300_000.0)  # (100k + 200k) / 1
+    assert b["tokens_per_passing_patch"] == pytest.approx(
+        300_000.0
+    )  # (100k + 200k) / 1
     assert b["total_tool_calls"] == 60
     assert b["total_tool_errors"] == 3
     assert b["loop_runs_count"] == 1
@@ -187,7 +288,9 @@ def test_cost_and_tokens_per_passing_patch_with_failed_and_zero_passing(tmp_path
 
     cum = ledger.cumulative_savings(conn=conn)
     assert cum["arms"]["baseline"]["cost_per_passing_patch_usd"] == pytest.approx(1.00)
-    assert cum["arms"]["baseline"]["tokens_per_passing_patch"] == pytest.approx(300_000.0)
+    assert cum["arms"]["baseline"]["tokens_per_passing_patch"] == pytest.approx(
+        300_000.0
+    )
     assert cum["arms"]["baseline"]["total_tool_errors"] == 3
     assert cum["arms"]["baseline"]["loop_runs_count"] == 1
     assert cum["arms"]["icm"]["cost_per_passing_patch_usd"] is None
@@ -362,8 +465,18 @@ def test_migrate_db_phase2_upgrade_idempotency(tmp_path: Path):
     assert ledger.migrate_db(conn) is False
 
     cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
-    assert {"tool_calls_count", "tool_errors_count", "max_consecutive_tool_streak", "loop_detected"}.issubset(cols)
-    assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'").fetchone() is not None
+    assert {
+        "tool_calls_count",
+        "tool_errors_count",
+        "max_consecutive_tool_streak",
+        "loop_detected",
+    }.issubset(cols)
+    assert (
+        conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='run_events'"
+        ).fetchone()
+        is not None
+    )
     conn.close()
 
 
@@ -411,29 +524,96 @@ def test_cross_model_task_stratification_no_blending(tmp_path: Path):
     by_series = {t["series_id"]: t for t in cum["tasks"]}
     assert "BENCH-007::gemini-3.8-flash-low" in by_series
     assert "BENCH-007::swe-2-max-lightning" in by_series
-    assert by_series["BENCH-007::gemini-3.8-flash-low"]["arms"]["baseline"]["mean_input_tokens"] == 100_000.0
-    assert by_series["BENCH-007::swe-2-max-lightning"]["arms"]["baseline"]["mean_input_tokens"] == 40_000.0
+    assert (
+        by_series["BENCH-007::gemini-3.8-flash-low"]["arms"]["baseline"][
+            "mean_input_tokens"
+        ]
+        == 100_000.0
+    )
+    assert (
+        by_series["BENCH-007::swe-2-max-lightning"]["arms"]["baseline"][
+            "mean_input_tokens"
+        ]
+        == 40_000.0
+    )
     assert by_series["BENCH-007::gemini-3.8-flash-low"]["has_measured_data"] is True
     assert by_series["BENCH-007::swe-2-max-lightning"]["has_measured_data"] is False
     conn.close()
 
 
-def test_import_orphan_evidence_runs_decodes_each_line_once(tmp_path: Path, monkeypatch):
+def test_import_orphan_evidence_runs_decodes_each_line_once(
+    tmp_path: Path, monkeypatch
+):
     """Verify import_orphan_evidence_runs decodes each line once and assigns sequential run_index values."""
     ev_dir = tmp_path / "evidence"
     ev_dir.mkdir()
 
     file1_lines = [
         json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 5000, "output_tokens": 50, "cache_read_tokens": 0}}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "view_file"}}),
-        json.dumps({"event": "result", "result": {"num_turns": 1, "duration_seconds": 2.5, "response": "Done cleanly", "usage": {"input_tokens": 5000, "output_tokens": 50, "cache_read_tokens": 0, "total_tokens": 5050}}}),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {
+                        "input_tokens": 5000,
+                        "output_tokens": 50,
+                        "cache_read_tokens": 0,
+                    },
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "step_type": "tool",
+                    "state": "DONE",
+                    "tool_name": "view_file",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "num_turns": 1,
+                    "duration_seconds": 2.5,
+                    "response": "Done cleanly",
+                    "usage": {
+                        "input_tokens": 5000,
+                        "output_tokens": 50,
+                        "cache_read_tokens": 0,
+                        "total_tokens": 5050,
+                    },
+                },
+            }
+        ),
     ]
     file2_lines = [
         json.dumps({"event": "init", "init": {"model": "gemini-4-argon-low"}}),
-        json.dumps({"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "DONE", "usage": {"input_tokens": 3000, "output_tokens": 30, "cache_read_tokens": 0}}}),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "step_type": "agent_response",
+                    "state": "DONE",
+                    "usage": {
+                        "input_tokens": 3000,
+                        "output_tokens": 30,
+                        "cache_read_tokens": 0,
+                    },
+                },
+            }
+        ),
         # Stringified result dict verifies ast.literal_eval path for contaminated baseline detection
-        json.dumps({"event": "result", "result": "{'response': 'Followed ICM TSK-001'}"}),
+        json.dumps(
+            {"event": "result", "result": "{'response': 'Followed ICM TSK-001'}"}
+        ),
     ]
 
     (ev_dir / "live_ORPHAN-1_baseline_run1_1700000001.ndjson").write_text(
@@ -472,7 +652,9 @@ def test_import_orphan_evidence_runs_decodes_each_line_once(tmp_path: Path, monk
     assert rows[0]["tool_calls_count"] == 1
     assert rows[0]["llm_calls_count"] == 1
     assert "superseded_prior_attempt" in real_loads(rows[0]["exclusion_reasons"])
-    assert "superseded_or_contaminated_baseline" in real_loads(rows[1]["exclusion_reasons"])
+    assert "superseded_or_contaminated_baseline" in real_loads(
+        rows[1]["exclusion_reasons"]
+    )
     conn.close()
 
 
@@ -480,7 +662,9 @@ def test_orphan_import_preserves_checkpoint_and_physical_error_line(tmp_path):
     files = tmp_path / "evidence"
     files.mkdir()
     good = files / "live_ORPHAN-1_baseline_run1_1700000001.ndjson"
-    good.write_text('{"event":"result","result":{"usage":{"input_tokens":5,"output_tokens":2}}}\n')
+    good.write_text(
+        '{"event":"result","result":{"usage":{"input_tokens":5,"output_tokens":2}}}\n'
+    )
     bad = files / "live_ORPHAN-1_baseline_run2_1700000002.ndjson"
     bad.write_text('\n{"event":"turn","turn":1,"usage":{"input_tokens":-1}}\ninvalid\n')
     db = tmp_path / "orphan.db"
@@ -489,4 +673,6 @@ def test_orphan_import_preserves_checkpoint_and_physical_error_line(tmp_path):
     assert exc.value.line_number == 2
     assert "cannot be negative" in str(exc.value)
     with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT import_id FROM runs").fetchall() == [(f"orphan:{good.name}",)]
+        assert conn.execute("SELECT import_id FROM runs").fetchall() == [
+            (f"orphan:{good.name}",)
+        ]
