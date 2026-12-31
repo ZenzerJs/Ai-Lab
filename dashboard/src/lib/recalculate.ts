@@ -1,11 +1,22 @@
-import { DashboardPayload, RunRecord, TaskSummaryItem, ArmStats, TimelinePoint, CumulativeSummary } from '../types';
-import { selectGovernedArmName } from './workspace';
+import {
+  DashboardPayload,
+  RunRecord,
+  TaskSummaryItem,
+  ArmStats,
+  CumulativeSummary,
+} from "../types";
+import { selectGovernedArmName } from "./workspace";
 
 export function deriveDataForModel(
   data: DashboardPayload | null,
   selectedModel: string
 ): DashboardPayload | null {
-  if (!data || !data.has_data || !selectedModel || selectedModel === 'recorded') {
+  if (
+    !data ||
+    !data.has_data ||
+    !selectedModel ||
+    selectedModel === "recorded"
+  ) {
     return data;
   }
 
@@ -26,8 +37,8 @@ export function deriveDataForModel(
   // 1. Recalculate raw runs
   const updatedRuns: RunRecord[] = data.runs.map((r) => {
     const isCostUnavailable =
-      r.cost_status === 'incomplete' ||
-      r.cost_status === 'unavailable' ||
+      r.cost_status === "incomplete" ||
+      r.cost_status === "unavailable" ||
       r.input_tokens === null ||
       r.output_tokens === null ||
       r.cost_usd === null;
@@ -39,7 +50,7 @@ export function deriveDataForModel(
       cost_usd: isCostUnavailable
         ? null
         : computeCost(r.input_tokens, r.cache_read_tokens, r.output_tokens),
-      cost_status: isCostUnavailable ? r.cost_status : 'simulation',
+      cost_status: isCostUnavailable ? r.cost_status : "simulation",
     };
   });
 
@@ -61,7 +72,10 @@ export function deriveDataForModel(
     }
     const taskRuns = runsByTaskId.get(t.task_id) || [];
 
-    const updateArm = (armRuns: RunRecord[], prevArm?: ArmStats): ArmStats | undefined => {
+    const updateArm = (
+      armRuns: RunRecord[],
+      prevArm?: ArmStats
+    ): ArmStats | undefined => {
       if (!prevArm || armRuns.length === 0) return prevArm;
       const qualifyingCosts = armRuns
         .filter((r) => r.is_comparison_eligible && r.cost_usd !== null)
@@ -69,9 +83,15 @@ export function deriveDataForModel(
       return {
         ...prevArm,
         model: selectedModel,
-        mean_cost_usd: qualifyingCosts.length > 0 ? qualifyingCosts.reduce((a, b) => a + b, 0) / qualifyingCosts.length : null,
-        min_cost_usd: qualifyingCosts.length > 0 ? Math.min(...qualifyingCosts) : null,
-        max_cost_usd: qualifyingCosts.length > 0 ? Math.max(...qualifyingCosts) : null,
+        mean_cost_usd:
+          qualifyingCosts.length > 0
+            ? qualifyingCosts.reduce((a, b) => a + b, 0) /
+              qualifyingCosts.length
+            : null,
+        min_cost_usd:
+          qualifyingCosts.length > 0 ? Math.min(...qualifyingCosts) : null,
+        max_cost_usd:
+          qualifyingCosts.length > 0 ? Math.max(...qualifyingCosts) : null,
         runs: armRuns,
       };
     };
@@ -79,7 +99,9 @@ export function deriveDataForModel(
     const updatedArms: Record<string, ArmStats | undefined> = {};
     for (const [armName, armStats] of Object.entries(t.arms)) {
       if (!armStats) continue;
-      const armRuns = taskRuns.filter((r) => r.arm.toLowerCase() === armName.toLowerCase());
+      const armRuns = taskRuns.filter(
+        (r) => r.arm.toLowerCase() === armName.toLowerCase()
+      );
       updatedArms[armName] = updateArm(armRuns, armStats);
     }
 
@@ -88,7 +110,12 @@ export function deriveDataForModel(
     const govArm = govArmName ? updatedArms[govArmName] : undefined;
 
     let newSavings = t.savings;
-    if (baselineArm && govArm && baselineArm.mean_cost_usd !== null && govArm.mean_cost_usd !== null) {
+    if (
+      baselineArm &&
+      govArm &&
+      baselineArm.mean_cost_usd !== null &&
+      govArm.mean_cost_usd !== null
+    ) {
       const costDiff = baselineArm.mean_cost_usd - govArm.mean_cost_usd;
       const costPct =
         baselineArm.mean_cost_usd > 0
@@ -98,11 +125,17 @@ export function deriveDataForModel(
       const baseTokens = baselineArm.mean_total_tokens;
       const icmTokens = govArm.mean_total_tokens;
       const costPerMtokBase =
-        baseTokens && baseTokens > 0 ? (baselineArm.mean_cost_usd / baseTokens) * 1_000_000 : null;
+        baseTokens && baseTokens > 0
+          ? (baselineArm.mean_cost_usd / baseTokens) * 1_000_000
+          : null;
       const costPerMtokIcm =
-        icmTokens && icmTokens > 0 ? (govArm.mean_cost_usd / icmTokens) * 1_000_000 : null;
+        icmTokens && icmTokens > 0
+          ? (govArm.mean_cost_usd / icmTokens) * 1_000_000
+          : null;
       const savingsPerMtok =
-        costPerMtokBase !== null && costPerMtokIcm !== null ? costPerMtokBase - costPerMtokIcm : null;
+        costPerMtokBase !== null && costPerMtokIcm !== null
+          ? costPerMtokBase - costPerMtokIcm
+          : null;
 
       newSavings = {
         ...t.savings!,
@@ -111,8 +144,10 @@ export function deriveDataForModel(
         cost_per_mtok_baseline: costPerMtokBase,
         cost_per_mtok_icm: costPerMtokIcm,
         savings_usd_per_mtok: savingsPerMtok,
-        projected_savings_10m: savingsPerMtok !== null ? savingsPerMtok * 10 : null,
-        projected_savings_100m: savingsPerMtok !== null ? savingsPerMtok * 100 : null,
+        projected_savings_10m:
+          savingsPerMtok !== null ? savingsPerMtok * 10 : null,
+        projected_savings_100m:
+          savingsPerMtok !== null ? savingsPerMtok * 100 : null,
       };
     }
 
@@ -127,7 +162,7 @@ export function deriveDataForModel(
     };
   });
 
-  // 3. Recalculate timeline & cumulative total
+  // 3. Recalculate cumulative total
   let totalBaselineCost = 0;
   let totalIcmCost = 0;
   let totalBaselineTokens = 0;
@@ -135,7 +170,10 @@ export function deriveDataForModel(
   let totalRunsCount = 0;
 
   // Group runs by task and run_index (only eligible comparison runs)
-  const taskPairs: Record<string, Record<number, Record<string, RunRecord>>> = {};
+  const taskPairs: Record<
+    string,
+    Record<number, Record<string, RunRecord>>
+  > = {};
   for (const r of updatedRuns) {
     if (!r.is_comparison_eligible || r.cost_usd === null) continue;
     const tid = r.task_id;
@@ -146,15 +184,13 @@ export function deriveDataForModel(
     taskPairs[tid][ridx][arm] = r;
   }
 
-  const updatedTimeline: TimelinePoint[] = [];
-  let runningSaved = 0;
-  let step = 1;
-
   let hasValidPairs = false;
 
   for (const tid of Object.keys(taskPairs).sort()) {
     const indexes = taskPairs[tid];
-    for (const ridxStr of Object.keys(indexes).sort((a, b) => Number(a) - Number(b))) {
+    for (const ridxStr of Object.keys(indexes).sort(
+      (a, b) => Number(a) - Number(b)
+    )) {
       const ridx = Number(ridxStr);
       const arms = indexes[ridx];
       const bRun = arms.baseline;
@@ -164,35 +200,18 @@ export function deriveDataForModel(
 
       if (bRun && gRun && bRun.cost_usd !== null && gRun.cost_usd !== null) {
         hasValidPairs = true;
-        const bCost = bRun.cost_usd;
-        const iCost = gRun.cost_usd;
-        const delta = bCost - iCost;
-        runningSaved += delta;
-
-        totalBaselineCost += bCost;
-        totalIcmCost += iCost;
+        totalBaselineCost += bRun.cost_usd;
+        totalIcmCost += gRun.cost_usd;
         totalBaselineTokens += bRun.total_tokens || 0;
         totalIcmTokens += gRun.total_tokens || 0;
         totalRunsCount += 2;
-
-        updatedTimeline.push({
-          step,
-          label: `${tid} Run ${ridx}`,
-          task_id: tid,
-          run_index: ridx,
-          governed_arm: gArmName,
-          timestamp: gRun.timestamp,
-          baseline_cost_usd: bCost,
-          icm_cost_usd: iCost,
-          delta_saved_usd: delta,
-          cumulative_savings_usd: runningSaved,
-        });
-        step++;
       }
     }
   }
 
-  const measuredSavings = hasValidPairs ? totalBaselineCost - totalIcmCost : null;
+  const measuredSavings = hasValidPairs
+    ? totalBaselineCost - totalIcmCost
+    : null;
   const savingsPct =
     hasValidPairs && totalBaselineCost > 0
       ? (measuredSavings! / totalBaselineCost) * 100
@@ -202,9 +221,13 @@ export function deriveDataForModel(
       ? (totalBaselineCost / totalBaselineTokens) * 1_000_000
       : null;
   const costPerMtokIcm =
-    hasValidPairs && totalIcmTokens > 0 ? (totalIcmCost / totalIcmTokens) * 1_000_000 : null;
+    hasValidPairs && totalIcmTokens > 0
+      ? (totalIcmCost / totalIcmTokens) * 1_000_000
+      : null;
   const savingsPerMtok =
-    costPerMtokBase !== null && costPerMtokIcm !== null ? costPerMtokBase - costPerMtokIcm : null;
+    costPerMtokBase !== null && costPerMtokIcm !== null
+      ? costPerMtokBase - costPerMtokIcm
+      : null;
 
   const updatedCumulative: CumulativeSummary = {
     ...data.cumulative,
@@ -220,16 +243,19 @@ export function deriveDataForModel(
     cost_per_mtok_icm: costPerMtokIcm,
     savings_usd_per_mtok: savingsPerMtok,
     projected_savings_10m: savingsPerMtok !== null ? savingsPerMtok * 10 : null,
-    projected_savings_100m: savingsPerMtok !== null ? savingsPerMtok * 100 : null,
+    projected_savings_100m:
+      savingsPerMtok !== null ? savingsPerMtok * 100 : null,
     tasks: updatedTasks,
   };
 
+  const { timeline: _omittedTimeline, ...restData } = data;
+  void _omittedTimeline;
+
   return {
-    ...data,
+    ...restData,
     is_simulation: true,
     runs: updatedRuns,
     tasks: updatedTasks,
-    timeline: updatedTimeline,
     cumulative: updatedCumulative,
   };
 }

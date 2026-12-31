@@ -604,7 +604,7 @@ export const Overview = memo(function Overview({
                 could not be reconstructed from this snapshot.
               </p>
             )}
-            {measured && Boolean(data.timeline?.length) && (
+            {measured && data.timeline && data.timeline.length > 0 && (
               <p className="scope-disclosure-note">
                 Timeline: {data.timeline.length} matched priced pairs with a
                 governed arm selected per repetition, rather than per series.

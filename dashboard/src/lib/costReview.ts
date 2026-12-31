@@ -4,7 +4,7 @@ const POLICY = "historical-cost-review-2026-12-31-v1";
 export const REVIEWED_RAW_SHA =
   "f578e51d2cbfdfb60fa9b1031e84565f09addfd1cc8e2e2a7f3fe76986e49775";
 export const REVIEWED_COMPACT_SHA =
-  "dfd2ca225d6bbbf5eabd762b3549b7b28b324e6fd700cdb0e1dacf8007a17432";
+  "72e01abf6c3209b6d15d23f8d28dcdc7389d479423c72b430244bff1acfbfabd";
 
 export async function requireReviewedSnapshotBytes(bytes: ArrayBuffer) {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);

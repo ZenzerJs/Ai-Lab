@@ -284,16 +284,52 @@ export function hydrateDashboardPayload(
   };
 }
 
+export const UI_UNUSED_RUN_FIELDS = [
+  "avg_fresh_input_per_call",
+  "max_consecutive_tool_streak",
+  "num_turns",
+] as const;
+
+const UI_UNUSED_RUN_FIELD_SET = new Set<string>(UI_UNUSED_RUN_FIELDS);
+
+function stripUnusedRunFields(run: RunRecord): RunRecord {
+  if (!run || typeof run !== "object") return run;
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(
+    run as unknown as Record<string, unknown>
+  )) {
+    if (!UI_UNUSED_RUN_FIELD_SET.has(key)) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned as unknown as RunRecord;
+}
+
 function normalizeRunList(
   refs: RunRef[],
   runsById: Map<number, RunRecord>
 ): RunRef[] {
   return refs.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-    const original = runsById.get(item.id);
-    if (!original) return item;
+    if (Array.isArray(item)) {
+      const [id, overrides, removed] = item;
+      const cleanedOverrides = Object.fromEntries(
+        Object.entries(overrides || {}).filter(
+          ([key]) => !UI_UNUSED_RUN_FIELD_SET.has(key)
+        )
+      ) as Partial<RunRecord>;
+      const cleanedRemoved = (removed || []).filter(
+        (key) => !UI_UNUSED_RUN_FIELD_SET.has(key)
+      );
+      return Object.keys(cleanedOverrides).length || cleanedRemoved.length
+        ? [id, cleanedOverrides, cleanedRemoved]
+        : id;
+    }
+    if (!item || typeof item !== "object") return item;
+    const strippedItem = stripUnusedRunFields(item);
+    const original = runsById.get(strippedItem.id);
+    if (!original) return strippedItem;
 
-    const left = item as unknown as Record<string, unknown>;
+    const left = strippedItem as unknown as Record<string, unknown>;
     const right = original as unknown as Record<string, unknown>;
     const overrides = Object.fromEntries(
       Object.entries(left).filter(
@@ -303,22 +339,24 @@ function normalizeRunList(
     ) as Partial<RunRecord>;
     const removed = Object.keys(right).filter((key) => !owns(left, key));
     return Object.keys(overrides).length || removed.length
-      ? [item.id, overrides, removed]
-      : item.id;
+      ? [strippedItem.id, overrides, removed]
+      : strippedItem.id;
   });
 }
 
 /**
  * Compact and deduplicate a dashboard snapshot payload without mutating input:
+ * - strips UI-unused RunRecord fields from top-level and task-referenced runs
  * - replaces inline RunRecord objects in `tasks[].arms[].runs` and
  *   `tasks[].excluded_runs` with numeric run IDs referencing top-level `runs`
- * - strips redundant `cumulative.tasks`, `campaign.all_attempts`, and
- *   `campaign.by_task` blocks
+ * - strips redundant `cumulative.tasks` and UI-unused `campaign` and `timeline`
  */
 export function compactDashboardPayload(
   raw: RawDashboardPayload | DashboardPayload
 ): RawDashboardPayload {
-  const runs = Array.isArray(raw.runs) ? raw.runs : [];
+  const runs = Array.isArray(raw.runs)
+    ? raw.runs.map(stripUnusedRunFields)
+    : [];
   const runsById = new Map<number, RunRecord>();
   for (const run of runs) {
     if (run && typeof run.id === "number") {
@@ -353,9 +391,17 @@ export function compactDashboardPayload(
     return compactTask;
   });
 
+  const {
+    campaign: _omittedCampaign,
+    timeline: _omittedTimeline,
+    ...restRaw
+  } = raw;
+  void _omittedCampaign;
+  void _omittedTimeline;
+
   const interned = internRuns(runs);
   const result: RawDashboardPayload = {
-    ...raw,
+    ...restRaw,
     ...(interned.strings ? { _strings: interned.strings } : {}),
     ...(interned.reasons ? { _reasons: interned.reasons } : {}),
     runs: interned.runs,
@@ -368,17 +414,6 @@ export function compactDashboardPayload(
     void _omittedTasks;
     result.cumulative =
       restCumulative as unknown as DashboardPayload["cumulative"];
-  }
-
-  if (result.campaign && typeof result.campaign === "object") {
-    const {
-      all_attempts: _omittedAttempts,
-      by_task: _omittedByTask,
-      ...restCampaign
-    } = result.campaign as unknown as Record<string, unknown>;
-    void _omittedAttempts;
-    void _omittedByTask;
-    result.campaign = restCampaign as unknown as DashboardPayload["campaign"];
   }
 
   return result;

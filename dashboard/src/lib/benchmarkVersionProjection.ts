@@ -264,7 +264,7 @@ export function projectBenchmarkVersions(
   let running = 0;
   const timeline =
     pinnedLegacy && !partlyRetainedSeries && !ambiguousProjection
-      ? comparison.timeline
+      ? (comparison.timeline ?? [])
           .filter((p) => retainedTaskIds.has(p.task_id))
           .map((p, i) => {
             running += p.delta_saved_usd;

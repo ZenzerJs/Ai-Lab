@@ -208,9 +208,6 @@ function referenceDeriveDataForModel(data, selectedModel) {
     taskPairs[tid][ridx][arm] = r;
   }
 
-  const updatedTimeline = [];
-  let runningSaved = 0;
-  let step = 1;
   let hasValidPairs = false;
 
   for (const tid of Object.keys(taskPairs).sort()) {
@@ -228,28 +225,11 @@ function referenceDeriveDataForModel(data, selectedModel) {
       const gRun = gArmName ? arms[gArmName] : undefined;
       if (bRun && gRun && bRun.cost_usd !== null && gRun.cost_usd !== null) {
         hasValidPairs = true;
-        const bCost = bRun.cost_usd;
-        const iCost = gRun.cost_usd;
-        const delta = bCost - iCost;
-        runningSaved += delta;
-        totalBaselineCost += bCost;
-        totalIcmCost += iCost;
+        totalBaselineCost += bRun.cost_usd;
+        totalIcmCost += gRun.cost_usd;
         totalBaselineTokens += bRun.total_tokens || 0;
         totalIcmTokens += gRun.total_tokens || 0;
         totalRunsCount += 2;
-        updatedTimeline.push({
-          step,
-          label: `${tid} Run ${ridx}`,
-          task_id: tid,
-          run_index: ridx,
-          governed_arm: gArmName,
-          timestamp: gRun.timestamp,
-          baseline_cost_usd: bCost,
-          icm_cost_usd: iCost,
-          delta_saved_usd: delta,
-          cumulative_savings_usd: runningSaved,
-        });
-        step++;
       }
     }
   }
@@ -274,12 +254,14 @@ function referenceDeriveDataForModel(data, selectedModel) {
       ? costPerMtokBase - costPerMtokIcm
       : null;
 
+  const { timeline: _omittedTimeline, ...restData } = data;
+  void _omittedTimeline;
+
   return {
-    ...data,
+    ...restData,
     is_simulation: true,
     runs: updatedRuns,
     tasks: updatedTasks,
-    timeline: updatedTimeline,
     cumulative: {
       ...data.cumulative,
       is_simulation: true,
@@ -434,6 +416,7 @@ test("deriveDataForModel produces identical output to O(T x R) reference impleme
   for (const model of modelsToTest) {
     const actual = deriveDataForModel(snapshot, model);
     const expected = referenceDeriveDataForModel(snapshot, model);
+    assert.equal(actual.timeline, undefined);
     assert.deepEqual(actual, expected);
   }
 

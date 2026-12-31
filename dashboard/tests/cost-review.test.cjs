@@ -17,7 +17,11 @@ function load(name) {
   mod._compile(outputFiles[0].text, name + ".cjs");
   return mod.exports;
 }
-const { hydrateDashboardPayload, compactDashboardPayload } = load("hydrate");
+const {
+  UI_UNUSED_RUN_FIELDS,
+  hydrateDashboardPayload,
+  compactDashboardPayload,
+} = load("hydrate");
 const { splitReviewedCostPayload, requireReviewedSnapshotBytes } =
   load("costReview");
 const { groupCampaigns, campaignStats } = load("campaignComparison");
@@ -83,7 +87,37 @@ test("all provisional campaigns preserve observed outcomes while disallowing spe
 test("build interning is lossless including provisional metadata; unknown or unguarded cohort fails closed", () => {
   const compact = compactDashboardPayload(raw);
   const restored = hydrateDashboardPayload(compact);
-  assert.deepEqual(restored, hydrated);
+  const stripRun = (r) => {
+    const copy = { ...r };
+    for (const field of UI_UNUSED_RUN_FIELDS) delete copy[field];
+    return copy;
+  };
+  const {
+    campaign: _omittedCampaign,
+    timeline: _omittedTimeline,
+    ...restHydrated
+  } = hydrated;
+  void _omittedCampaign;
+  void _omittedTimeline;
+  const expectedRestored = {
+    ...restHydrated,
+    runs: hydrated.runs.map(stripRun),
+    tasks: hydrated.tasks.map((task) => ({
+      ...task,
+      arms: Object.fromEntries(
+        Object.entries(task.arms || {}).map(([armName, armStats]) => [
+          armName,
+          armStats
+            ? { ...armStats, runs: (armStats.runs || []).map(stripRun) }
+            : armStats,
+        ])
+      ),
+      ...(Array.isArray(task.excluded_runs)
+        ? { excluded_runs: task.excluded_runs.map(stripRun) }
+        : {}),
+    })),
+  };
+  assert.deepEqual(restored, expectedRestored);
   assert.equal(splitReviewedCostPayload(restored).observations.length, 221);
   assert.throws(
     () => splitReviewedCostPayload({ ...hydrated, cost_review: undefined }),

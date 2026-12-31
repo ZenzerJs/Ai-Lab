@@ -134,7 +134,7 @@ test("actual pinned filter derives exact denominators, preserves cost guard, tas
   );
   assert.equal(
     sha(JSON.stringify(compactDashboardPayload(raw))),
-    "dfd2ca225d6bbbf5eabd762b3549b7b28b324e6fd700cdb0e1dacf8007a17432"
+    "72e01abf6c3209b6d15d23f8d28dcdc7389d479423c72b430244bff1acfbfabd"
   );
   assert.deepEqual(included.summary.total, {
     count: 1602,

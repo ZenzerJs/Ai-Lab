@@ -93,7 +93,7 @@ export interface RunRecord {
   thinking_tokens: number;
   cache_read_tokens: number;
   total_tokens: number;
-  num_turns: number;
+  num_turns?: number;
   duration_seconds: number;
   cost_usd: number | null;
   provisional_cost?: ProvisionalCost;
@@ -496,7 +496,7 @@ export interface DashboardPayload {
   cumulative: CumulativeSummary;
   tasks: TaskSummaryItem[];
   runs: RunRecord[];
-  timeline: TimelinePoint[];
+  timeline?: TimelinePoint[];
   pricing: PricingRecord[];
   cascade?: ModelCascadeItem[];
 }
