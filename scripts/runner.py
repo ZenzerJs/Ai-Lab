@@ -17,8 +17,10 @@ import argparse
 from contextlib import contextmanager
 import dataclasses
 import difflib
+import errno
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -36,7 +38,7 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 # Ensure UTF-8 output encoding
 if hasattr(sys.stdout, "reconfigure"):
@@ -391,17 +393,30 @@ def validate_manifest_configuration(
 # Disposable Workspace Isolation (RUN-01, RUN-02, RUN-03)
 # ---------------------------------------------------------------------------
 
+_IGNORED_TREE_NAMES = frozenset({".git", ".pytest_cache", "__pycache__"})
+
+
+def _workspace_tree_files(root_dir: Path) -> Iterator[Path]:
+    """Walk only included subtrees; callers sort paths for stable hash and map order."""
+    pending = [root_dir]
+    while pending:
+        for path in pending.pop().glob("*"):
+            if path.name in _IGNORED_TREE_NAMES:
+                continue
+            if path.is_file():
+                if path.suffix not in (".pyc", ".pyo"):
+                    yield path
+            elif not path.is_symlink() and path.is_dir():
+                pending.append(path)
+
+
 def _hash_directory_tree(root_dir: Path) -> str:
     """Compute SHA-256 over sorted relative file paths and bytes, ignoring transient caches."""
     if not root_dir.exists():
         return ""
     h = hashlib.sha256()
-    for p in sorted(root_dir.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_workspace_tree_files(root_dir)):
         rel_path = p.relative_to(root_dir)
-        if "__pycache__" in rel_path.parts or ".pytest_cache" in rel_path.parts or ".git" in rel_path.parts or p.suffix in (".pyc", ".pyo"):
-            continue
         h.update(rel_path.as_posix().encode("utf-8"))
         h.update(b"\x00")
         h.update(p.read_bytes())
@@ -415,12 +430,8 @@ def _tree_files(root_dir: Path) -> Dict[str, Path]:
     if not root_dir.exists():
         return files
     root_res = root_dir.resolve()
-    for p in sorted(root_dir.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_workspace_tree_files(root_dir)):
         rel = p.relative_to(root_dir)
-        if "__pycache__" in rel.parts or ".pytest_cache" in rel.parts or ".git" in rel.parts or p.suffix in (".pyc", ".pyo"):
-            continue
         try:
             p.resolve().relative_to(root_res)
         except (ValueError, OSError, RuntimeError):
@@ -706,6 +717,22 @@ def _pid_alive(pid: int) -> bool:
     """Return True iff a process with the given pid is currently running."""
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            # ERROR_ACCESS_DENIED (5) means the process exists under another token.
+            return ctypes.get_last_error() == 5
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return int(exit_code.value) == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
@@ -2044,7 +2071,11 @@ _INFRA_ERROR_SIGNALS = (
 
 
 def _resolve_cli_binary(cli_cmd: str) -> str:
-    """Resolve a supported CLI executable path."""
+    """Resolve a supported CLI executable path, checking Windows agy and gemini.cmd locations."""
+    if _is_gemini_cli(cli_cmd) and os.name == "nt" and not os.path.exists(cli_cmd):
+        resolved = shutil.which("gemini.cmd") or shutil.which(cli_cmd)
+        if resolved:
+            return resolved
     if not shutil.which(cli_cmd) and cli_cmd == "agy":
         default_agy = os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe")
         if os.path.exists(default_agy):
@@ -2058,10 +2089,33 @@ def _is_codex_cli(cmd_bin: str) -> bool:
     return Path(basename).stem.lower() == "codex"
 
 
+def _is_gemini_cli(cmd_bin: str) -> bool:
+    """Return True if cmd_bin invokes the Google Gemini CLI (including .cmd/.ps1 shims)."""
+    basename = re.split(r"[/\\]", str(cmd_bin))[-1]
+    return Path(basename).stem.lower() == "gemini"
+
+
+def _resolve_gemini_node_argv(cmd_bin: str) -> List[str]:
+    """Bypass Windows ``gemini.cmd`` batch wrapper by running ``node .../bundle/gemini.js`` directly."""
+    if os.name == "nt" and cmd_bin.lower().endswith(".cmd"):
+        bundle_js = (
+            Path(cmd_bin).resolve().parent
+            / "node_modules"
+            / "@google"
+            / "gemini-cli"
+            / "bundle"
+            / "gemini.js"
+        )
+        node_bin = shutil.which("node")
+        if bundle_js.is_file() and node_bin:
+            return [node_bin, str(bundle_js)]
+    return [cmd_bin]
+
+
 def _build_cli_command(
     cmd_bin: str, prompt: str, workspace_path: Path, model: str, timeout_seconds: int,
 ) -> List[str]:
-    """Build invocation arguments for the legacy agy and OpenAI Codex CLIs."""
+    """Build invocation arguments for legacy agy, OpenAI Codex, and Google Gemini CLIs."""
     if _is_codex_cli(cmd_bin):
         effort = os.environ.get("AI_LAB_CODEX_REASONING_EFFORT")
         overrides = ["-c", f"model_reasoning_effort={json.dumps(effort)}"] if effort else []
@@ -2069,6 +2123,15 @@ def _build_cli_command(
             cmd_bin, "exec", "--json", "--skip-git-repo-check", "--cd", str(workspace_path),
             "--add-dir", str(workspace_path),
             "--sandbox", "workspace-write", "--model", model, "--ephemeral", *overrides, prompt,
+        ]
+    if _is_gemini_cli(cmd_bin):
+        return [
+            *_resolve_gemini_node_argv(cmd_bin),
+            "--output-format", "stream-json",
+            "--model", model,
+            "--yolo",
+            "--skip-trust",
+            "-p", "",
         ]
     return [
         cmd_bin, "-p", prompt, "--output-format", "stream-json", "--model", model,
@@ -2120,6 +2183,278 @@ def _normalize_codex_events(lines: Sequence[Any]) -> List[Dict[str, Any]]:
             "type": "run_complete", "usage": final_usage, "num_turns": turn_number,
         })
     return normalized
+
+
+def _nonnegative_counter(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _gemini_stats_usage(stats: Dict[str, Any]) -> Dict[str, Optional[int]]:
+    prompt = _nonnegative_counter(stats.get("input_tokens"))
+    cached = _nonnegative_counter(stats.get("cached"))
+    if "input" in stats:
+        fresh = _nonnegative_counter(stats.get("input"))
+    else:
+        fresh = prompt - cached if prompt is not None and cached is not None and cached <= prompt else None
+    output = _nonnegative_counter(stats.get("output_tokens"))
+    total = _nonnegative_counter(stats.get("total_tokens"))
+    # Zero reasoning is an observed residual, not a default for missing data.
+    thinking = None
+    if all(value is not None for value in (fresh, cached, prompt, output, total)):
+        if fresh + cached == prompt and total >= prompt + output:
+            thinking = total - prompt - output
+    return {
+        "input_tokens": fresh, "output_tokens": output, "cache_read_tokens": cached,
+        "thinking_tokens": thinking, "total_tokens": total,
+    }
+
+
+def _normalize_gemini_events(lines: Sequence[Any]) -> List[str]:
+    """Map explicit Gemini terminal stats; let the ledger compare duplicate cumulative records."""
+    tool_use_count = 0
+    assistant_turns = 0
+    final_events: List[str] = []
+    for raw in lines:
+        if isinstance(raw, dict):
+            event = raw
+        else:
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+        ev_type = event.get("type")
+        if ev_type == "tool_use":
+            tool_use_count += 1
+        elif ev_type == "message" and str(event.get("role") or "").lower() == "assistant":
+            if not event.get("delta"):
+                assistant_turns += 1
+        elif ev_type == "result":
+            stats = event.get("stats")
+            if not isinstance(stats, dict):
+                continue
+            usage = _gemini_stats_usage(stats)
+            if usage["input_tokens"] is None and usage["output_tokens"] is None:
+                continue
+            num_turns = max(1, tool_use_count + 1 if tool_use_count > 0 else max(1, assistant_turns))
+            raw_duration_ms = stats.get("duration_ms")
+            if ledger._is_numeric_nonbool(raw_duration_ms) and raw_duration_ms >= 0:
+                duration_seconds = round(float(raw_duration_ms) / 1000.0, 3)
+            else:
+                duration_seconds = 0.0
+            final_events.append(json.dumps({
+                "type": "run_complete", "usage": usage, "num_turns": num_turns,
+                "duration_seconds": duration_seconds,
+            }))
+    return final_events
+
+
+def _gemini_terminal_conflict(events: Sequence[Dict[str, Any]]) -> bool:
+    seen_result = False
+    for event in events:
+        kind = event.get("type")
+        if kind == "result":
+            seen_result = True
+        elif seen_result and kind in {"init", "message", "tool_use", "tool_result"}:
+            return True
+        stats = event.get("stats")
+        if event.get("type") != "result" or not isinstance(stats, dict):
+            continue
+        for counter_name in ("input", "input_tokens", "cached", "output_tokens", "total_tokens"):
+            if counter_name in stats and stats[counter_name] is not None and _nonnegative_counter(stats[counter_name]) is None:
+                return True
+        fresh, cached, prompt = (_nonnegative_counter(stats.get(k)) for k in ("input", "cached", "input_tokens"))
+        output, total = (_nonnegative_counter(stats.get(k)) for k in ("output_tokens", "total_tokens"))
+        if prompt is not None and cached is not None and cached > prompt:
+            return True
+        if fresh is not None and cached is not None and prompt is not None and fresh + cached != prompt:
+            return True
+        if total is not None and prompt is not None and output is not None and total < prompt + output:
+            return True
+    return False
+
+
+def _gemini_terminal_complete(events: Sequence[Dict[str, Any]]) -> bool:
+    """Every terminal result must have consistent, explicitly priced counters."""
+    results = [ev for ev in events if ev.get("type") == "result"]
+    if not results:
+        return False
+    observed = []
+    for result in results:
+        stats = result.get("stats")
+        if not isinstance(stats, dict):
+            return False
+        usage = _gemini_stats_usage(stats)
+        if any(value is None for value in usage.values()):
+            return False
+        observed.append(usage)
+    return all(usage == observed[0] for usage in observed)
+
+
+def _codex_terminal_complete(events: Sequence[Dict[str, Any]]) -> bool:
+    """Retain valid cumulative turns but reject unclosed or contradictory ones."""
+    open_turn = False
+    saw_start = False
+    completed = 0
+    previous: Optional[Tuple[int, int, int]] = None
+    for ev in events:
+        event_type = ev.get("type")
+        if event_type == "turn.started":
+            if open_turn:
+                return False
+            open_turn = saw_start = True
+        elif event_type in ("turn.failed", "turn.interrupted"):
+            return False
+        elif event_type == "turn.completed":
+            if saw_start and not open_turn:
+                return False
+            open_turn = False
+            usage = ev.get("usage")
+            if not isinstance(usage, dict):
+                return False
+            inp = _nonnegative_counter(usage.get("input_tokens"))
+            cache = _nonnegative_counter(usage.get("cached_input_tokens"))
+            out = _nonnegative_counter(usage.get("output_tokens"))
+            if inp is None or cache is None or out is None or cache > inp:
+                return False
+            thinking = _nonnegative_counter(usage.get("reasoning_output_tokens"))
+            if "reasoning_output_tokens" in usage and (thinking is None or thinking > out):
+                return False
+            values = (inp, cache, out)
+            if previous is not None and any(new < old for new, old in zip(values, previous)):
+                return False
+            previous = values
+            completed += 1
+    return completed > 0 and not open_turn
+
+
+_TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+
+
+def _generic_event_parts(event: Dict[str, Any]) -> Tuple[str, Dict[str, Any], Optional[Dict[str, Any]]]:
+    kind = str(event.get("type") or event.get("event") or "").lower()
+    nested = next((event[key] for key in ("result", "step_update", "init") if isinstance(event.get(key), dict)), None)
+    payload = nested if nested is not None else event
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        usage = payload if any(key in payload for key in _TOKEN_FIELDS) else None
+    return kind, payload, usage
+
+
+def _generic_terminal_state(events: Sequence[Dict[str, Any]]) -> Tuple[bool, bool]:
+    """Check the terminal receipt itself, not the parser's turn fallback.
+
+    The generic protocol has both per-turn and per-step evidence. Compare
+    each independently to the cumulative terminal; don't sum them together.
+    Pricing-specific accounting is checked against the rate card at persistence.
+    """
+    terminal: Optional[Tuple[int, ...]] = None
+    complete = True
+    turn_usage: Dict[Any, Dict[str, Any]] = {}
+    step_usage: Dict[Any, Dict[str, Any]] = {}
+    seen_terminal = False
+    for event in events:
+        kind, payload, usage = _generic_event_parts(event)
+        is_terminal = kind in ("run_complete", "session_end", "summary", "result") or "result" in event
+        is_turn = kind == "turn" or "turn" in event
+        is_step = kind == "step_update"
+        if is_terminal:
+            seen_terminal = True
+            if usage is None or any(_nonnegative_counter(usage.get(key)) is None for key in _TOKEN_FIELDS):
+                complete = False
+                continue
+            values = tuple(usage[key] for key in _TOKEN_FIELDS)
+            inp, out, cache, think, total = values
+            # Every supported accounting schema includes at least input and
+            # output. Cache and thinking may overlap or be separate.
+            possible_totals = {inp + out + c + t for c in (0, cache) for t in (0, think)}
+            if total not in possible_totals or (terminal is not None and terminal != values):
+                return False, True
+            terminal = values
+        elif is_turn or is_step or usage is not None or kind in {"message", "tool_use", "tool_result", "agent_response"}:
+            if seen_terminal:
+                return False, True
+            if usage is not None:
+                if any(usage.get(key) is not None and _nonnegative_counter(usage[key]) is None for key in _TOKEN_FIELDS):
+                    return False, True
+                if is_turn:
+                    turn_index = _nonnegative_counter(event.get("turn", 0))
+                    if turn_index is None:
+                        return False, True
+                    turn_usage[turn_index] = usage
+                elif is_step and payload.get("step_type") == "agent_response":
+                    step_index = payload.get("step_index", len(step_usage))
+                    if not isinstance(step_index, (str, int)) or isinstance(step_index, bool):
+                        return False, True
+                    step_usage[step_index] = usage
+    if terminal is None:
+        return False, False
+    for group in (turn_usage, step_usage):
+        for i, key in enumerate(_TOKEN_FIELDS):
+            values = [_nonnegative_counter(usage.get(key)) for usage in group.values()]
+            if sum(value for value in values if value is not None) > terminal[i]:
+                return False, True
+    return complete, False
+
+
+def _model_identity(value: Any) -> Optional[str]:
+    if isinstance(value, str):
+        value = value.strip()
+        if value and value.lower() not in {"auto", "unknown", "default"}:
+            return value
+    return None
+
+
+def _model_observations(event: Dict[str, Any]) -> List[Any]:
+    """Read explicit identity fields on init, usage-bearing, and terminal records."""
+    kind, payload, usage = _generic_event_parts(event)
+    terminal = kind in {"result", "turn.completed", "response.completed", "run_complete", "session_end", "summary"}
+    if not (kind == "init" or usage is not None or terminal):
+        return []
+    values = [obj["model"] for obj in (event, payload, usage) if isinstance(obj, dict) and "model" in obj]
+    stats = event.get("stats")
+    if isinstance(stats, dict) and isinstance(stats.get("models"), dict):
+        values.extend(stats["models"])
+    return values
+
+
+def _extract_reported_model_ids(lines: Sequence[Any]) -> Set[str]:
+    """Retain all observed non-placeholder model identities, not only the first."""
+    reported: Set[str] = set()
+    for raw in lines:
+        try:
+            event = raw if isinstance(raw, dict) else json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(event, dict):
+            reported.update(identity for value in _model_observations(event) if (identity := _model_identity(value)))
+    return reported
+
+
+def _actual_model_identity_verified(events: Sequence[Dict[str, Any]], gemini: bool) -> bool:
+    """Init is not terminal billing evidence; placeholders do not disappear."""
+    terminals = []
+    for event in events:
+        kind, payload, usage = _generic_event_parts(event)
+        observations = _model_observations(event)
+        if kind != "init" and any(_model_identity(value) is None for value in observations):
+            return False
+        if gemini and kind == "result":
+            stats = event.get("stats")
+            models = stats.get("models") if isinstance(stats, dict) else None
+            if not isinstance(models, dict) or not models or any(_model_identity(key) is None for key in models):
+                return False
+            terminals.append(True)
+        elif not gemini and kind in {"result", "turn.completed", "response.completed", "run_complete", "session_end", "summary"}:
+            terminals.append(bool(observations))
+    return bool(terminals) and all(terminals)
+
+
+def _extract_resolved_model(lines: Sequence[Any]) -> Optional[str]:
+    """Return a unique reported identity, or None if unknown or ambiguous."""
+    ids = _extract_reported_model_ids(lines)
+    return next(iter(ids)) if len(ids) == 1 else None
 
 
 def _resolve_evidence_ref(evidence_file: Path) -> str:
@@ -2181,6 +2516,21 @@ def _extract_phase1_plan_text(
             continue
 
         ev_type = str(ev.get("event") or ev.get("type") or "").lower()
+        if ev_type == "item.completed":
+            item = ev.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                message = item.get("text")
+                if isinstance(message, str) and message.strip():
+                    result_response = message
+
+        if ev_type == "message" and str(ev.get("role") or "").lower() == "assistant":
+            content = ev.get("content")
+            if isinstance(content, str) and content:
+                if ev.get("delta"):
+                    text_deltas.append(content)
+                elif content.strip():
+                    result_response = content
+
         if ev_type == "result" or "result" in ev:
             res_obj = ev.get("result") if isinstance(ev.get("result"), dict) else ev
             resp = res_obj.get("response")
@@ -2269,6 +2619,92 @@ def _extract_phase_context_metrics(lines: Sequence[Any]) -> Tuple[Optional[int],
     return initial_context, turn2_inputs
 
 
+class _LocalCliLaunchFailure(OSError):
+    """Only a whitelisted error raised by the Popen constructor."""
+
+
+class _CliDeadlineBeforeLaunch(subprocess.TimeoutExpired):
+    """The shared deadline elapsed before a child was constructed."""
+
+
+def _finite_seconds(value: float, name: str, *, allow_zero: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    try:
+        seconds = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
+    if not math.isfinite(seconds) or seconds < 0 or (seconds == 0 and not allow_zero):
+        raise ValueError(f"{name} must be a finite {'nonnegative' if allow_zero else 'positive'} number")
+    return seconds
+
+
+def _validate_retry_settings(max_infra_retries: int, backoff_seconds: float) -> None:
+    if (isinstance(max_infra_retries, bool) or not isinstance(max_infra_retries, int)
+            or max_infra_retries < 0):
+        raise ValueError("max_infra_retries must be a nonnegative integer")
+    _finite_seconds(backoff_seconds, "infra_retry_backoff_seconds", allow_zero=True)
+
+
+def _validate_deadline(deadline: float) -> None:
+    try:
+        valid_deadline = (not isinstance(deadline, bool) and isinstance(deadline, (int, float))
+                          and math.isfinite(deadline))
+    except OverflowError:
+        valid_deadline = False
+    if not valid_deadline:
+        raise ValueError("deadline must be finite")
+
+
+def _phase_deadline(start: float, timeout_seconds: float, deadline: Optional[float] = None) -> float:
+    local = start + _finite_seconds(timeout_seconds, "timeout_seconds")
+    _validate_deadline(local)
+    if deadline is None:
+        return local
+    _validate_deadline(deadline)
+    return min(deadline, local)
+
+
+def _run_cli_process(
+    cmd: Sequence[str], *, cwd: str, deadline: float, input_data: Optional[bytes] = None,
+) -> subprocess.CompletedProcess:
+    """Run a CLI under an absolute deadline; do not infer no-launch from pipe errors."""
+    _validate_deadline(deadline)
+    # All argument/input preparation precedes this final pre-launch check.
+    stdin = subprocess.PIPE if input_data is not None else subprocess.DEVNULL
+    if deadline - time.monotonic() <= 0:
+        raise _CliDeadlineBeforeLaunch(cmd, 0)
+    try:
+        process = subprocess.Popen(
+            cmd, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC):
+            raise _LocalCliLaunchFailure(exc.errno, "local CLI launch failed") from exc
+        raise
+
+    # Match subprocess.run's cleanup behavior, but never treat an exception
+    # from communicate, kill, wait or context cleanup as a launch failure.
+    with process:
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, 0)
+            stdout, stderr = process.communicate(input_data, timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            if sys.platform == "win32":
+                exc.stdout, exc.stderr = process.communicate()
+            else:
+                process.wait()
+            raise
+        except BaseException:
+            process.kill()
+            raise
+        returncode = process.poll()
+    return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stderr)
+
+
 def _invoke_cli_phase(
     cmd_bin: str,
     prompt: str,
@@ -2280,21 +2716,21 @@ def _invoke_cli_phase(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Invoke a single CLI session, persist raw NDJSON, and extract parsed telemetry."""
+    phase_start = time.monotonic()
+    deadline = _phase_deadline(phase_start, timeout_seconds, deadline)
     cmd = _build_cli_command(cmd_bin, prompt, workspace_path, model, timeout_seconds)
-    phase_start = time.time()
     phase_exclusions: List[str] = []
     raw_stderr = b""
+    provider_dispatched = True
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(workspace_path),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=float(timeout_seconds) + 30.0,
-            check=False,
+        input_data = prompt.encode("utf-8") if _is_gemini_cli(cmd_bin) else None
+        if deadline - time.monotonic() <= 0:
+            raise _CliDeadlineBeforeLaunch(cmd, timeout_seconds)
+        proc = _run_cli_process(
+            cmd, cwd=str(workspace_path), deadline=deadline, input_data=input_data,
         )
         raw_stdout = proc.stdout or b""
         raw_stderr = proc.stderr or b""
@@ -2302,6 +2738,7 @@ def _invoke_cli_phase(
         if execution_status == "failed":
             phase_exclusions.append("execution_failed")
     except subprocess.TimeoutExpired as exc:
+        provider_dispatched = not isinstance(exc, _CliDeadlineBeforeLaunch)
         raw_stdout = exc.stdout or b""
         raw_stderr = exc.stderr or b""
         if isinstance(raw_stdout, str):
@@ -2310,8 +2747,17 @@ def _invoke_cli_phase(
             raw_stderr = raw_stderr.encode("utf-8", errors="replace")
         execution_status = "timed_out"
         phase_exclusions.extend(["timeout", "partial_telemetry"])
+    except _LocalCliLaunchFailure as exc:
+        provider_dispatched = False
+        execution_status = "failed"
+        phase_exclusions.extend(["execution_failed", "local_exec_failure"])
+        raw_stdout = (json.dumps({
+            "type": "local_exec_failure", "errno": exc.errno,
+            "provider_dispatched": False,
+        }, sort_keys=True) + "\n").encode("utf-8")
+        raw_stderr = b"local CLI launch failed"
 
-    wall_duration = time.time() - phase_start
+    wall_duration = time.monotonic() - phase_start
     if isinstance(raw_stdout, str):
         raw_stdout = raw_stdout.encode("utf-8", errors="replace")
     if isinstance(raw_stderr, str):
@@ -2326,7 +2772,7 @@ def _invoke_cli_phase(
         phase_exclusions.append("quota_exhausted")
     infra_error = bool(
         execution_status == "failed"
-        and (quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
+        and (not provider_dispatched or quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS))
     )
     if infra_error and "infra_error" not in phase_exclusions:
         phase_exclusions.append("infra_error")
@@ -2337,20 +2783,65 @@ def _invoke_cli_phase(
 
     stdout_lines = clean_bytes.decode("utf-8", errors="replace").splitlines()
     parsed_events, parse_error = ledger.parse_ndjson_events(stdout_lines)
-    adapter_name = "subset" if _is_codex_cli(cmd_bin) else None
-    telemetry_events: List[Dict[str, Any]] = (
-        _normalize_codex_events(parsed_events)
-        if adapter_name is not None
-        else parsed_events
-    )
+    if execution_status == "completed" and _is_gemini_cli(cmd_bin) and any(
+        event.get("type") == "result" and str(event.get("status", "")).lower() in {"error", "failed", "failure"}
+        for event in parsed_events
+    ):
+        # Successful process exit does not override the native execution result.
+        execution_status = "failed"
+        _append_unique(phase_exclusions, ["execution_failed"])
+        quota_exhausted = any(sig in combined_err for sig in _QUOTA_SIGNALS)
+        infra_error = quota_exhausted or any(sig in combined_err for sig in _INFRA_ERROR_SIGNALS)
+        if quota_exhausted:
+            _append_unique(phase_exclusions, ["quota_exhausted"])
+        if infra_error:
+            _append_unique(phase_exclusions, ["infra_error"])
+    if _is_codex_cli(cmd_bin):
+        adapter_name: Optional[str] = "subset"
+        telemetry_events: Sequence[Any] = _normalize_codex_events(parsed_events)
+    elif _is_gemini_cli(cmd_bin):
+        adapter_name = "separate"
+        telemetry_events = _normalize_gemini_events(parsed_events)
+    else:
+        adapter_name = None
+        telemetry_events = parsed_events
     cost_status: Optional[str] = None
-    parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
-    if adapter_name is None and parse_error is not None:
-        if "partial_telemetry" not in phase_exclusions:
-            phase_exclusions.append("partial_telemetry")
+    try:
+        parsed = ledger.validate_and_parse_telemetry(telemetry_events, adapter_name=adapter_name)
+    except ledger.TelemetryValidationError:
+        # Conflicting terminal/cumulative records have no trustworthy total.
+        # Preserve the raw receipt and report unknown usage, not a chosen record.
+        parsed = ledger.validate_and_parse_telemetry([], adapter_name=adapter_name)
+        _append_unique(phase_exclusions, ["telemetry_conflict", "partial_telemetry"])
+        cost_status = "incomplete"
+
+    required_fields = ("input_tokens", "output_tokens", "cache_read_tokens")
+    if not _is_codex_cli(cmd_bin):
+        required_fields += ("thinking_tokens",)
+    generic_conflict = False
+    if _is_gemini_cli(cmd_bin):
+        native_complete = _gemini_terminal_complete(parsed_events)
+    elif _is_codex_cli(cmd_bin):
+        native_complete = _codex_terminal_complete(parsed_events)
+    else:
+        native_complete, generic_conflict = _generic_terminal_state(parsed_events)
+    if (
+        parse_error is not None or parsed["is_partial"] or not native_complete
+        or not all(parsed["field_completeness"].get(key) for key in required_fields)
+    ):
+        _append_unique(phase_exclusions, ["partial_telemetry"])
+        cost_status = "incomplete"
+
+    telemetry_conflict = generic_conflict or (_is_gemini_cli(cmd_bin) and _gemini_terminal_conflict(parsed_events))
+    if telemetry_conflict:
+        _append_unique(phase_exclusions, ["telemetry_conflict", "partial_telemetry"])
         cost_status = "incomplete"
 
     usage = dict(parsed["usage"])
+    if telemetry_conflict or (_is_gemini_cli(cmd_bin) and not native_complete):
+        # The common parser can reconstruct totals from incomplete normalized
+        # fields. Do not treat that derived number as an observed terminal total.
+        usage["total_tokens"] = None
     if not parsed["has_usage"] and execution_status in ("timed_out", "failed"):
         partial_u = _extract_partial_step_usage(telemetry_events)
         if partial_u is not None:
@@ -2358,6 +2849,16 @@ def _invoke_cli_phase(
             cost_status = "incomplete"
             if "partial_telemetry" not in phase_exclusions:
                 phase_exclusions.append("partial_telemetry")
+
+    # An ambiguous non-completed provider execution with no observed usage is
+    # not proof of zero spend. Preserve the uncertainty, rather than settling
+    # the reservation at zero or relaunching on that basis.
+    if execution_status != "completed" and not any(
+        isinstance(usage.get(key), int) and not isinstance(usage[key], bool) and usage[key] > 0
+        for key in ("input_tokens", "output_tokens", "cache_read_tokens", "thinking_tokens", "total_tokens")
+    ):
+        cost_status = "incomplete"
+        _append_unique(phase_exclusions, ["partial_telemetry"])
 
     tool_metrics = (
         parsed["tool_metrics"]
@@ -2383,23 +2884,43 @@ def _invoke_cli_phase(
         )
         resolved_org = devin_org_id or os.environ.get("DEVIN_ORG_ID")
         resolved_key = devin_api_key or os.environ.get("DEVIN_API_KEY")
-        if resolved_devin_id and resolved_org and resolved_key:
+        # Reconciliation is not proof that provider work stopped. Avoid a
+        # metadata request after timeout and bound its socket timeout by the
+        # remaining local CLI budget (not a total network deadline).
+        remaining = deadline - time.monotonic()
+        if (provider_dispatched and execution_status != "timed_out" and remaining > 0
+                and resolved_devin_id and resolved_org and resolved_key):
             try:
                 resolved_acus = fetch_devin_session_acus(
                     devin_id=resolved_devin_id,
                     org_id=resolved_org,
                     api_key=resolved_key,
+                    timeout=min(15.0, remaining),
                 )
             except (urllib.error.URLError, ValueError, json.JSONDecodeError, OSError) as exc:
                 warnings.warn(
                     f"Failed to fetch Devin session ACU telemetry for {resolved_devin_id}: {exc}"
                 )
 
+    reported_models = _extract_reported_model_ids(parsed_events)
+    resolved_model = next(iter(reported_models)) if len(reported_models) == 1 else None
+    if len(reported_models) > 1:
+        _append_unique(phase_exclusions, ["mixed_resolved_models"])
+        cost_status = "incomplete"
+    elif resolved_model is None or not _actual_model_identity_verified(parsed_events, _is_gemini_cli(cmd_bin)):
+        resolved_model = None
+        _append_unique(phase_exclusions, ["resolved_model_unverified"])
+        cost_status = "incomplete"
+    elif resolved_model != model:
+        _append_unique(phase_exclusions, ["resolved_model_mismatch"])
+        cost_status = "incomplete"
+
     return {
         "execution_status": execution_status,
         "exclusion_reasons": phase_exclusions,
         "quota_exhausted": quota_exhausted,
         "infra_error": infra_error,
+        "provider_dispatched": provider_dispatched,
         "stderr_text": stderr_text,
         "evidence_ref": evidence_ref,
         "evidence_hash": evidence_hash,
@@ -2413,6 +2934,7 @@ def _invoke_cli_phase(
         "duration_seconds": duration_seconds,
         "num_turns": num_turns,
         "acus_consumed": resolved_acus,
+        "resolved_model": resolved_model,
     }
 
 
@@ -2431,8 +2953,11 @@ def _invoke_cli_phase_with_infra_retry(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Invoke CLI phase and retry zero-token startup/infra failures up to `max_infra_retries`."""
+    """Retry only positive local exec failures under one elapsed-time budget."""
+    _validate_retry_settings(max_infra_retries, infra_retry_backoff_seconds)
+    deadline = _phase_deadline(time.monotonic(), timeout_seconds, deadline)
     bundle = _invoke_cli_phase(
         cmd_bin=cmd_bin,
         prompt=prompt,
@@ -2444,28 +2969,34 @@ def _invoke_cli_phase_with_infra_retry(
         devin_org_id=devin_org_id,
         devin_api_key=devin_api_key,
         acus_consumed=acus_consumed,
+        deadline=deadline,
     )
     attempts: List[Dict[str, Any]] = []
     retries_used = 0
     while (
-        retries_used < max(0, int(max_infra_retries))
+        retries_used < max_infra_retries
         and bundle.get("execution_status") == "failed"
         and bundle.get("infra_error")
-        and int(((bundle.get("usage") or {}).get("input_tokens")) or 0) == 0
+        and bundle.get("provider_dispatched") is False
     ):
-        attempts.append(
-            {
-                "attempt": retries_used + 1,
-                "evidence_ref": bundle.get("evidence_ref"),
-                "evidence_hash": bundle.get("evidence_hash"),
-                "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
-                "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
-            }
-        )
         if workspace is not None:
             workspace.rollback_to_backup()
+        remaining = deadline - time.monotonic()
+        if remaining <= infra_retry_backoff_seconds:
+            break
         if infra_retry_backoff_seconds > 0:
             time.sleep(infra_retry_backoff_seconds)
+        remaining_timeout = int(max(0.0, deadline - time.monotonic()))
+        if remaining_timeout <= 0:
+            break
+        attempts.append({
+            "attempt": retries_used + 1,
+            "retry_basis": "local_exec_failure",
+            "evidence_ref": bundle.get("evidence_ref"),
+            "evidence_hash": bundle.get("evidence_hash"),
+            "stderr_excerpt": str(bundle.get("stderr_text") or "")[:200],
+            "exclusion_reasons": list(bundle.get("exclusion_reasons") or []),
+        })
         retries_used += 1
         attempt_file = evidence_file.with_name(
             f"{evidence_file.stem}_attempt{retries_used + 1}{evidence_file.suffix}"
@@ -2475,12 +3006,13 @@ def _invoke_cli_phase_with_infra_retry(
             prompt=prompt,
             workspace_path=workspace_path,
             model=model,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=remaining_timeout,
             evidence_file=attempt_file,
             devin_session_id=devin_session_id,
             devin_org_id=devin_org_id,
             devin_api_key=devin_api_key,
             acus_consumed=acus_consumed,
+            deadline=deadline,
         )
     bundle = dict(bundle)
     bundle["infra_retry_attempts"] = attempts
@@ -2506,6 +3038,7 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
             "phase2_initial_context": None,
             "tokens_shed": None,
             "phase1_tool_count": len(p1["tool_metrics"]["events"]),
+            "resolved_model": p1.get("resolved_model"),
         }
 
     u1, u2 = p1["usage"], p2["usage"]
@@ -2573,7 +3106,10 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
         "tools_per_llm_call": tools_per_llm_call,
     }
 
-    cost_status = "incomplete" if "incomplete" in (p1["cost_status"], p2["cost_status"]) else None
+    shared_model = p1.get("resolved_model") if p1.get("resolved_model") == p2.get("resolved_model") else None
+    cost_status = "incomplete" if (
+        "incomplete" in (p1["cost_status"], p2["cost_status"]) or shared_model is None
+    ) else None
     acus1, acus2 = p1.get("acus_consumed"), p2.get("acus_consumed")
     combined_acus = (acus1 + acus2) if (acus1 is not None and acus2 is not None) else None
     combined_stderr = (p2["stderr_text"] or p1["stderr_text"])[:400]
@@ -2593,7 +3129,19 @@ def _combine_staged_telemetry(p1: Dict[str, Any], p2: Optional[Dict[str, Any]]) 
         "phase2_initial_context": p2_initial,
         "tokens_shed": tokens_shed,
         "phase1_tool_count": len(p1_events),
+        "resolved_model": shared_model,
     }
+
+
+def _check_staged_phase_accounting(phase: Dict[str, Any], rate_card: Optional[Mapping[str, Any]]) -> None:
+    """Mark an individual phase before its counters can be added to another."""
+    state = ledger.usage_accounting_state(phase["usage"], rate_card)
+    if state != "complete":
+        phase["cost_status"] = "incomplete"
+        _append_unique(phase["exclusion_reasons"], ["partial_telemetry"])
+    if state == "conflict":
+        phase["usage"]["total_tokens"] = None
+        _append_unique(phase["exclusion_reasons"], ["telemetry_conflict"])
 
 
 def _run_staged_two_phase(
@@ -2617,11 +3165,15 @@ def _run_staged_two_phase(
     devin_org_id: Optional[str] = None,
     devin_api_key: Optional[str] = None,
     acus_consumed: Optional[float] = None,
+    rate_card: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run two-session icm_staged (Phase 1 read-only plan -> fresh-context Phase 2 exec)."""
     ts = f"{int(start_epoch)}_{uuid.uuid4().hex}"
     exclusion_reasons: List[str] = []
 
+    _validate_retry_settings(max_infra_retries, infra_retry_backoff_seconds)
+    p1_wall_start = time.monotonic()
+    invocation_deadline = _phase_deadline(p1_wall_start, timeout_seconds)
     phase1_prompt, _ = build_staged_prompts(instructions_text, workspace=snapshot_dir)
     phase1_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase1_run{run_index}_{ts}.ndjson"
     p1 = _invoke_cli_phase_with_infra_retry(
@@ -2638,8 +3190,16 @@ def _run_staged_two_phase(
         devin_org_id=devin_org_id,
         devin_api_key=devin_api_key,
         acus_consumed=acus_consumed,
+        deadline=invocation_deadline,
     )
+    phase_usages = [dict(p1["usage"])]
+    _check_staged_phase_accounting(p1, rate_card)
     _append_unique(exclusion_reasons, p1["exclusion_reasons"])
+    p1_finished = time.monotonic()
+    # Reported duration may conservatively exceed measured wall time. It must
+    # never extend the deadline, including rollback and prompt preparation.
+    p1_elapsed = max(p1_finished - p1_wall_start, float(p1.get("duration_seconds") or 0.0))
+    deadline = min(invocation_deadline, p1_finished + timeout_seconds - p1_elapsed)
 
     if workspace.snapshot_tree_hash() != pre_hash:
         _append_unique(exclusion_reasons, ["phase1_mutation_violation"])
@@ -2650,33 +3210,52 @@ def _run_staged_two_phase(
         _append_unique(exclusion_reasons, ["phase1_plan_truncated"])
 
     p2: Optional[Dict[str, Any]] = None
+    p1_timed_out_budget = False
     if p1["execution_status"] == "completed":
-        phase2_prompt = build_staged_exec_prompt(
-            instructions=instructions_text,
-            plan_text=plan_text,
-            workspace=snapshot_dir,
-        )
-        phase2_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
-        p2 = _invoke_cli_phase(
-            cmd_bin=cmd_bin,
-            prompt=phase2_prompt,
-            workspace_path=workspace.path,
-            model=model,
-            timeout_seconds=timeout_seconds,
-            evidence_file=phase2_file,
-            devin_session_id=devin_session_id,
-            devin_org_id=devin_org_id,
-            devin_api_key=devin_api_key,
-            acus_consumed=acus_consumed,
-        )
-        _append_unique(exclusion_reasons, p2["exclusion_reasons"])
+        remaining_timeout = int(max(0.0, deadline - time.monotonic()))
+        if remaining_timeout > 0:
+            phase2_prompt = build_staged_exec_prompt(
+                instructions=instructions_text,
+                plan_text=plan_text,
+                workspace=snapshot_dir,
+            )
+            remaining_timeout = int(max(0.0, deadline - time.monotonic()))
+        if remaining_timeout <= 0:
+            p1_timed_out_budget = True
+            _append_unique(exclusion_reasons, ["timeout", "phase1_exhausted_total_timeout"])
+        else:
+            phase2_file = evidence_dir / f"live_{task_id}_{safe_model}_{arm}_phase2_run{run_index}_{ts}.ndjson"
+            p2 = _invoke_cli_phase(
+                cmd_bin=cmd_bin,
+                prompt=phase2_prompt,
+                workspace_path=workspace.path,
+                model=model,
+                timeout_seconds=remaining_timeout,
+                evidence_file=phase2_file,
+                devin_session_id=devin_session_id,
+                devin_org_id=devin_org_id,
+                devin_api_key=devin_api_key,
+                acus_consumed=acus_consumed,
+                deadline=deadline,
+            )
+            phase_usages.append(dict(p2["usage"]))
+            _check_staged_phase_accounting(p2, rate_card)
+            _append_unique(exclusion_reasons, p2["exclusion_reasons"])
 
+    if p2 is not None and p1.get("resolved_model") and p2.get("resolved_model") and (
+        p1["resolved_model"] != p2["resolved_model"]
+    ):
+        _append_unique(exclusion_reasons, ["mixed_resolved_models"])
     agg = _combine_staged_telemetry(p1, p2)
+    if p1_timed_out_budget:
+        agg["execution_status"] = "timed_out"
     if acus_consumed is not None:
         agg["acus_consumed"] = pricing.validate_acus_consumed(acus_consumed)
 
     manifest_payload = {
         "event": "staged_summary",
+        "phase1_provider_dispatched": p1.get("provider_dispatched"),
+        "phase2_provider_dispatched": p2.get("provider_dispatched") if p2 is not None else False,
         "phase1_ref": p1["evidence_ref"],
         "phase1_hash": p1["evidence_hash"],
         "phase2_ref": p2["evidence_ref"] if p2 is not None else None,
@@ -2692,7 +3271,7 @@ def _run_staged_two_phase(
     evidence_ref = _resolve_evidence_ref(manifest_file)
 
     context_reset_event: Optional[Dict[str, Any]] = None
-    if p2 is not None:
+    if p2 is not None and p2.get("provider_dispatched") is True:
         context_reset_event = {
             "phase": "context_reset",
             "tool_name": "context_reset",
@@ -2709,6 +3288,7 @@ def _run_staged_two_phase(
 
     return {
         **agg,
+        "phase_usages": phase_usages,
         "infra_retry_attempts": list(p1.get("infra_retry_attempts") or []),
         "exclusion_reasons": exclusion_reasons,
         "evidence_ref": evidence_ref,
@@ -2738,12 +3318,17 @@ def run_benchmark_live(
     canonical_workspace: bool = False,
     max_infra_retries: int = 1,
     infra_retry_backoff_seconds: float = 3.0,
+    manifest_id: Optional[str] = None,
+    slot_id: Optional[str] = None,
+    attempt_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Execute a live benchmark task using the agy CLI in an isolated DisposableWorkspace.
     Captures pre-run backup, raw NDJSON evidence + SHA-256, tool/loop metrics,
     grades via ProtectedEvaluator, rolls back on failure, and persists run + run_events.
     """
+    _finite_seconds(timeout_seconds, "timeout_seconds")
+    _validate_retry_settings(max_infra_retries, infra_retry_backoff_seconds)
     _validate_identifier(task_id, "task_id")
     task_dir = WORKSPACE_ROOT / "benchmarks" / task_id
     snapshot_dir = task_dir / "workspace"
@@ -2814,6 +3399,10 @@ def run_benchmark_live(
         staged_meta: Dict[str, Any] = {}
 
         if arm == ICM_STAGED:
+            try:
+                staged_rate_card = ledger.get_pricing(model, db_path=db_path)
+            except ValueError:
+                staged_rate_card = None
             exec_bundle = _run_staged_two_phase(
                 task_id=task_id,
                 arm=arm,
@@ -2828,6 +3417,7 @@ def run_benchmark_live(
                 evidence_dir=evidence_dir,
                 safe_model=safe_model,
                 start_epoch=start_epoch,
+                rate_card=staged_rate_card,
                 max_infra_retries=max_infra_retries,
                 infra_retry_backoff_seconds=infra_retry_backoff_seconds,
                 devin_session_id=devin_session_id,
@@ -2848,6 +3438,7 @@ def run_benchmark_live(
             }
             stderr_excerpt = exec_bundle["stderr_excerpt"]
         else:
+            invocation_deadline = _phase_deadline(time.monotonic(), timeout_seconds)
             if mode is None:
                 prompt = _build_live_prompt(instructions_text, arm, workspace=snapshot_dir)
             else:
@@ -2867,11 +3458,22 @@ def run_benchmark_live(
                 devin_org_id=devin_org_id,
                 devin_api_key=devin_api_key,
                 acus_consumed=acus_consumed,
+                deadline=invocation_deadline,
             )
             stderr_excerpt = exec_bundle["stderr_text"][:400]
 
         infra_retry_attempts = list(exec_bundle.get("infra_retry_attempts") or [])
-        run_notes_json = json.dumps({"infra_retry_attempts": infra_retry_attempts}) if infra_retry_attempts else None
+        resolved_model = exec_bundle.get("resolved_model")
+        notes_dict: Dict[str, Any] = {"requested_model": model}
+        if resolved_model:
+            notes_dict["resolved_model"] = resolved_model
+        if infra_retry_attempts:
+            notes_dict["infra_retry_attempts"] = infra_retry_attempts
+        if slot_id:
+            notes_dict["slot_id"] = slot_id
+        if attempt_id:
+            notes_dict["attempt_id"] = attempt_id
+        run_notes_json = json.dumps(notes_dict)
 
         execution_status = exec_bundle["execution_status"]
         exclusion_reasons: List[str] = list(exec_bundle["exclusion_reasons"])
@@ -2949,7 +3551,10 @@ def run_benchmark_live(
                 cost_status=cost_status,
                 acus_consumed=resolved_acus,
                 execution_status=execution_status,
+                validate_live_total=True,
+                phase_usages=exec_bundle.get("phase_usages"),
                 verification_status=verif_status,
+                manifest_id=manifest_id,
                 evaluator_hash=ev_hash,
                 tool_calls_count=tool_metrics["tool_calls_count"],
                 tool_errors_count=tool_metrics["tool_errors_count"],
@@ -2996,6 +3601,8 @@ def run_benchmark_live(
             "arm": arm,
             "run_index": run_index,
             "model": model,
+            "requested_model": model,
+            "resolved_model": resolved_model,
             "execution_status": execution_status,
             "verification_status": verif_status,
             "verification": verif,

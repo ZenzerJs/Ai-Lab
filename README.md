@@ -13,9 +13,9 @@
 
 **[Open live dashboard](https://zenzerjs.github.io/Ai-Lab/)** · **[Test campaign playbook](experiments/ICM-v3-TEST-CAMPAIGN.md)**
 
-<img src="docs/images/screenshot.jpg" alt="Ai-Lab interactive research dashboard" width="900" />
+<a href="https://zenzerjs.github.io/Ai-Lab/"><img src="docs/images/screenshot.jpg" alt="Ai-Lab dashboard comparing verified pass rates for ICM-Lite, ICM v3 and ICM Staged against matched baselines" width="1000" /></a>
 
-<sub>Published research dashboard built from verified trial snapshots.</sub>
+<sub>December 25, 2026 snapshot · 1,381 runs · 47 tasks · 10 models</sub>
 
 </div>
 
@@ -23,19 +23,25 @@
 
 ## 💡 What Is Ai-Lab?
 
-When coding agents work on multi-file bugs, a plain prompt often burns tokens re-reading files or guessing edits. Adding structure (**Interpretable Context Methodology**, or **ICM**) can keep agents focused—but extra planning turns also cost money.
+A coding agent can spend tokens rereading files or planning an edit. Which use of those tokens pays off? Ai-Lab compares a plain prompt with several versions of the **Interpretable Context Methodology (ICM)** on the same tasks and models. Each trial runs in an isolated workspace. A separate evaluator checks the result.
 
-Ai-Lab measures that tradeoff directly by running the **same coding tasks** on the **same model** with different workflows, then grading every patch in a clean sandbox:
+### Explore the dashboard
 
-- **Same task, same model:** Baseline prompts run head-to-head against governed ICM contracts in randomized order.
-- **Hidden automated grading:** Every trial is checked against isolated unit and invariant tests after the run finishes.
-- **Honest accounting:** Real API dollar estimates stay strictly separated from unpriced cohorts and rate-card simulations.
+| Question | Where to look |
+| --- | --- |
+| Which workflows pass more often for the same task and model? | [Overview](https://zenzerjs.github.io/Ai-Lab/#overview) compares each workflow with its matched baseline. |
+| How do two models compare? | Choose **Explore models** on Overview. Select a matrix cell to inspect a workflow, compare two models on shared tasks in **Head-to-head**, or follow a version in **Evolution**. |
+| What happened on a particular task? | [Experiments](https://zenzerjs.github.io/Ai-Lab/#tasks) breaks down individual runs and rubric scores. |
+| How consistent is a difference? | [Deep analytics](https://zenzerjs.github.io/Ai-Lab/#analytics) lets you inspect paired changes and exploratory 95% intervals. Use the histograms and correlation grid to explore run measurements within a pricing scope. |
+| How would different prices affect spend? | [Model simulator](https://zenzerjs.github.io/Ai-Lab/#simulator) applies saved rates to recorded token counts. It makes no model calls. |
+| What did the agents build? | [Sandboxes](https://zenzerjs.github.io/Ai-Lab/#sandboxes) lets you try the artifacts and switch between versions. |
+| Can I inspect the source records? | [Evidence ledger](https://zenzerjs.github.io/Ai-Lab/#audit) has compact rows for scanning. Choose **Inspect** beside a run ID to see token and cache usage, or export the filtered records as JSON. |
 
 ---
 
 ## 🧭 The ICM Versions at a Glance
 
-Ai-Lab evolves its workflow contracts step by step and plots every version on a **Cost vs. Pass Rate** chart:
+The Pareto frontier shows which versions achieve a given pass rate at the lowest recorded cost. For unpriced models, it uses average tool calls instead. Add a second model to compare plots on shared scales. Larger circles indicate more runs. Zoom in and select a point to pin its details.
 
 | Version | What changed | Best suited for |
 |---|---|---|
@@ -50,26 +56,47 @@ Ai-Lab evolves its workflow contracts step by step and plots every version on a 
 
 ## 📊 What the Data Shows So Far
 
-The current snapshot ([`dashboard/public/data.json`](dashboard/public/data.json)) records **802 runs across 41 tasks and 7 models** (`792` live runs + `10` archived imported runs, spanning `34` automated `BENCH-*` suites and `EXP-001`..`EXP-011`).
+The [December 25 snapshot](dashboard/public/data.json) contains **1,381 runs across 47 tasks and 10 models**. Of those runs, 1,371 are live trials and 10 are archived imports. The snapshot has USD estimates for 757 runs. The remaining 624 contribute to quality and usage analyses where measurements are available.
 
-### Key takeaways
+### Verified pass rates
 
-1. **Overall v1 governance is roughly cost-neutral (`-1.5%` pooled savings):** Across `202` priced runs on 4 models, total Baseline spend was **`$8.1634`** vs. **`$8.0391`** for governed runs (`95% CI: -10.0% to +12.5%`). Early 5-stage ceremony (`ICM v1`) helped on big multi-file tasks (`EXP-003`, `EXP-006`) but added overhead on small single-file tasks.
-2. **Early `ICM v3` cuts per-run spend in half on Flash:** Across `16` live runs on `gemini-3.8-flash-low`, `ICM v3` averaged **`$0.0593/run`** (`$0.0863/pass`, `11/16` passes) compared to **`$0.1235/run`** (`$0.1560/pass`, `19/24` passes) for Baseline. *(Small early sample — expanding `icm_v3` and `icm_staged` is our top priority.)*
-3. **Priced and unpriced cohorts never mix:** Models with audited provider rate cards (`gemini-3.8-flash-low`, `gemini-4-argon-low`, `gemini-4-hydrogen-low`, `claude-sonnet-5-5-low`) contribute to USD totals; large unpriced cohorts (`swe-2-max-lightning`, `gemini-4-neon-devin`, `claude-fable-5-2-devin`) report pass rates, tokens, and tool calls separately.
-4. **Quality & scope hygiene improved in paired audits:** On the retrospective 5-dimension rubric (`TSK-025`..`TSK-027`), governed runs scored higher on Design/A11y and structure; see [quality findings](docs/concepts/quality-benchmark-findings.md) and [break-even analysis](docs/concepts/icm-breakeven-analysis.md).
+Each row includes live runs for task and model combinations where both the workflow and baseline ran. The baseline changes from row to row because each workflow covered a different mix of tasks and models.
 
-### Snapshot by model (live runs)
+| Workflow | Matched task and model combinations | Workflow passes | Baseline passes | Difference |
+| --- | ---: | ---: | ---: | ---: |
+| ICM-Lite | 58 | 133/160 | 122/157 | +5.4 pp |
+| ICM v3 | 82 | 137/182 | 126/173 | +2.4 pp |
+| ICM Staged | 68 | 125/159 | 114/157 | +6.0 pp |
 
-| Model | Live runs | Passes | Arms tested | Billing |
-|---|---:|---:|---|---|
-| `gemini-3.8-flash-low` | 70 | 56/70 | `baseline`, `icm`, `icm_lite`, `icm_v3`, `icm_staged` | Priced USD |
-| `gemini-4-argon-low` | 54 | 48/54 | `baseline`, `icm`, `icm_lite` | Priced USD |
-| `gemini-4-hydrogen-low` | 50 | 49/50 | `baseline`, `icm`, `icm_lite` | Priced USD |
-| `claude-sonnet-5-5-low` | 18 | 17/18 | `baseline`, `icm` | Priced USD |
-| `swe-2-max-lightning` | 350 | 242/350 | `baseline`, `icm`, `icm_lite` | Unpriced |
-| `gemini-4-neon-devin` | 190 | 128/190 | `baseline`, `icm`, `icm_lite`, `icm_v2` | Unpriced |
-| `claude-fable-5-2-devin` | 60 | 42/60 | `baseline`, `icm`, `icm_v2` | Unpriced |
+Differences are in percentage points. For a comparison that also matches repetition and evaluator, use [Deep analytics](https://zenzerjs.github.io/Ai-Lab/#analytics). For a separate assessment of design, accessibility and structure, see the [quality rubric study](docs/concepts/quality-benchmark-findings.md).
+
+### Estimated cost on matched passing pairs
+
+Among **149 matched baseline/governed pairs** where both patches passed and both had USD estimates, the pooled estimate was **`$32.06` governed versus `$46.49` baseline**, or **31.0% lower**. These 298 rows span 80 task/model series (37 distinct tasks) and combine 77 `icm`, 71 `icm_v3` and one `icm_lite` pair. Giving each series equal weight instead gives **3.9% lower**. Repeated arm/repetition keys in six series use the exporter's last-record selection (nine earlier rows overwritten), so this aggregate is not a reconciliation of planned campaign slots.
+
+This is conditional on joint passing, recorded pricing and the selected governed arm. Failed, unmatched, unpriced and other governed attempts are excluded. It is not all-attempt spend, an isolated workflow effect, an invoice or expected savings for a new workload. The 757 priced records describe the whole snapshot, not the matched-pair sample.
+
+The separate cumulative timeline selects a governed arm per repetition rather than per series: its 150 matched pairs record about $14.52 in estimated savings, versus $14.42 for the headline's 149 pairs.
+
+The 373 recorded Neon attempts include 23 timeouts with unknown costs; missing prices do not mean zero spend. Their planned cache condition was cold, but the observed cache condition is unknown. Consistency of these figures with the public export does not establish independent source-ledger provenance.
+
+### Live runs by model
+
+| Model | Live runs | Verified passes | Runs with USD estimates |
+| --- | ---: | ---: | ---: |
+| `gemini-4-neon` | 373 | 280 | 350 |
+| `swe-2-max-lightning` | 350 | 242 | 0 |
+| `gemini-4-neon-devin` | 190 | 128 | 0 |
+| `gemini-4-hydrogen-low` | 186 | 154 | 186 |
+| `gemini-4-argon-low` | 73 | 66 | 73 |
+| `gemini-3.8-flash-low` | 70 | 56 | 70 |
+| `claude-fable-5-2-devin` | 60 | 42 | 0 |
+| `gpt-6.2-sol` | 33 | 24 | 33 |
+| `claude-sonnet-5-5-low` | 18 | 17 | 18 |
+| `gpt-6-luna` | 18 | 9 | 17 |
+| **Total** | **1,371** | **1,018** | **747** |
+
+The 10 archived imports also have USD estimates. Runs without a price are excluded from cost totals.
 
 ---
 
@@ -107,13 +134,16 @@ Open [http://localhost:5173](http://localhost:5173). It loads the checked-in `da
 
 ### 2. Run the offline verification suite
 
-From the repository root:
+Run these checks from the repository root with Python 3.11 or newer.
 
 ```bash
 python -m pip install -r requirements.txt
-python -m pytest tests/unit/ -v --tb=short
-python scripts/lint_frontmatter.py
+python scripts/filter_output.py -- python -m pytest tests/unit/ tests/integration/ -q --tb=short
+python scripts/filter_output.py -- python scripts/lint_frontmatter.py
+python scripts/filter_output.py -- npm --prefix dashboard test
 ```
+
+On Windows, use `npm.cmd` in the last command. The router test can exercise link containment without administrator privileges. Linux CI also checks the native symlink, ownership and permission behavior.
 
 ### 3. Run new `icm_v3` / `icm_staged` test batches
 
@@ -129,7 +159,7 @@ Follow [`experiments/ICM-v3-TEST-CAMPAIGN.md`](experiments/ICM-v3-TEST-CAMPAIGN.
 ```text
 Ai-Lab/
 ├── contracts/                  # Versioned ICM contracts & SHA-256 registry (v1, lite, v2, v3, staged)
-├── benchmarks/                 # 34 isolated multi-file coding suites (BENCH-001..BENCH-034)
+├── benchmarks/                 # 40 isolated coding suites (BENCH-001..BENCH-040)
 ├── experiments/                # Legacy EXP tasks, NDJSON evidence logs, & test campaign playbook
 ├── scripts/                    # Experiment runner, campaign planner, AST repo map, SQLite ledger & hydrator
 ├── dashboard/                  # React 18 + TypeScript research UI (Overview, Experiments, Analytics, Simulator, Sandboxes, Ledger)
