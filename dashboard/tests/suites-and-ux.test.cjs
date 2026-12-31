@@ -51,6 +51,8 @@ const snapshot = hydrateDashboardPayload(
     fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
   )
 );
+const { annotateBenchmarkRun } = require("../src/lib/benchmarkVersions.ts");
+snapshot.runs = snapshot.runs.map((r) => annotateBenchmarkRun(r, true));
 
 test("benchmark suite matchers and filterRunsBySuite slice Core-21, Hard 21-34, and Large 35-40 cleanly", () => {
   assert.equal(matchesBenchmarkSuite("BENCH-007", "core_21"), true);
@@ -99,6 +101,7 @@ test("autoV3ExpectedArm matches complexity_router.py tiers and evaluateAutoV3Rou
   const zeroPass = evaluateAutoV3Router([
     {
       task_id: "BENCH-035",
+      task_version: "1.0.0",
       model: "m",
       arm: "baseline",
       source_kind: "live",
@@ -108,6 +111,7 @@ test("autoV3ExpectedArm matches complexity_router.py tiers and evaluateAutoV3Rou
     },
     {
       task_id: "BENCH-035",
+      task_version: "1.0.0",
       model: "m",
       arm: "icm_v3",
       source_kind: "live",

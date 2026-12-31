@@ -23,7 +23,18 @@ const Analytics = require("../src/components/workspace/Analytics.tsx").default;
 const { ParetoPlot } = require("../src/components/workspace/ParetoPlot.tsx");
 const { computeParetoFrontier } = require("../src/lib/lineage.ts");
 const { hydrateDashboardPayload } = require("../src/lib/hydrate.ts");
-const data = hydrateDashboardPayload(require("../public/data.json"));
+const raw = hydrateDashboardPayload(require("../public/data.json"));
+const { splitReviewedCostPayload } = require("../src/lib/costReview.ts");
+const {
+  projectBenchmarkVersions,
+} = require("../src/lib/benchmarkVersionProjection.ts");
+const review = splitReviewedCostPayload(raw);
+const data = projectBenchmarkVersions(
+  review.comparison,
+  review.observations,
+  false,
+  true
+).data;
 const render = (component, props) =>
   renderToStaticMarkup(React.createElement(component, props));
 

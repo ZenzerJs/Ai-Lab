@@ -1,3 +1,4 @@
+import { taskRevisionKey, taskRevisionResolved } from "./benchmarkVersions";
 import type { RunRecord } from "../types";
 import { finite } from "./workspace";
 import { isPricedRun } from "./analytics";
@@ -154,10 +155,11 @@ export function compareModels(left: RunRecord[], right: RunRecord[]) {
       const byTask = new Map<string, number[]>();
       for (const row of rows) {
         const v = read(row);
-        if (!finite(v)) continue;
-        const list = byTask.get(row.task_id) ?? [];
+        if (!taskRevisionResolved(row) || !finite(v)) continue;
+        const id = taskRevisionKey(row);
+        const list = byTask.get(id) ?? [];
         list.push(v);
-        byTask.set(row.task_id, list);
+        byTask.set(id, list);
       }
       return byTask;
     });

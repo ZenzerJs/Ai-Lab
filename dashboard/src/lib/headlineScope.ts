@@ -1,5 +1,6 @@
 import type { TaskSummaryItem } from "../types";
 import { finite } from "./workspace";
+import { benchmarkVersion, taskRevisionResolved } from "./benchmarkVersions";
 
 // The exporter only falls back to these governed arms. For headline scope,
 // require an explicit, recognized selection instead of guessing a fallback.
@@ -31,6 +32,9 @@ export function matchedHeadlinePairScope(tasks: TaskSummaryItem[]) {
   let repeatedIndexSeries = 0;
   let baselineUsd = 0;
   let governedUsd = 0;
+  let baselineTokens = 0;
+  let governedTokens = 0;
+  let completeTokens = true;
   for (const task of tasks) {
     if (!task.has_measured_data || !task.savings) continue;
     const arm = task.governed_arm;
@@ -38,9 +42,26 @@ export function matchedHeadlinePairScope(tasks: TaskSummaryItem[]) {
       reconstructable = false;
       continue;
     }
+    const revisions = new Set(
+      [
+        ...(task.arms.baseline?.runs || []),
+        ...(task.arms[arm]?.runs || []),
+      ].map((r) => benchmarkVersion(r).version ?? "unknown")
+    );
+    if (
+      revisions.size > 1 ||
+      [
+        ...(task.arms.baseline?.runs || []),
+        ...(task.arms[arm]?.runs || []),
+      ].some((r) => !taskRevisionResolved(r, task.task_id))
+    ) {
+      reconstructable = false;
+      continue;
+    }
     const seriesKey = JSON.stringify([
       task.task_id,
       task.model || task.arms.baseline?.model || task.arms[arm]?.model || "",
+      [...revisions][0],
     ]);
     const baselineRuns = task.arms.baseline?.runs || [];
     const governedRuns = task.arms[arm]?.runs || [];
@@ -66,6 +87,10 @@ export function matchedHeadlinePairScope(tasks: TaskSummaryItem[]) {
       if (!g || !finite(b.cost_usd) || !finite(g.cost_usd)) continue;
       baselineUsd += b.cost_usd;
       governedUsd += g.cost_usd;
+      if (finite(b.total_tokens) && finite(g.total_tokens)) {
+        baselineTokens += b.total_tokens;
+        governedTokens += g.total_tokens;
+      } else completeTokens = false;
       pairs += 1;
       seriesPairs += 1;
       if (
@@ -91,6 +116,8 @@ export function matchedHeadlinePairScope(tasks: TaskSummaryItem[]) {
     repeatedIndexSeries,
     baselineUsd,
     governedUsd,
+    baselineTokens: completeTokens && pairs > 0 ? baselineTokens : null,
+    governedTokens: completeTokens && pairs > 0 ? governedTokens : null,
     armCounts: Object.fromEntries(armCounts),
   };
 }
