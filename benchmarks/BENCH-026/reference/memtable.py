@@ -20,7 +20,7 @@ class MemTable:
         return self._entries.get(key)
 
     def __len__(self):
-        return len(self._keys)
+        return sum(entry.value is not TOMBSTONE for entry in self._entries.values())
 
     def iter_entries(self):
         """Entries ordered by key, tombstones included."""

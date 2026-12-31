@@ -55,7 +55,17 @@ TASK_IDS = [
     "BENCH-032",
     "BENCH-033",
     "BENCH-034",
+    "BENCH-035",
+    "BENCH-036",
+    "BENCH-037",
+    "BENCH-038",
+    "BENCH-039",
+    "BENCH-040",
 ]
+
+
+def test_benchmark_suite_covers_all_declared_tasks():
+    assert set(TASK_IDS) == {p.name for p in BENCHMARKS_DIR.glob("BENCH-*/") if (p / "task.json").is_file()}
 
 
 def _copy_tree_files(src_dir: Path, dst_dir: Path) -> None:
@@ -251,7 +261,13 @@ def test_ben_04_workspace_inaccessibility(task_id: str, tmp_path: Path):
             if p.is_file():
                 rel = p.relative_to(ws.path).as_posix()
                 # Must not contain evaluator files or reference answer directories
-                assert "evaluator" not in rel.lower(), f"Evaluator leaked into workspace: {rel}"
+                if task_id == "BENCH-037" and rel == "evaluator_engine.py":
+                    # The public flag evaluator is application code. Check its origin and
+                    # contents instead of mistaking its name for the grading program.
+                    assert p.read_bytes() == (snapshot_dir / rel).read_bytes()
+                    assert p.read_bytes() != (evaluator_dir / "evaluator.py").read_bytes()
+                else:
+                    assert "evaluator" not in rel.lower(), f"Evaluator leaked into workspace: {rel}"
                 assert "reference" not in rel.lower(), f"Reference solution leaked into workspace: {rel}"
 
         # 3. Content inspection: INSTRUCTIONS.md does not leak reference code or secrets

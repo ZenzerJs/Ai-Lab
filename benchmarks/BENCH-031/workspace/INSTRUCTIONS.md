@@ -18,10 +18,14 @@ together. Several invariants are broken — restore them.
 - `merge3.py`: `merge_blobs(base, ours, theirs)` → (text, conflicts);
   one-sided edits merge cleanly, identical edits collapse, real
   conflicts emit `<<<<<<< ours` … `>>>>>>> theirs` hunks AND are
-  reported in the conflicts list.
+  reported in the conflicts list. Return a list of (ours_text, theirs_text)
+  tuples in hunk order. Each string contains only that side's conflicting
+  lines joined with LF, without markers or a final line terminator. A deleted
+  side is the empty string. Return [] for a clean merge.
 - `repo.py`: `Repo.commit(files, message)`, `files_at(oid)`,
   `merge(ref)` → (oid, conflicts); the merge commit carries two SORTED
-  parents and HEAD advances to it.
+  parents and HEAD advances to it. Here conflicts is a sorted list of
+  affected file paths, one per file, rather than the text pairs from merge_blobs.
 
 ## Invariants
 
@@ -29,7 +33,8 @@ together. Several invariants are broken — restore them.
   dict key order does not.
 - `tree_diff` compares content per path, not just path membership.
 - `merge_base` returns the deepest common ancestor (true LCA).
-- Merge commits have exactly two sorted parents; HEAD moves forward.
+- ancestors includes the starting commit. Merge commits have exactly two
+  sorted parents and HEAD moves forward.
 - Conflicts are never silently resolved.
 
 Visible tests are smoke coverage, not the complete specification.
