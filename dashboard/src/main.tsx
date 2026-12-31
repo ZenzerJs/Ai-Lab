@@ -5,6 +5,7 @@ import "./index.css";
 import "./workspace-enhancements.css";
 import "./research.css";
 import "./exploration.css";
+import "./campaigns.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
