@@ -54,7 +54,8 @@ def run_checks():
             g3 = DependencyGraph()
             g3.add(Task("a", deps=("ghost",)))
             rejected(DependencyError, lambda: g3.validate())
-            rejected(CycleError, lambda: g3.topo_order())
+            rejected(DependencyError, lambda: g3.topo_order())
+            rejected(CycleError, lambda: g2.topo_order())
 
         def ready_checks():
             q = ReadyQueue()
@@ -90,7 +91,7 @@ def run_checks():
                 g.add(t)
             sched = Scheduler(g, pool)
             states = sched.run(lambda t: None)
-            assert sched.order == ["hi1", "hi2", "low", "mid"]
+            assert sched.order == ["hi1", "hi2", "low", "mid"], "drain each ready batch before unlocking the next"
             assert all(s is TaskState.DONE for s in states.values())
             assert pool.in_use("cpu") == 0   # always released
 

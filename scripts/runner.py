@@ -699,6 +699,19 @@ def _validate_identifier(identifier: str, field_name: str) -> None:
         )
 
 
+def benchmark_version(task_id: str) -> str:
+    """Read the installed task revision without changing old, unversioned tasks."""
+    _validate_identifier(task_id, "task_id")
+    path = WORKSPACE_ROOT / "benchmarks" / task_id / "task.json"
+    if not path.is_file():
+        return "1.0.0"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    version = metadata.get("task_version", "1.0.0")
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError(f"Invalid task_version for {task_id}")
+    return version
+
+
 # Deterministic identity/timestamps for the isolated workspace snapshot commit.
 WORKSPACE_GIT_ENV = {
     "GIT_AUTHOR_NAME": "Ai-Lab",
@@ -3464,7 +3477,10 @@ def run_benchmark_live(
 
         infra_retry_attempts = list(exec_bundle.get("infra_retry_attempts") or [])
         resolved_model = exec_bundle.get("resolved_model")
-        notes_dict: Dict[str, Any] = {"requested_model": model}
+        notes_dict: Dict[str, Any] = {
+            "requested_model": model,
+            "task_version": metadata.get("task_version", "1.0.0"),
+        }
         if resolved_model:
             notes_dict["resolved_model"] = resolved_model
         if infra_retry_attempts:
@@ -3598,6 +3614,7 @@ def run_benchmark_live(
         return {
             "run_id": run_id,
             "task_id": task_id,
+            "task_version": notes_dict["task_version"],
             "arm": arm,
             "run_index": run_index,
             "model": model,

@@ -61,17 +61,18 @@ class KVStore:
 
     def flush(self):
         """Seal the memtable into a segment, then truncate the WAL."""
-        if len(self.mem) == 0:
+        entries = self.mem.iter_entries()
+        if not entries:
             return
         name = f"seg{len(self._segment_paths()):04d}.log"
-        write_segment(os.path.join(self.dir, name), self.mem.iter_entries())
+        write_segment(os.path.join(self.dir, name), entries)
         self.mem.clear()
         self.wal.truncate()
 
     def compact(self):
         """Merge every segment into one; tombstones dropped."""
         paths = self._segment_paths()
-        if len(paths) <= 1:
+        if not paths:
             return
         merged = merge_segments(paths, drop_tombstones=True)
         dest = os.path.join(self.dir, "seg0000.log")

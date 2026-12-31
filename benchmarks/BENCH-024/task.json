@@ -1,5 +1,6 @@
 {
   "task_id": "BENCH-024",
+  "task_version": "2.0.0",
   "name": "Priority DAG Scheduler with Bounded Resources",
   "category": "scheduling",
   "target_files": [

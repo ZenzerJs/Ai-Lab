@@ -25,8 +25,10 @@ def run_checks():
         def model_checks():
             e = Entry(1, "k", "v")
             assert decode_frame(encode_frame(e)) == e
-            frame = encode_frame(e)[:-2] + "99"   # corrupt checksum
-            rejected(StorageError, lambda: decode_frame(frame))
+            body, _, checksum = encode_frame(e).rpartition("|")
+            bad = body + "|" + str(int(checksum) ^ 1)
+            rejected(StorageError, lambda: decode_frame(bad))
+            rejected(StorageError, lambda: decode_frame(body + "|oops"))
             rejected(StorageError, lambda: decode_frame("no pipe"))
 
         def wal_checks():
@@ -48,7 +50,11 @@ def run_checks():
                 wal.close()
                 with open(path, "a") as fh:
                     fh.write('{"seq":2,"key":"x","val":"y"}|0\n')
-                rejected(StorageError, lambda: WAL(path).recover())
+                reader = WAL(path)
+                try:
+                    rejected(StorageError, reader.recover)
+                finally:
+                    reader.close()
 
         def memtable_checks():
             mem = MemTable()
@@ -59,7 +65,11 @@ def run_checks():
             mem.delete(4, "charlie")
             assert mem.get("charlie").value is TOMBSTONE
             mem.put(Entry(5, "alpha", "A2"))
-            assert mem.get("alpha").value == "A2" and len(mem) == 3
+            assert mem.get("alpha").value == "A2"
+            assert len(mem) == 2, "deleted keys do not count as live"
+            assert [e.key for e in mem.iter_entries()] == ["alpha", "charlie", "delta"]
+            mem.put(Entry(6, "charlie", "again"))
+            assert len(mem) == 3
 
         def sstable_checks():
             with tempfile.TemporaryDirectory() as td:
@@ -78,6 +88,18 @@ def run_checks():
                     merged2[1].value is TOMBSTONE
 
         def store_checks():
+            with tempfile.TemporaryDirectory() as td:
+                kv = KVStore(td)
+                try:
+                    kv.put("keep", "v")
+                    kv.put("gone", "x")
+                    kv.delete("gone")
+                    kv.flush()
+                    kv.compact()
+                    entries = read_segment(os.path.join(td, "seg0000.log"))
+                    assert [e.key for e in entries] == ["keep"], "compact even one segment"
+                finally:
+                    kv.close()
             with tempfile.TemporaryDirectory() as td:
                 kv = KVStore(td)
                 kv.put("a", "1")
@@ -106,7 +128,10 @@ def run_checks():
                 kv3 = KVStore(td)
                 assert kv3.get("c") == "9"
                 assert kv3.get("b") == "5"        # newest wins
+                kv3.flush()
                 kv3.delete("b")
+                kv3.flush()
+                assert not kv3.wal.recover(), "deletion-only flush must truncate the WAL"
                 kv3.close()
                 kv4 = KVStore(td)
                 rejected(NotFoundError, lambda: kv4.get("b"))
