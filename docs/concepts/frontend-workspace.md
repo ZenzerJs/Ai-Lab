@@ -68,6 +68,10 @@ The Pareto plot shades outcomes that a frontier version matches or beats on both
 
 Deep analytics computes false discovery rate adjustments across the selected scope before filtering results. Dots show percentage changes against baseline and whiskers show exploratory bootstrap intervals. Each page uses a symmetric scale around zero that includes all visible endpoints. The table shares its page and sort order with the chart. Select an interval to inspect the underlying means. Snapshot pricing covers all runs regardless of scope.
 
+**Compare campaigns** uses live, non-simulated attempts with a recorded manifest ID in the selected cost scope. The default pair is the latest campaign with an earlier identical task set and its most recent such predecessor. Otherwise the latest campaign is compared with the earlier one sharing the most tasks. Dates use the first in-scope recorded attempt. Shared tasks align IDs only. The two groups can differ in model, workflow, repetition, evaluator and task frequency. Task buttons show verified passes over attempts for each group. All attempts count for pass rates. Only priced attempts contribute to mean and total cost, including failed attempts. A dash marks absent pricing.
+
+The headline displays the direction of estimated cost relative to baseline in words. Pooled estimates sum paired costs first. The equal-series comparison averages the percentage change of each task/model series.
+
 Histograms and correlations follow the pricing scope. Each histogram reports its recorded sample and median. The Pearson grid uses only complete pairs and omits coefficients with fewer than three pairs or a constant variable. Select a cell for the sample size. Differences in task mix or model can influence these associations.
 
 ## Verification and publication

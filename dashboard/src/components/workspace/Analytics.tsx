@@ -26,6 +26,7 @@ import {
   formatTokens,
 } from "../../lib/formatters";
 import { Distributions } from "./Distributions";
+import { CampaignComparison } from "./CampaignComparison";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 const totalTokensMetric = (r: RunRecord) =>
@@ -477,6 +478,7 @@ const Analytics = memo(function Analytics({
           </div>
         </div>
       </details>
+      <CampaignComparison runs={scoped} />
       <section
         className="panel operational-panel comparison-panel"
         aria-labelledby="suite-effects-title"

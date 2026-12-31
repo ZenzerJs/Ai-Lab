@@ -333,10 +333,9 @@ function Metric({ stat }: { stat: HeadlineStat }) {
         ? "Governed defect rate"
         : "Governed cache hit rate";
   const displayValue = isCost
-    ? stat.signed_cost_label ||
-      (finite(stat.value)
-        ? formatSignedCostChange(stat.value)
-        : String(stat.value))
+    ? finite(stat.value)
+      ? formatSignedCostChange(stat.value)
+      : String(stat.value)
     : finite(stat.value)
       ? `${stat.value.toFixed(1)}%`
       : stat.value;
@@ -588,7 +587,7 @@ export const Overview = memo(function Overview({
                 Pooled estimated cost is conditional on the selected pairs, not
                 total attempt spend or an isolated workflow effect.
                 {finite(headlineScope?.macro_average_savings_pct)
-                  ? ` Equal-series macro_average: ${formatSignedCostChange(headlineScope.macro_average_savings_pct)}.`
+                  ? ` With equal weight per series, estimated cost was ${formatSignedCostChange(headlineScope.macro_average_savings_pct).toLowerCase()}.`
                   : ""}
               </p>
             )}
