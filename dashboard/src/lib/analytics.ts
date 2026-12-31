@@ -231,21 +231,15 @@ export interface MatchedArmComparison {
   costStats: PairedStats | null;
 }
 
-/**
- * Unambiguous cost sign label:
- * - negative savingsPct (governed costs more) -> "+X.X% cost"
- * - positive savingsPct (governed costs less) -> "-X.X% savings"
- */
+/** Positive savings mean lower costs. Keep the direction explicit for both signs. */
 export function formatSignedCostChange(
   savingsPct: number | null | undefined,
   precision = 1
 ): string {
   if (!finite(savingsPct)) return "—";
-  if (Math.abs(savingsPct) < 0.05) return `0.${"0".repeat(precision)}% cost`;
-  if (savingsPct < 0) {
-    return `+${Math.abs(savingsPct).toFixed(precision)}% cost`;
-  }
-  return `-${Math.abs(savingsPct).toFixed(precision)}% savings`;
+  const magnitude = Math.abs(savingsPct).toFixed(precision);
+  if (Number(magnitude) === 0) return "Unchanged";
+  return `${magnitude}% ${savingsPct > 0 ? "lower" : "higher"}`;
 }
 
 /**

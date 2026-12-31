@@ -52,7 +52,9 @@ export const HeroStats: React.FC<HeroStatsProps> = ({
               <Zap className="size-4.5 text-indigo-300" />
             </div>
             <p className="text-sm font-medium text-white tracking-wide leading-relaxed font-sans">
-              {headline.sentence}
+              {headline.sentence
+                .replace(/-(\d+(?:\.\d+)?)% savings/g, "$1% lower")
+                .replace(/\+(\d+(?:\.\d+)?)% cost/g, "$1% higher")}
             </p>
           </div>
         </div>
@@ -105,10 +107,9 @@ export const HeroStats: React.FC<HeroStatsProps> = ({
                   className={`text-3xl lg:text-4xl font-black font-mono tracking-tight ${valueColor}`}
                 >
                   {isCost
-                    ? stat.signed_cost_label ||
-                      (typeof stat.value === "number"
-                        ? formatSignedCostChange(stat.value)
-                        : stat.value)
+                    ? typeof stat.value === "number"
+                      ? formatSignedCostChange(stat.value)
+                      : stat.value
                     : typeof stat.value === "number"
                       ? `${(stat.value as number) > 0 ? "+" : ""}${stat.value}%`
                       : stat.value}

@@ -317,10 +317,10 @@ test("primaryEffectMetric selects Tokens when priced coverage < 100% and Cost at
   assert.equal(primaryEffectMetric(100), "Cost");
 });
 
-test("formatSignedCostChange produces unambiguous +X% cost vs -X% savings labels", () => {
-  assert.equal(formatSignedCostChange(-10.5), "+10.5% cost");
-  assert.equal(formatSignedCostChange(12.34), "-12.3% savings");
-  assert.equal(formatSignedCostChange(0), "0.0% cost");
+test("formatSignedCostChange expresses cost direction without signed savings", () => {
+  assert.equal(formatSignedCostChange(-10.5), "10.5% higher");
+  assert.equal(formatSignedCostChange(12.34), "12.3% lower");
+  assert.equal(formatSignedCostChange(0), "Unchanged");
   assert.equal(formatSignedCostChange(null), "—");
 });
 
@@ -408,14 +408,10 @@ test("UI components surface preliminary badges, n=, BH FDR, matched ICM-Lite, to
   const costStat = (snapshot.headline?.stats || []).find(
     (s) => s.id === "cost_reduction"
   );
-  const expectedCostLabel =
-    costStat.signed_cost_label || formatSignedCostChange(costStat.value);
-  assert.match(expectedCostLabel, /^[+-]\d+\.\d+% (savings|cost)$/);
-  assert.ok(
-    overviewHtml.includes(expectedCostLabel),
-    `Overview should render ${expectedCostLabel}`
-  );
-  assert.match(overviewHtml, /macro_average/);
+  const expectedCostLabel = formatSignedCostChange(costStat.value);
+  assert.ok(overviewHtml.includes(expectedCostLabel));
+  assert.doesNotMatch(overviewHtml, /-\d+(?:\.\d+)?% savings/);
+  assert.match(overviewHtml, /equal weight per series/i);
   assert.match(overviewHtml, /suite present, unmeasured/);
 
   const experimentsHtml = renderToStaticMarkup(
