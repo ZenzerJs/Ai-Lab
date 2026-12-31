@@ -14,10 +14,13 @@ Python stdlib only; no network, sleeps, or paid services.
 - locks.LockTable: acquire(key, txn_id) is re-entrant for the owner and
   returns False while another txn holds it.
 - txn.Transaction: reads see own buffered writes first, else the
-  version at snapshot_ts (tombstone reads None); commit() acquires each
-  written key's lock, raises ConflictError when the newest committed
-  version has begin_ts > snapshot_ts (first-committer-wins), stamps ALL
-  writes with one commit_ts, and always releases locks.
+  version at snapshot_ts (tombstone reads None). commit() acquires each
+  written key's lock. A lock held by another transaction or a written
+  key with newest committed begin_ts > snapshot_ts is a conflict.
+  On conflict, publish no writes, set state to "aborted", end the open
+  snapshot and raise ConflictError. An aborted transaction cannot commit
+  again (ConflictError). On success, stamp all writes with one commit_ts
+  and set state to "committed". Always release the transaction's locks.
 - collector.collect(chain, oldest_open_ts): the newest version is always
   kept;
   an older version is garbage only when its end_ts <= oldest_open_ts.

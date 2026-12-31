@@ -4,7 +4,7 @@ Every matching rule contributes; DENY wins over ALLOW regardless of the
 order rules were declared. With no matching rule the chain returns its
 configured default.
 """
-from models import Decision, Rule
+from models import Decision
 
 
 class RuleChain:

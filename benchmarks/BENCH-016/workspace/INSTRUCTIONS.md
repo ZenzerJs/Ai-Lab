@@ -7,8 +7,11 @@ Use Python stdlib only; no network or paid services.
 
 - models defines frozen dataclasses RawRecord(line_no, data, error=None),
   DeadLetter(line_no, error, raw), Summary(total, processed, dead_lettered),
-  and PipelineResult(rows, dead_letters, summary). line_no is a positive int;
-  error is a str when set. Summary fields are nonnegative ints with
+  and PipelineResult(rows, dead_letters, summary). RawRecord.data defaults
+  to None. line_no is a positive int.
+  RawRecord.error is None or a nonempty string. DeadLetter.error must
+  always be a nonempty string. Invalid errors raise ValueError at
+  construction. Summary fields are nonnegative ints with
   total == processed + dead_lettered. PipelineResult normalizes rows and
   dead_letters to tuples, requires rows to be dicts and dead_letters to be
   DeadLetter instances, and requires summary counts to match their lengths.
@@ -21,11 +24,13 @@ Use Python stdlib only; no network or paid services.
   reader.iter_csv(stream) wraps csv.DictReader over the stream; line numbers
   start at 2 (line 1 is the header) and each row yields a dict as data.
 - transformer.Transformer(schema).transform(data) -> (clean, error): schema
-  maps field name -> "int" | "float" | "str"; unknown kinds raise ValueError
-  at construction. Missing or None required fields return
+  maps nonempty string names to "int" | "float" | "str". Raise ValueError
+  at construction for an invalid name or unknown kind. An empty string
+  is valid data for a "str" field. Missing or None required fields return
   (None, "missing_field:<name>"); failed coercion returns
   (None, "bad_type:<name>"); non-dict data returns (None, "not_mapping").
-  Coercion rules — int: int or str matching -?\d+ (bool rejected);
+  Coercion rules — int: int or str matching -?\d+ after stripping
+  surrounding whitespace (bool rejected);
   float: int/float/str via float() but must be finite (bool, NaN, Infinity
   rejected); str: str only. Fields absent from the schema are dropped.
 - pipeline.Pipeline(transformer).run(records) consumes ANY iterable of

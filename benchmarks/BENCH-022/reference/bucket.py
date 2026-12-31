@@ -1,5 +1,5 @@
 """Token bucket with lazy refill — delays are computed, never slept."""
-from models import ConfigError
+from models import ConfigError, _positive_number
 
 
 class TokenBucket:
@@ -9,9 +9,7 @@ class TokenBucket:
         if isinstance(capacity, bool) or not isinstance(capacity, int) \
                 or capacity < 1:
             raise ConfigError("capacity must be a positive int")
-        if (not isinstance(refill_per_second, (int, float))
-                or isinstance(refill_per_second, bool)
-                or refill_per_second <= 0):
+        if not _positive_number(refill_per_second):
             raise ConfigError("refill_per_second must be positive")
         self.capacity = capacity
         self.refill_per_second = refill_per_second

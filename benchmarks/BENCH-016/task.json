@@ -1,5 +1,6 @@
 {
   "task_id": "BENCH-016",
+  "task_version": "2.0.0",
   "name": "Streaming CSV and JSONL ETL Pipeline with Dead-Letter Routing",
   "category": "streaming_etl",
   "target_files": [
