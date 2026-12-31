@@ -8,9 +8,9 @@ class RateLimiter:
     """Each quota is enforced per subject; ANY exhausted quota denies."""
 
     def __init__(self, quotas, clock):
-        if not quotas:
-            raise ValueError("at least one quota required")
         self.quotas = list(quotas)
+        if not self.quotas:
+            raise ValueError("at least one quota required")
         self.clock = clock
         self._windows = {}   # (quota.name, subject) -> counter
 

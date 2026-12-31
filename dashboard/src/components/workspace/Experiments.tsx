@@ -10,6 +10,11 @@ import {
 } from "lucide-react";
 import { ArmStats, DashboardPayload, TaskSummaryItem } from "../../types";
 import {
+  summaryBenchmarkVersion,
+  versionedSeriesKey,
+} from "../../lib/benchmarkVersions";
+import { BenchmarkVersionBadge } from "./BenchmarkVersionScope";
+import {
   armNames,
   bootstrapPercentCI,
   experimentNames,
@@ -394,8 +399,7 @@ const Experiments = memo(function Experiments({
                     : "—";
                 const cardModel =
                   task.model || baseline?.model || governed?.model || "";
-                const cardKey =
-                  task.series_id || `${task.task_id}::${cardModel}`;
+                const cardKey = versionedSeriesKey(task, cardModel);
                 const metrics = taskArmMetrics.get(task);
                 const arms = metrics ? metrics.arms : armNames(task);
                 const governedNames = metrics
@@ -458,6 +462,9 @@ const Experiments = memo(function Experiments({
                           <h2>
                             {experimentNames[task.task_id] || task.task_id}
                           </h2>
+                          <BenchmarkVersionBadge
+                            version={summaryBenchmarkVersion(task)}
+                          />{" "}
                           <span className="badge badge-neutral">Baseline</span>{" "}
                           {governedNames.map((n) => (
                             <span key={n} className="badge badge-purple">

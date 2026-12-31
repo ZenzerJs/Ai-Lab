@@ -25,6 +25,9 @@ def run_checks():
             rejected(ConfigError, lambda: Quota("q", 1, 10.0, kind="bogus"))
             rejected(ConfigError, lambda: Quota("q", 1, 10.0, kind="bucket",
                                                 refill_per_second=0))
+            rejected(ConfigError, lambda: Quota("q", 2, None))
+            rejected(ConfigError, lambda: Quota("q", 2, 5, kind="bucket",
+                                                refill_per_second="1"))
             rejected(ConfigError, lambda: Rule("", "allow"))
             rejected(ConfigError, lambda: Rule("x", "bogus"))
             assert Quota("q", 2, 5.0).kind == "fixed"
@@ -68,9 +71,13 @@ def run_checks():
             clock.advance(10.0)
             assert bucket.tokens == 3.0       # capped at capacity
             assert bucket.try_consume(3)
-            rejected(ConfigError, lambda: bucket.try_consume(0))
+            for count in (0, -2):
+                rejected(ConfigError, lambda: bucket.try_consume(count))
+            clock.advance(2.0)
+            assert bucket.try_consume(3) is False
+            assert bucket.try_consume(2) is True, "denial must preserve tokens"
             for args in ((0, 1.0), (-2, 1.0), (1.5, 1.0), (True, 1.0),
-                         (3, 0.0), (3, -1.0)):
+                         (3, 0.0), (3, -1.0), (3, float("nan")), (3, True)):
                 rejected(ConfigError, lambda: TokenBucket(*args, clock))
 
         def limiter_checks():
@@ -97,6 +104,10 @@ def run_checks():
             assert lim2.allow("s") is Decision.DENY
             assert lim2.remaining("loose", "s") == 4     # nothing consumed
             rejected(ValueError, lambda: RateLimiter([], clock2))
+            rejected(ValueError, lambda: RateLimiter(iter(()), clock2))
+            once = RateLimiter(iter([Quota("once", 1, 5.0)]), clock2)
+            assert once.allow("a") is Decision.ALLOW
+            assert once.allow("a") is Decision.DENY
 
         def chain_checks():
             chain = RuleChain([

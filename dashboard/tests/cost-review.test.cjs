@@ -58,7 +58,10 @@ test("review preserves all 1602 records and prior scope; provisional records nev
         115.600277
     ) < 1e-6
   );
-  const prior = matchedHeadlinePairScope(comparison.tasks);
+  const { projectBenchmarkVersions } = load("benchmarkVersionProjection");
+  const prior = matchedHeadlinePairScope(
+    projectBenchmarkVersions(comparison, observations, false, true).data.tasks
+  );
   assert.equal(prior.pairs, 149);
   assert.equal(prior.series, 80);
   assert.ok(Math.abs(prior.baselineUsd - 46.485566) < 1e-6);

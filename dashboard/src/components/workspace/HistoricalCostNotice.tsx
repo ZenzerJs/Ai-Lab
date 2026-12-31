@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { HistoricalCostReview, RunRecord } from "../../types";
+import { benchmarkVersion } from "../../lib/benchmarkVersions";
+import { BenchmarkVersionBadge } from "./BenchmarkVersionScope";
 
 export function HistoricalCostNotice({
   review,
@@ -21,10 +23,10 @@ export function HistoricalCostNotice({
       <h2 id="cost-review-title">Historical estimates under review</h2>
       <p>
         {review.record_count.toLocaleString()} recorded attempts; charts and
-        historical comparisons use the earlier{" "}
-        {review.historical_record_count.toLocaleString()} December 25 records.
-        These older estimates have not been independently reconciled under the
-        current receipt rules.
+        historical comparisons start from the earlier{" "}
+        {review.historical_record_count.toLocaleString()} December 25 records
+        before any benchmark revision filter. These older estimates have not
+        been independently reconciled under the current receipt rules.
       </p>
       <p>
         The {observations.length} added attempts have {passed} recorded
@@ -58,7 +60,10 @@ export function HistoricalCostNotice({
                   <tr key={r.id}>
                     <td>{r.id}</td>
                     <td>
-                      {r.manifest_id} / {r.task_id}
+                      {r.manifest_id} / {r.task_id}{" "}
+                      <BenchmarkVersionBadge
+                        version={benchmarkVersion(r, true)}
+                      />
                     </td>
                     <td>
                       {r.model} / {r.arm}

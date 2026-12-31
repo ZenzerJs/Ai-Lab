@@ -26,7 +26,16 @@ const rawSnapshot = hydrateDashboardPayload(
     fs.readFileSync(path.join(__dirname, "../public/data.json"), "utf8")
   )
 );
-const snapshot = splitReviewedCostPayload(rawSnapshot).comparison;
+const {
+  projectBenchmarkVersions,
+} = require("../src/lib/benchmarkVersionProjection.ts");
+const reviewed = splitReviewedCostPayload(rawSnapshot);
+const snapshot = projectBenchmarkVersions(
+  reviewed.comparison,
+  reviewed.observations,
+  false,
+  true
+).data;
 
 test("headline scope reconstructs selected pairs rather than all priced records", () => {
   const scope = matchedHeadlinePairScope(snapshot.tasks);

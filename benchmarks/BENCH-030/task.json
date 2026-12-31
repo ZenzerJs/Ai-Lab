@@ -1,5 +1,6 @@
 {
   "task_id": "BENCH-030",
+  "task_version": "2.0.0",
   "name": "MVCC Transactional Key-Value Store",
   "category": "transactional_storage",
   "target_files": [

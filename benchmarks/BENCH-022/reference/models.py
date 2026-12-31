@@ -1,4 +1,5 @@
 """Rate-limiter models: decisions, quotas, rules, exceptions."""
+import math
 from dataclasses import dataclass
 from enum import Enum
 
@@ -10,6 +11,11 @@ class Decision(str, Enum):
 
 class ConfigError(ValueError):
     """Raised for unusable quota/bucket/rule configuration."""
+
+
+def _positive_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and value > 0 and (isinstance(value, int) or math.isfinite(value)))
 
 
 @dataclass(frozen=True)
@@ -30,14 +36,11 @@ class Quota:
         if isinstance(self.limit, bool) or not isinstance(self.limit, int) \
                 or self.limit < 1:
             raise ConfigError("limit must be a positive int")
-        if isinstance(self.window_seconds, bool) or self.window_seconds <= 0:
+        if not _positive_number(self.window_seconds):
             raise ConfigError("window_seconds must be positive")
         if self.kind not in ("fixed", "sliding", "bucket"):
             raise ConfigError(f"unknown quota kind {self.kind!r}")
-        if self.kind == "bucket" and \
-                (self.refill_per_second <= 0
-                 or not isinstance(self.refill_per_second, (int, float))
-                 or isinstance(self.refill_per_second, bool)):
+        if self.kind == "bucket" and not _positive_number(self.refill_per_second):
             raise ConfigError("bucket quotas need refill_per_second > 0")
 
 

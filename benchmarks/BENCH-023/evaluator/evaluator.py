@@ -70,13 +70,15 @@ def run_checks():
             assert leader.commit_index == 1
             for node in cluster.nodes.values():
                 assert node.log.last_index == 1
+                if node is not leader:
+                    assert node.commit_index == 0, "first append advertises the initial commit index"
             assert leader.committed_commands() == ["set x=1"]
             cluster.replicate("n0", "set y=2")
             assert leader.commit_index == 2
             # Followers learn the prior leader_commit on the next append.
             for nid, node in cluster.nodes.items():
                 if nid != "n0":
-                    assert node.committed_commands() == ["set x=1"]
+                    assert node.committed_commands() == ["set x=1"], "only the prior commit is visible"
             assert leader.committed_commands() == ["set x=1", "set y=2"]
             # Non-leader cannot append.
             rejected(ConsistencyError,

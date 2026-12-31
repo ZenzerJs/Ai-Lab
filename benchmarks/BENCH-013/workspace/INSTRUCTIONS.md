@@ -12,9 +12,10 @@ Use Python stdlib only; no network, sleeps, or paid services.
 - models also defines LockConflictError, StaleTokenError (ValueError subclass),
   and OwnershipError (PermissionError subclass).
 - clock.Clock(source=None) wraps an injected callable, defaulting to integer
-  monotonic time (int(time.monotonic())). now() returns
-  the source's current instant as an int; falsy readings like 0 are valid and
-  must NOT fall back to a real clock. The source is called on every now().
+  monotonic time (int(time.monotonic())). Each now() calls the source
+  once and returns its integer reading unchanged, including 0. Reject
+  bool and every non-int reading (including 1.0 and "1") with ValueError.
+  Never coerce injected readings or fall back to the real clock.
 - lock_store.LockStore(clock) holds locks keyed by resource. Fencing tokens are
   issued from one strictly increasing store-wide counter that is NEVER reused or
   reset, even after release, expiry reclamation, or on another resource.

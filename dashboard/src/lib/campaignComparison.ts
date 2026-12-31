@@ -1,3 +1,4 @@
+import { taskRevisionKey, taskRevisionResolved } from "./benchmarkVersions";
 import type { RunRecord } from "../types";
 import { isPricedRun } from "./analytics";
 
@@ -29,9 +30,10 @@ export function groupCampaigns(runs: RunRecord[]) {
     if (run.timestamp && (!group.start || run.timestamp < group.start))
       group.start = run.timestamp;
     if (!group.models.includes(run.model)) group.models.push(run.model);
-    const bucket = group.tasks.get(run.task_id) ?? [];
+    const key = taskRevisionKey(run);
+    const bucket = group.tasks.get(key) ?? [];
     bucket.push(run);
-    group.tasks.set(run.task_id, bucket);
+    group.tasks.set(key, bucket);
     group.runs.push(run);
     groups.set(id, group);
   }
@@ -42,7 +44,14 @@ export function groupCampaigns(runs: RunRecord[]) {
 }
 
 export function overlap(a: Campaign, b: Campaign) {
-  return [...a.tasks.keys()].filter((id) => b.tasks.has(id)).sort();
+  return [...a.tasks.keys()]
+    .filter(
+      (id) =>
+        b.tasks.has(id) &&
+        a.tasks.get(id)?.every((r) => taskRevisionResolved(r)) &&
+        b.tasks.get(id)?.every((r) => taskRevisionResolved(r))
+    )
+    .sort();
 }
 
 // Prefer the newest repeat of a complete task set, then the closest overlap.
@@ -58,6 +67,7 @@ export function defaultPair(groups: Campaign[]) {
     if (b) return [b.id, a.id];
   }
   const latest = groups[0];
+  if (!latest) return ["", ""];
   const previous = groups
     .slice(1)
     .sort((x, y) => overlap(latest, y).length - overlap(latest, x).length)[0];

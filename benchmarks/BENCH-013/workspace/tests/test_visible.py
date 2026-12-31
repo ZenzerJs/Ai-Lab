@@ -1,6 +1,17 @@
+import pytest
+
 from clock import Clock
 from lock_store import LockStore
 from coordinator import LockCoordinator
+
+
+def test_clock_preserves_zero_and_rejects_coercion():
+    readings = iter((0, 4))
+    clock = Clock(lambda: next(readings))
+    assert (clock.now(), clock.now()) == (0, 4)
+    for invalid in (False, True, 1.0, 1.5, "1", None):
+        with pytest.raises(ValueError):
+            Clock(lambda: invalid).now()
 
 
 def test_acquire_release_smoke():

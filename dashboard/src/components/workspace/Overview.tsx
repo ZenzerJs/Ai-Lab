@@ -24,6 +24,11 @@ import {
 } from "../../lib/analytics";
 import { matchedHeadlinePairScope } from "../../lib/headlineScope";
 import {
+  summaryBenchmarkVersion,
+  versionedSeriesKey,
+} from "../../lib/benchmarkVersions";
+import { BenchmarkVersionBadge } from "./BenchmarkVersionScope";
+import {
   armNames,
   experimentNames,
   finite,
@@ -391,7 +396,7 @@ export const Overview = memo(function Overview({
   const taskModel = (task: TaskSummaryItem) =>
     task.model || task.arms.baseline?.model || governedArm(task)?.model || "";
   const taskKey = (task: TaskSummaryItem) =>
-    task.series_id || `${task.task_id}::${taskModel(task)}`;
+    versionedSeriesKey(task, taskModel(task));
   const {
     multiModelTasks,
     pricedTasks,
@@ -676,7 +681,10 @@ export const Overview = memo(function Overview({
                 return (
                   <div className="chart-row" key={taskKey(task)}>
                     <a href="#tasks" className="chart-label">
-                      {task.task_id}
+                      {task.task_id}{" "}
+                      <BenchmarkVersionBadge
+                        version={summaryBenchmarkVersion(task)}
+                      />
                       <span>
                         {experimentNames[task.task_id] || "Experiment"}
                         {multiModelTasks.has(task.task_id) && mdl

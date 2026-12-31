@@ -15,8 +15,8 @@ class RawRecord:
 
     def __post_init__(self):
         _check_line_no(self.line_no)
-        if self.error is not None and not isinstance(self.error, str):
-            raise ValueError("error must be a string")
+        if self.error is not None and (not isinstance(self.error, str) or not self.error):
+            raise ValueError("error must be a nonempty string when set")
 
 
 @dataclass(frozen=True)

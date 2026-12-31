@@ -1,7 +1,7 @@
 ---
 type: concept
 title: Benchmark contract audit
-description: Offline review of 40 task contracts, grader risks in historical results and the three 2.0.0 revisions.
+description: Offline review of 40 task contracts, grader risks in historical results and all nine 2.0.0 revisions.
 status: active
 verified: agent-reviewed
 sources:
@@ -13,7 +13,7 @@ sources:
 
 For comparisons of model ability, set aside the original BENCH-024, BENCH-026 and BENCH-031 results. One task directly contradicted its instructions and two required undocumented choices. Retain the original measurements for cost, operational history and reproduction. The available records cannot establish how many individual attempts were incorrectly failed.
 
-## Impact on the December 31 snapshot
+## Impact of the first three tasks on the December 31 snapshot
 
 The snapshot contains 1,602 records. Counting each graded attempt once gives 1,558 passes or failures and excludes 44 ungraded records. This includes imported evidence and repeated attempts. Task coverage differs by model.
 
@@ -26,7 +26,7 @@ The three task IDs account for 131 of 351 failures (37.3%) and 20 of Neon High's
 
 To reproduce the calculation, group `dashboard/public/data.json` runs by `verification_status` in {passed, failed}, optionally filter `model` to `gemini-4-neon-high`, then exclude the three IDs and recalculate. All recorded outcomes and original cost values remain unchanged in the immutable snapshot and its provisional-cost archive. The active historical-cost review separately excludes the 221 provisional observations from cost comparisons pending original-ledger reconciliation; these task-level accuracy sensitivity counts still use every recorded graded outcome.
 
-## Corrected tasks
+## First three corrections
 
 | Task | Historical passes | Graded attempts matching the reviewed grader | Revision 2.0.0 |
 | --- | ---: | ---: | --- |
@@ -36,20 +36,20 @@ To reproduce the calculation, group `dashboard/public/data.json` runs by `verifi
 
 The runner hashes relative file names and bytes. Hashing the pre-change evaluator directories from commit `0e28124` with both LF and CRLF line endings accounts for 122 of these 134 graded attempts, including all 20 for Neon High. The other 12 have different hashes. Matching the grader identifies exposure to a rule. The original assertion and complete submission are unavailable for diagnosis. See [Neon High grading review](/concepts/neon-high-review.md) for the retained evidence.
 
-## Six further tasks to review
+## Six additional corrections in 2.0.0
 
-Each row describes a small change to an otherwise passing reference in a disposable workspace. Each change passed public tests and failed the named protected check unless stated otherwise. These are examples of ambiguous requirements. None proves why a historical submission failed. The historical column includes all grader hashes for the task.
+The original public tests accepted eight implementations that the protected grader rejected across these six tasks. The revised public and protected tests now reject all eight. In a separate case, a valid implementation failed public test collection because the test imported Rule from the wrong module. The reference now passes without that incidental import.
 
-| Task | Historical passes | Reproduced behavior and recommended clarification |
+| Task | Historical passes | Original ambiguity and revised contract |
 | --- | ---: | --- |
-| BENCH-022 | 0/17 | Returning false for a nonpositive token request failed `bucket_checks`, which requires ConfigError. Allowing zero quotas failed `limiter_checks`, which requires ValueError. State both error types. Separately, removing the unused Rule import from chain passed the grader but broke public test collection. Import Rule from models in the public test. |
-| BENCH-013 | 1/23 | Converting the clock reading to int failed `clock_checks`. Require ValueError for bool and float readings, including when coercion would succeed. |
-| BENCH-016 | 5/31 | Allowing an empty schema field name failed `transformer_checks`. Allowing empty DeadLetter error text failed `model_checks`. Specify nonempty strings in both places. |
-| BENCH-023 | 10/32 | Sending an immediate heartbeat with the new commit index failed `replication_checks`. Specify that followers learn the commit on a subsequent append. |
-| BENCH-030 | 47/49 | Releasing locks and raising ConflictError while leaving the transaction open failed `conflict_checks`. Require transition to aborted. |
-| BENCH-040 | 34/34 | Reversing the complete list of matching pairs failed `check`. Specify stable join order or accept equivalent permutations. No graded failure appears in this snapshot. |
+| BENCH-013 | 1/23 | Converting clock readings to integers silently accepted invalid values. Return integer readings unchanged, including zero. Raise ValueError for booleans and all other non-integer readings. |
+| BENCH-016 | 5/31 | The grader rejected empty schema names and empty dead-letter errors. Require nonempty strings for field names and error messages while allowing empty string data. Raw records can omit the error. Strip surrounding whitespace before parsing integer strings. |
+| BENCH-022 | 0/17 | Distinguish an invalid request (ConfigError for n < 1) from insufficient tokens (False). Reject empty quota iterables with ValueError, including generators. Validate window lengths and refill rates. The visible test now imports Rule from models. |
+| BENCH-023 | 10/32 | An immediate heartbeat exposed a new commit too soon for the grader. All sends and retries in a replication call advertise the starting commit index. Followers learn the new commit on a later append. |
+| BENCH-030 | 47/49 | Raising ConflictError and releasing locks left the state unspecified. A conflict aborts the transaction, publishes no writes and prevents a second commit. |
+| BENCH-040 | 34/34 | A complete join with reversed rows failed grading. Emit matching pairs in left input order, preserving right input order within each match. Keep duplicates and let right values win on shared fields. |
 
-Prioritize BENCH-022, BENCH-013 and BENCH-016 for clarification. The six tasks retain their existing contracts. The other 31 tasks showed no comparable issue in this review. Further examples could expose additional gaps.
+The historical column includes every grader hash for each task. These 186 graded attempts (97 passes and 89 failures) predate the revisions. The audit cannot identify which failures, if any, came from these ambiguities. The other 31 tasks showed no comparable issue in the review.
 
 ## Coverage and future comparisons
 

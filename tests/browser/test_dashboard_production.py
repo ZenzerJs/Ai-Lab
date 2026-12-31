@@ -370,6 +370,43 @@ class TestDashboardBrowserLive:
             page.emulate_media(reduced_motion="no-preference")
             page.evaluate("localStorage.removeItem('ai-lab.orbit-motion.v1')")
 
+    def test_benchmark_revision_filter_changes_scope_but_not_full_export(self):
+        from playwright.sync_api import expect
+
+        page = self._page_obj()
+        page.goto(f"{BASE_URL}/#overview")
+        scope = page.get_by_role("region", name="Benchmark revision scope")
+        toggle = scope.get_by_role("checkbox", name="Exclude superseded benchmark versions")
+        expect(toggle).to_be_visible()
+        expect(toggle).not_to_be_checked()
+        expect(scope).to_contain_text("1,602 of 1,602 records in scope")
+
+        try:
+            toggle.focus()
+            toggle.press("Space")
+            expect(toggle).to_be_checked()
+            expect(scope).to_contain_text("1,275 of 1,602 records in scope")
+            expect(scope).to_contain_text("327 excluded")
+            expect(scope).to_contain_text("1,106 historical analysis records")
+            expect(scope).to_contain_text("169 provisional campaign observations")
+            expect(scope).to_contain_text("1107/1238 graded passes (89.42%)")
+
+            for destination in ("tasks", "analytics", "simulator", "audit"):
+                page.locator(f'a[href="#{destination}"]').first.click()
+                expect(toggle).to_be_checked()
+            with page.expect_download(timeout=5000) as download:
+                page.get_by_role("button", name="Export report", exact=True).click()
+            payload = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+            assert len(payload["runs"]) == 1602
+            assert sum("provisional_cost" in r for r in payload["runs"]) == 221
+            assert all("task_version" not in r for r in payload["runs"])
+        finally:
+            if toggle.is_checked():
+                toggle.focus()
+                toggle.press("Space")
+        expect(toggle).not_to_be_checked()
+        expect(scope).to_contain_text("1,602 of 1,602 records in scope")
+
     def test_iteration_lineage_and_themed_scrollbars(self):
         page = self._page_obj()
         overview_link = page.locator('a[href="#overview"]')
