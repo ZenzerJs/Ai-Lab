@@ -67,7 +67,7 @@ The exporter records campaign IDs for 820 live runs across 31 campaigns. The com
 
 ### What counts as a Neon trial?
 
-The `gemini-4-neon` row includes 40 pilot runs and 333 nonpilot runs across 21 tasks. In the nonpilot group, baseline passed 59/84 attempts, ICM-Lite 65/83, ICM v3 63/83 and ICM Staged 65/83. Fourteen attempts timed out without a cost estimate; their spend is unknown, not zero. Neon High and Neon Devin are separate model rows.
+The `gemini-4-neon` row includes 40 pilot runs across 10 tasks and 333 nonpilot runs across 21 tasks (23 distinct tasks combined). In the nonpilot group, baseline passed 59/84 attempts, ICM-Lite 65/83, ICM v3 63/83 and ICM Staged 65/83. Fourteen attempts timed out without a cost estimate; their spend is unknown, not zero. Neon High and Neon Devin are separate model rows.
 
 The dashboard’s [auto-v3 comparison](dashboard/src/lib/suites.ts) asks which of those workflows the router would have selected on each task. It reuses recorded runs; no fifth arm ran for this comparison. These counts can be checked in the [exported snapshot](dashboard/public/data.json). Checking the export does not independently verify the original SQLite ledger.
 
