@@ -30,7 +30,7 @@ function Metrics({
   const stats = groups.map((g) => campaignStats(g, selection));
   const metrics = [
     {
-      label: "Verified pass rate",
+      label: "Recorded evaluator pass rate",
       delta: (v: number) => (v > 0 ? "+" : "") + v.toFixed(1) + " pp",
       max: 100,
       values: stats.map((s) => s.rate),
@@ -39,19 +39,19 @@ function Metrics({
       ),
     },
     {
-      label: "Priced runs",
+      label: "Historical priced runs",
       delta: (v: number) => (v > 0 ? "+" : "") + v,
       values: stats.map((s) => s.priced),
       text: stats.map((s) => s.priced + " / " + s.count),
     },
     {
-      label: "Mean per priced run",
+      label: "Historical mean per priced run",
       delta: (v: number) => formatSignedCurrency(v, 4),
       values: stats.map((s) => s.mean),
       text: stats.map((s) => formatCurrency(s.mean)),
     },
     {
-      label: "Estimated spend",
+      label: "Historical estimated spend",
       delta: (v: number) => formatSignedCurrency(v),
       values: stats.map((s) => s.total),
       text: stats.map((s) => formatCurrency(s.total)),
@@ -59,6 +59,16 @@ function Metrics({
   ];
   return (
     <div className="campaign-metrics" aria-live="polite">
+      {stats.map((s, i) =>
+        s.provisionalCount ? (
+          <p key={i}>
+            Campaign {i ? "B" : "A"}: {s.provisionalCount} provisional recorded
+            attempts · archived numerical estimate{" "}
+            {formatCurrency(s.provisionalAmount ?? null)}. Excluded from priced
+            totals and cost deltas; not verified spend.
+          </p>
+        ) : null
+      )}
       {metrics.map((m) => {
         const [a, b] = m.values;
         const peak = m.max ?? Math.max(...m.values.map((n) => n ?? 0));
@@ -250,7 +260,8 @@ export const CampaignComparison = memo(function CampaignComparison({
               <p>
                 Task counts show passes / attempts. Each attempt has equal
                 weight. Models, workflows and repetitions can differ. Spend
-                includes failed priced attempts. A dash means no recorded price.
+                includes failed historically priced attempts. A dash means no
+                eligible historical price.
               </p>
             </>
           )}

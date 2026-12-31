@@ -24,7 +24,7 @@ The snapshot contains 1,602 records. Counting each graded attempt once gives 1,5
 
 The three task IDs account for 131 of 351 failures (37.3%) and 20 of Neon High's 30 failures. Removing them changes the mix of tasks. These figures measure sensitivity to that choice. They cannot predict scores under the revised graders or establish a model ranking.
 
-To reproduce the calculation, group `dashboard/public/data.json` runs by `verification_status` in {passed, failed}, optionally filter `model` to `gemini-4-neon-high`, then exclude the three IDs and recalculate. All records and costs remain unchanged.
+To reproduce the calculation, group `dashboard/public/data.json` runs by `verification_status` in {passed, failed}, optionally filter `model` to `gemini-4-neon-high`, then exclude the three IDs and recalculate. All recorded outcomes and original cost values remain unchanged in the immutable snapshot and its provisional-cost archive. The active historical-cost review separately excludes the 221 provisional observations from cost comparisons pending original-ledger reconciliation; these task-level accuracy sensitivity counts still use every recorded graded outcome.
 
 ## Corrected tasks
 

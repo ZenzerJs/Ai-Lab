@@ -95,10 +95,20 @@ class TestSnapshotIntegrity:
         cumulative = data.get("cumulative", {})
         # tasks_evaluated from cumulative
         scheduled = cumulative.get("scheduled_count", 0)
-        # Row count = len(runs)
-        assert len(runs) == scheduled, (
-            f"runs array length {len(runs)} != cumulative.scheduled_count {scheduled}"
-        )
+        # An explicit cost review retains provisional observations in the export,
+        # outside the earlier historical aggregates used by the header.
+        review = data.get("cost_review")
+        if review:
+            provisional = [r for r in runs if r.get("manifest_id") in review["provisional_campaign_counts"]]
+            historical = [r for r in runs if r.get("manifest_id") not in review["provisional_campaign_counts"]]
+            assert len(runs) == review["record_count"]
+            assert len(provisional) == review["provisional_record_count"]
+            assert len(historical) == review["historical_record_count"] == scheduled
+            assert all(r["cost_usd"] is None and r["is_eligible"] is False for r in provisional)
+        else:
+            assert len(runs) == scheduled, (
+                f"runs array length {len(runs)} != cumulative.scheduled_count {scheduled}"
+            )
 
     def test_build_identity_field_present(self):
         data = _load_data_json()

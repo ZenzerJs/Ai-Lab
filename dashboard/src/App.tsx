@@ -7,9 +7,15 @@ import {
   useState,
 } from "react";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
-import { DashboardPayload } from "./types";
+import { DashboardPayload, RunRecord } from "./types";
 import { hydrateDashboardPayload, RawDashboardPayload } from "./lib/hydrate";
 import { getPublicUrl } from "./lib/utils";
+import {
+  splitReviewedCostPayload,
+  requireReviewedSnapshotBytes,
+} from "./lib/costReview";
+import { HistoricalCostNotice } from "./components/workspace/HistoricalCostNotice";
+import { ProvisionalCampaignContext } from "./components/workspace/ProvisionalCampaignContext";
 import {
   Destination,
   downloadJson,
@@ -48,11 +54,13 @@ function LoadingView() {
 
 export function App() {
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [fullData, setFullData] = useState<DashboardPayload | null>(null);
+  const [observations, setObservations] = useState<RunRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(readDestination);
   const [routeContext, setRouteContext] = useState<string | null>(() =>
-    readRouteContext(readDestination()),
+    readRouteContext(readDestination())
   );
   const [visited, setVisited] = useState<Destination[]>(() => [
     readDestination(),
@@ -73,7 +81,11 @@ export function App() {
       });
       if (!response.ok)
         throw new Error(`Snapshot request failed (HTTP ${response.status}).`);
-      const raw: RawDashboardPayload = await response.json();
+      const bytes = await response.arrayBuffer();
+      await requireReviewedSnapshotBytes(bytes);
+      const raw: RawDashboardPayload = JSON.parse(
+        new TextDecoder().decode(bytes)
+      );
       if (
         !raw ||
         !Array.isArray(raw.runs) ||
@@ -84,15 +96,18 @@ export function App() {
         throw new Error("The snapshot is missing required benchmark records.");
       }
       const json = hydrateDashboardPayload(raw);
+      const reviewed = splitReviewedCostPayload(json);
       if (controller.signal.aborted) return;
-      setData(json);
+      setFullData(json);
+      setData(reviewed.comparison);
+      setObservations(reviewed.observations);
       setRefreshCount((count) => count + 1);
     } catch (cause) {
       if (controller.signal.aborted) return;
       setError(
         cause instanceof Error
           ? cause.message
-          : "The benchmark snapshot could not be loaded.",
+          : "The benchmark snapshot could not be loaded."
       );
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -109,7 +124,7 @@ export function App() {
       setActive(destination);
       setRouteContext(readRouteContext(destination));
       setVisited((pages) =>
-        pages.includes(destination) ? pages : [...pages, destination],
+        pages.includes(destination) ? pages : [...pages, destination]
       );
       window.scrollTo({ top: 0, behavior: "instant" });
     };
@@ -136,9 +151,9 @@ export function App() {
       routeContext={routeContext}
       generatedAt={data?.generated_at}
       loading={loading}
-      canExport={Boolean(data)}
+      canExport={Boolean(fullData)}
       onRefresh={fetchData}
-      onExport={() => data && downloadJson(data, "ai-lab-report.json")}
+      onExport={() => fullData && downloadJson(fullData, "ai-lab-report.json")}
     >
       {error && (
         <div className="notice notice-error" role="alert">
@@ -159,6 +174,12 @@ export function App() {
             Retry
           </button>
         </div>
+      )}
+      {fullData?.cost_review && (
+        <HistoricalCostNotice
+          review={fullData.cost_review}
+          observations={observations}
+        />
       )}
       {demo && (
         <div
@@ -209,7 +230,11 @@ export function App() {
                 <>
                   {page === "overview" && <Overview data={data} />}
                   {page === "tasks" && <Experiments data={data} />}
-                  {page === "analytics" && <Analytics data={data} />}
+                  {page === "analytics" && (
+                    <ProvisionalCampaignContext.Provider value={observations}>
+                      <Analytics data={data} />
+                    </ProvisionalCampaignContext.Provider>
+                  )}
                   {page === "simulator" && <Simulator data={data} />}
                   {page === "audit" && <Evidence data={data} />}
                 </>
@@ -221,8 +246,8 @@ export function App() {
         ))
       )}
       <span className="sr-only" role="status">
-        {!loading && data && refreshCount > 1
-          ? `Snapshot refreshed. ${data.runs.length} records loaded.`
+        {!loading && fullData && refreshCount > 1
+          ? `Snapshot refreshed. ${fullData.runs.length} records loaded.`
           : ""}
       </span>
     </Shell>
