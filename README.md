@@ -65,6 +65,12 @@ The latest 221 live runs added 189 verified passes and $115.60 in estimated spen
 
 The exporter records campaign IDs for 820 live runs across 31 campaigns. The comparison excludes the other 772 live runs. Selecting shared tasks aligns task IDs only. Models, workflows and repetitions can still differ.
 
+### What counts as a Neon trial?
+
+The `gemini-4-neon` row includes 40 pilot runs across 10 tasks and 333 nonpilot runs across 21 tasks (23 distinct tasks combined). In the nonpilot group, baseline passed 59/84 attempts, ICM-Lite 65/83, ICM v3 63/83 and ICM Staged 65/83. Fourteen attempts timed out without a cost estimate; their spend is unknown, not zero. Neon High and Neon Devin are separate model rows.
+
+The dashboard’s [auto-v3 comparison](dashboard/src/lib/suites.ts) asks which of those workflows the router would have selected on each task. It reuses recorded runs; no fifth arm ran for this comparison. These counts can be checked in the [exported snapshot](dashboard/public/data.json). Checking the export does not independently verify the original SQLite ledger.
+
 ### Verified pass rates
 
 Each row includes live runs for task and model combinations where both the workflow and baseline ran. The baseline changes from row to row because each workflow covered a different mix of tasks and models.
@@ -118,8 +124,8 @@ flowchart LR
     E --> D["SQLite Ledger → Dashboard JSON"]
 ```
 
-1. **Plan:** `scripts/campaign.py plan-batch` generates a SHA-256 signed manifest with randomized arm order.
-2. **Isolate:** `scripts/runner.py` creates a fresh disposable worktree per run so agents cannot see hidden evaluator tests or host `.git` history.
+1. **Plan:** `scripts/campaign.py plan-batch` randomizes the order of the arms and records a SHA-256 integrity hash of the plan.
+2. **Isolate:** [`scripts/runner.py`](scripts/runner.py) copies the task snapshot into a disposable workspace with its own Git history by default. Hidden evaluator files stay outside that workspace. This separation is not an OS-level sandbox.
 3. **Verify:** An independent evaluator grades the saved patch and logs tokens, cache reads, tool calls, and pass/fail status to SQLite (`data/usage.db`).
 4. **Publish:** `dashboard/build_data.py` exports the sanitized snapshot to `dashboard/public/data.json`.
 
@@ -129,18 +135,20 @@ flowchart LR
 
 ### 1. View the dashboard locally (no API keys needed)
 
+CI uses Node.js 22. From a fresh clone, install the dashboard dependencies and start Vite:
+
 ```bash
 git clone https://github.com/ZenzerJs/Ai-Lab.git
-cd Ai-Lab/dashboard
-npm ci
-npm run dev
+cd Ai-Lab
+npm --prefix dashboard ci
+npm --prefix dashboard run dev
 ```
 
 Open [http://localhost:5173](http://localhost:5173). It loads the checked-in `dashboard/public/data.json` snapshot.
 
 ### 2. Run the offline verification suite
 
-Run these checks from the repository root with Python 3.11 or newer.
+From the repository root, use Python 3.11 and Node.js 22 to match CI. If you skipped the dashboard quickstart, run `npm --prefix dashboard ci` first.
 
 ```bash
 python -m pip install -r requirements.txt
@@ -153,7 +161,7 @@ On Windows, use `npm.cmd` in the last command. The router test can exercise link
 
 ### 3. Run new `icm_v3` / `icm_staged` test batches
 
-Follow [`experiments/ICM-v3-TEST-CAMPAIGN.md`](experiments/ICM-v3-TEST-CAMPAIGN.md) for copy-paste local CLI commands (to hydrate `data/usage.db` and run matched `icm_v3` / `icm_staged` batches on `gemini-4-argon-low`, `gemini-4-hydrogen-low`, and `gemini-3.8-flash-low`) as well as prompts for ChatGPT Codex and Devin/Neon.
+The [test campaign playbook](experiments/ICM-v3-TEST-CAMPAIGN.md) shows how to hydrate a local ledger and run matched CLI batches. Unlike the dashboard and offline checks, live batches call model providers and may incur charges. The playbook’s coverage table describes an earlier 802-run snapshot; use the [current export](dashboard/public/data.json) to decide what to run next.
 
 > [!CAUTION]
 > Experiment runners clone, reset, and delete temporary worktrees during isolation. **Never run live trials against a working checkout with uncommitted edits.**
