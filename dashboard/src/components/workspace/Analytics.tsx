@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useContext, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, FlaskConical, Search } from "lucide-react";
 import { DashboardPayload, RunRecord, TaskSummaryItem } from "../../types";
 import { armNames, experimentNames, finite } from "../../lib/workspace";
@@ -26,6 +26,8 @@ import {
   formatTokens,
 } from "../../lib/formatters";
 import { Distributions } from "./Distributions";
+import { CampaignComparison } from "./CampaignComparison";
+import { ProvisionalCampaignContext } from "./ProvisionalCampaignContext";
 import { LabeledSummaryRegion } from "./LabeledSummaryRegion";
 
 const totalTokensMetric = (r: RunRecord) =>
@@ -228,6 +230,7 @@ const Analytics = memo(function Analytics({
 }: {
   data: DashboardPayload;
 }) {
+  const provisionalRuns = useContext(ProvisionalCampaignContext);
   const [scope, setScope] = useState<CostScope>("all");
   const [suiteQuery, setSuiteQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -236,6 +239,10 @@ const Analytics = memo(function Analytics({
   const [order, setOrder] = useState("pairs");
   const runs = useMemo(() => data.runs || [], [data.runs]);
   const scoped = useMemo(() => scopeRuns(runs, scope), [runs, scope]);
+  const campaignRuns = useMemo(
+    () => (scope === "priced" ? scoped : [...scoped, ...provisionalRuns]),
+    [scope, scoped, provisionalRuns]
+  );
   const pricedCount = useMemo(() => runs.filter(isPricedRun).length, [runs]);
   const acuSummary = useMemo(() => acuTelemetrySummary(runs), [runs]);
   const share = useMemo(() => pricedShare(runs), [runs]);
@@ -477,6 +484,7 @@ const Analytics = memo(function Analytics({
           </div>
         </div>
       </details>
+      <CampaignComparison runs={campaignRuns} />
       <section
         className="panel operational-panel comparison-panel"
         aria-labelledby="suite-effects-title"

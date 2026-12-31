@@ -63,7 +63,11 @@ def dag_checks():
 def merge3_checks():
     from merge3 import merge_blobs
     text, cf = merge_blobs("l1\nl2\n", "l1\nO2\n", "l1\nT2\n")
-    assert cf == [("O2", "T2")], "conflict must be reported"
+    assert cf == [("O2", "T2")], "expected (ours_text, theirs_text) without final LF"
+    _, deleted = merge_blobs("old\n", "", "new\n")
+    assert deleted == [("", "new")], "a deleted side contributes empty text"
+    _, multiline = merge_blobs("old\n", "a\nb\n", "c\nd\n")
+    assert multiline == [("a\nb", "c\nd")], "preserve internal line breaks"
     assert "<<<<<<< ours" in text and ">>>>>>> theirs" in text
     text, cf = merge_blobs("l1\n", "l1\nadd\n", "l1\n")
     assert cf == [] and "add" in text, "one-sided change clean"

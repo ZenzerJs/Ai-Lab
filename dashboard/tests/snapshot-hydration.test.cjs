@@ -219,7 +219,15 @@ test("compactDashboardPayload strips unused fields, interns repeated strings, an
       totalNormalizedRefs += 1;
     }
   }
-  assert.equal(totalNormalizedRefs, compacted.runs.length);
+  // Provisional rows remain in the top-level export, intentionally not in historical task aggregates.
+  assert.equal(
+    totalNormalizedRefs,
+    compacted.cost_review.historical_record_count
+  );
+  assert.equal(
+    compacted.runs.length - totalNormalizedRefs,
+    compacted.cost_review.provisional_record_count
+  );
 
   const hydrated = hydrateDashboardPayload(JSON.parse(compactedText));
   const stripRun = (r) => {

@@ -286,10 +286,7 @@ export function hydrateDashboardPayload(
 
 export const UI_UNUSED_RUN_FIELDS = [
   "avg_fresh_input_per_call",
-  "reporting_category",
   "max_consecutive_tool_streak",
-  "manifest_id",
-  "is_eligible",
   "num_turns",
 ] as const;
 

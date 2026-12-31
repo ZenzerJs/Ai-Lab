@@ -1,5 +1,9 @@
 # Knowledge Bundle Update Log
 
+## 2026-12-31
+* **TSK-035** revised BENCH-024, BENCH-026 and BENCH-031 to 2.0.0. The [benchmark contract audit](/concepts/benchmark-contract-audit.md) documents the offline checks, six further findings and the effect on historical comparisons.
+* **TSK-034** added campaign comparisons and clarified cost direction in the [Frontend Workspace](/concepts/frontend-workspace.md). The [Neon High grading review](/concepts/neon-high-review.md) examines 20 failed attempts. The original results remain intact.
+
 ## 2026-12-29
 * **TSK-033** added the model matrix, shared-task comparisons and ICM history to the [Frontend Workspace](/concepts/frontend-workspace.md). Pareto plots now support two models and zoom. Deep analytics includes distributions and correlations, and the evidence ledger has compact rows.
 * **TSK-032** made [workspace isolation tests](/concepts/architecture-overview.md) portable across Windows and Linux, simplified dashboard navigation and refreshed the README from the published snapshot.

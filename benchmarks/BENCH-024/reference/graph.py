@@ -54,6 +54,7 @@ class DependencyGraph:
 
     def topo_order(self):
         """Kahn's algorithm; deterministic via the ready ordering rule."""
+        self.validate()
         indegree = {tid: len(t.deps) for tid, t in self.tasks.items()}
         ready = sorted(tid for tid, d in indegree.items() if d == 0)
         order = []
