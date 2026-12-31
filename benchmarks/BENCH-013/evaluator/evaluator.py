@@ -52,8 +52,8 @@ def run_checks():
         assert clock.now() == 7
         manual.value = 8
         assert clock.now() == 8 and manual.calls == 2
-        rejected(ValueError, lambda: Clock(lambda: 1.5).now())
-        rejected(ValueError, lambda: Clock(lambda: True).now())
+        for reading in (1.5, 0.0, True, False, "7", None):
+            rejected(ValueError, lambda: Clock(lambda: reading).now())
 
     def lifecycle_checks():
         manual = ManualClock(0)

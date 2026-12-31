@@ -26,6 +26,11 @@ fully synchronous and deterministic — no timers or randomness.
   majority.
 - cluster.Cluster: send/broadcast route messages and honor partition();
   elect(candidate_id) drives one election round; replicate(leader_id,
-  command) appends and collects replies.
+  command) appends and collects replies. Capture the leader's commit
+  index at the start of the call. Send that same index to every follower,
+  including on retries, even if a majority replies partway through.
+  The leader can commit the new command during this call. Followers
+  learn that commit on a later append. Do not send an extra heartbeat
+  in the same call.
 
 Visible tests are smoke coverage, not the complete specification.

@@ -2,6 +2,8 @@
 
 import json
 import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -9,7 +11,9 @@ import campaign
 import runner
 
 
-@pytest.mark.parametrize("number", ["024", "026", "031"])
+@pytest.mark.parametrize(
+    "number", ["013", "016", "022", "023", "024", "026", "030", "031", "040"]
+)
 def test_planner_uses_installed_contract_and_preserves_explicit_history(number):
     task = f"BENCH-{number}"
     for spec in [task, {"task_id": task}]:
@@ -71,6 +75,51 @@ def test_campaign_differences_never_pair_different_revisions():
     ("task", "module", "before", "after", "check"),
     [
         (
+            "013",
+            "clock",
+            "value = self._source()",
+            "value = int(self._source())",
+            "clock_checks",
+        ),
+        (
+            "016",
+            "transformer",
+            "if not isinstance(name, str) or not name:",
+            "if not isinstance(name, str):",
+            "transformer_checks",
+        ),
+        (
+            "016",
+            "models",
+            "if not isinstance(self.error, str) or not self.error:",
+            "if not isinstance(self.error, str):",
+            "model_checks",
+        ),
+        (
+            "022",
+            "bucket",
+            'raise ConfigError("consume count must be positive")',
+            "return False",
+            "bucket_checks",
+        ),
+        (
+            "022",
+            "limiter",
+            'raise ValueError("at least one quota required")',
+            "pass",
+            "limiter_checks",
+        ),
+        (
+            "023",
+            "cluster",
+            "        return leader.commit_index\n\n    def partition",
+            "        for peer in self.nodes:\n"
+            "            if peer != leader_id:\n"
+            "                self.send(peer, leader.sync_entries(leader.log.last_index))\n"
+            "        return leader.commit_index\n\n    def partition",
+            "replication_checks",
+        ),
+        (
             "024",
             "scheduler",
             "progressed = True",
@@ -85,6 +134,7 @@ def test_campaign_differences_never_pair_different_revisions():
             "memtable_checks",
         ),
         ("026", "store", "if not entries:", "if not len(self.mem):", "store_checks"),
+        ("030", "txn", "self.abort()", "pass", "conflict_checks"),
         (
             "031",
             "merge3",
@@ -92,6 +142,7 @@ def test_campaign_differences_never_pair_different_revisions():
             'return text, [{"ours": a, "theirs": b} for a, b in conflicts]',
             "merge3_checks",
         ),
+        ("040", "joiner", "return out", "return list(reversed(out))", "inner_join"),
     ],
 )
 def test_grader_rejects_wrong_interpretation(
@@ -109,3 +160,21 @@ def test_grader_rejects_wrong_interpretation(
     result = runner.ProtectedEvaluator(root / "evaluator").evaluate_workspace(workspace)
     assert result.verification_status == "failed"
     assert check in result.output, result.output
+
+    # A submission taking the previously ambiguous path must also get public feedback.
+    shutil.copytree(
+        root / "workspace" / "tests",
+        workspace / "tests",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    visible = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests/test_visible.py"],
+        cwd=workspace,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert visible.returncode == pytest.ExitCode.TESTS_FAILED, (
+        visible.stdout + visible.stderr
+    )

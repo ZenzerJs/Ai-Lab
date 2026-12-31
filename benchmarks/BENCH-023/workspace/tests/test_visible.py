@@ -17,3 +17,10 @@ def test_replication_smoke():
     cluster.elect("n0")
     cluster.replicate("n0", "set x=1")
     assert cluster.nodes["n0"].committed_commands() == ["set x=1"]
+    for follower in ("n1", "n2"):
+        assert cluster.nodes[follower].committed_commands() == []
+
+    cluster.replicate("n0", "set y=2")
+    assert cluster.nodes["n0"].committed_commands() == ["set x=1", "set y=2"]
+    for follower in ("n1", "n2"):
+        assert cluster.nodes[follower].committed_commands() == ["set x=1"]

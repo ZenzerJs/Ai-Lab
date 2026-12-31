@@ -27,6 +27,8 @@ def run_checks():
             rejected(ValueError, lambda: RawRecord(line_no))
             rejected(ValueError, lambda: DeadLetter(line_no, "e", None))
         rejected(ValueError, lambda: RawRecord(1, None, 5))
+        rejected(ValueError, lambda: RawRecord(1, None, ""))
+        rejected(ValueError, lambda: DeadLetter(1, None, {}))
         rejected(ValueError, lambda: DeadLetter(1, "", None))
         rejected(ValueError, lambda: DeadLetter(1, 7, None))
         assert DeadLetter(3, "bad", {"x": 1}).raw == {"x": 1}
@@ -100,6 +102,8 @@ def run_checks():
         assert clean == {"f": 2.0}
         rejected(ValueError, lambda: Transformer({"a": "date"}))
         rejected(ValueError, lambda: Transformer({"": "str"}))
+        rejected(ValueError, lambda: Transformer({0: "float"}))
+        assert Transformer({"i": "int"}).transform({"i": " 12 "}) == ({"i": 12}, None)
         rejected(ValueError, lambda: Transformer({"a": 1}))
 
     def pipeline_checks():

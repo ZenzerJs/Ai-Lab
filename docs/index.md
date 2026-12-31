@@ -13,7 +13,7 @@ Welcome to the **Antigravity Knowledge Bundle**. This catalog indexes core archi
 * [Measurement Layer](/concepts/measurement-layer.md) - A/B experiment harness, fairness invariants, and cache-aware pricing economics.
 * [Frontend Workspace](/concepts/frontend-workspace.md) - Dashboard design system, navigation, evidence semantics, and verification.
 * [Live Smoke Procedure](/concepts/live-smoke-procedure.md) - Standard operating procedure, authorization template, and safety invariants for live model runs.
-* [Benchmark contract audit](/concepts/benchmark-contract-audit.md) - Grading risks across 40 tasks, historical exposure and the three revised contracts.
+* [Benchmark contract audit](/concepts/benchmark-contract-audit.md) - Grading risks across 40 tasks, historical exposure and all nine revised contracts.
 * [Neon High grading review](/concepts/neon-high-review.md) - Evidence and evaluator checks for BENCH-024, BENCH-026 and BENCH-031.
 * [Quality Benchmark Findings](/concepts/quality-benchmark-findings.md) - Multi-dimensional rubric evaluation and 95% bootstrap CIs across EXP-001..EXP-011.
 
